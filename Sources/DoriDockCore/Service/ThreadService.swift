@@ -22,6 +22,7 @@ public struct ThreadService: Sendable {
     private let profile: DoriProfile
     private let locations: ProfileLocations
     private let writer: InboundWriter
+    private let finishes: URL
     private let now: @Sendable () -> Date
     private let makeId: @Sendable () -> String
 
@@ -36,6 +37,7 @@ public struct ThreadService: Sendable {
         self.makeId = makeId
         store = try ThreadStore(profileId: profile.id, paths: paths)
         writer = InboundWriter(paths: paths)
+        finishes = paths.profileDirectory(profile.id).appendingPathComponent("finishes", isDirectory: true)
     }
 
     private func bareId(_ reference: String) throws -> String {
@@ -62,17 +64,18 @@ public struct ThreadService: Sendable {
             thread = existing
         } else {
             thread = DockThread(id: makeId(), createdAt: date, updatedAt: date)
-            try store.createThread(thread)
         }
         let message = DockMessage(
             id: makeId(), threadId: thread.id, role: .owner, text: text,
             rawInput: rawInput ?? text, source: source, createdAt: date
         )
+        // The writer validates all wire identifiers before opening the inbox.
+        try writer.append(InboundLine(doriId: profile.id, message: message, lane: thread.lane))
+        if threadId == nil { try store.createThread(thread) }
         try store.appendMessage(message)
         if thread.status != .working {
             try store.updateStatus(id: thread.id, status: .working, at: date)
         }
-        try writer.append(InboundLine(doriId: profile.id, message: message, lane: thread.lane))
         return thread.id
     }
 
@@ -97,10 +100,11 @@ public struct ThreadService: Sendable {
                 try store.updateLane(id: id, lane: link, at: date)
             }
             if thread.status != status {
-                try store.updateStatus(id: id, status: status, at: date)
+                try transition(id: id, to: status, at: date)
             }
         } else {
             // A hook can be the first event in a Dori-initiated conversation.
+            if status == .done { try recordFinish(id: id, at: date) }
             try store.createThread(DockThread(id: id, status: status, createdAt: date, updatedAt: date, lane: link))
         }
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -128,13 +132,40 @@ public struct ThreadService: Sendable {
         try store.markSeen(id: bareId(threadId), at: now())
     }
 
+    // ThreadStore has no completion column. Keep one atomic timestamp per thread so
+    // independent CLI processes cannot overwrite another thread's completion.
+    private func finishFile(_ id: String) -> URL {
+        let key = id.utf8.map { String($0, radix: 16) }.joined()
+        return finishes.appendingPathComponent(key + ".json")
+    }
+
+    private func recordFinish(id: String, at date: Date) throws {
+        try FileManager.default.createDirectory(at: finishes, withIntermediateDirectories: true)
+        try JSONEncoder().encode(date).write(to: finishFile(id), options: .atomic)
+    }
+
+    private func transition(id: String, to status: ThreadStatus, at date: Date) throws {
+        if status == .done { try recordFinish(id: id, at: date) }
+        try store.updateStatus(id: id, status: status, at: date)
+    }
+
+    private func unseenFinish(_ thread: DockThread) throws -> Bool {
+        guard thread.status == .done else { return false }
+        guard let seen = thread.lastSeenAt else { return true }
+        do {
+            let data = try Data(contentsOf: finishFile(thread.id))
+            return try JSONDecoder().decode(Date.self, from: data) > seen
+        } catch CocoaError.fileReadNoSuchFile {
+            // A previously seen thread from before completion tracking has no known new finish.
+            return false
+        }
+    }
+
     public func pillState() throws -> PillState {
         let threads = try store.threads()
         return PillState(
             runningCount: threads.filter { $0.status == .working }.count,
-            finishedSinceLastSeen: threads.contains { thread in
-                thread.status == .done && thread.updatedAt > (thread.lastSeenAt ?? .distantPast)
-            }
+            finishedSinceLastSeen: try threads.contains(where: unseenFinish)
         )
     }
 
@@ -151,7 +182,11 @@ public struct ThreadService: Sendable {
             case .unreadable(let key, let reason):
                 issues.append(.lane(key: key, reason: reason))
             case .record(let lane):
-                guard lane.thread.hasPrefix("dock:"), let id = try? bareId(lane.thread) else { continue }
+                guard lane.thread.hasPrefix("dock:") else { continue }
+                guard let id = try? bareId(lane.thread) else {
+                    issues.append(.lane(key: lane.key, reason: "Invalid dock thread reference: \(lane.thread)"))
+                    continue
+                }
                 lanes[id, default: []].append(lane)
             }
         }
@@ -162,7 +197,7 @@ public struct ThreadService: Sendable {
             guard let records = lanes[id], let current = records.max(by: { $0.openedAt < $1.openedAt }) else {
                 continue
             }
-            var lastKind: LaneReport.Kind?
+            var currentStatus: ThreadStatus?
             let existing = try store.thread(id: id)
             if existing == nil {
                 try store.createThread(DockThread(id: id, createdAt: date, updatedAt: date))
@@ -173,16 +208,27 @@ public struct ThreadService: Sendable {
                     issues.append(.journal(threadId: id, error: error))
                 case .success(let reports):
                     try importReports(reports, lane: lane, threadId: id)
-                    if lane.key == current.key { lastKind = reports.last?.kind }
+                    if lane.key == current.key {
+                        currentStatus = ThreadStatusMapper.status(
+                            laneStatus: current.status, lastReportKind: reports.last?.kind
+                        )
+                    }
+                }
+                if let evidence = lane.claim?.evidence, !evidence.isEmpty {
+                    // A claim can arrive after its reports have already been imported.
+                    try store.appendMessage(DockMessage(
+                        id: "claim:\(lane.key):\(evidence)", threadId: id, role: .lane,
+                        text: "Claim evidence", source: .cli, createdAt: date,
+                        laneKey: lane.key, evidence: [evidence]
+                    ))
                 }
             }
             let link = LaneLink(laneKey: current.key, laneStatus: current.status.rawValue, session: current.session)
             if existing?.lane != link {
                 try store.updateLane(id: id, lane: link, at: date)
             }
-            let status = ThreadStatusMapper.status(laneStatus: current.status, lastReportKind: lastKind)
-            if existing?.status != status {
-                try store.updateStatus(id: id, status: status, at: date)
+            if let status = currentStatus, existing?.status != status {
+                try transition(id: id, to: status, at: date)
             }
         }
         return issues
@@ -199,7 +245,7 @@ public struct ThreadService: Sendable {
             let date = try Date.ISO8601FormatStyle(includingFractionalSeconds: report.at.contains(".")).parse(report.at)
             try store.appendMessage(DockMessage(
                 id: id, threadId: threadId, role: .lane, text: report.text, source: .cli,
-                createdAt: date, laneKey: lane.key, evidence: lane.claim.map { [$0.evidence] } ?? []
+                createdAt: date, laneKey: lane.key
             ))
         }
     }
