@@ -1,0 +1,115 @@
+import DoriDockCore
+import Foundation
+import Testing
+
+struct ConversationTests {
+    private func thread(_ id: String, _ status: ThreadStatus, at seconds: TimeInterval) -> DockThread {
+        let date = Date(timeIntervalSince1970: seconds)
+        return DockThread(id: id, status: status, createdAt: date, updatedAt: date)
+    }
+
+    @Test func switchingPersistsAndClearsThePreviousConversation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(paths: DockPaths(root: root), locations: ProfileLocations(homeDirectory: root.path))
+        let first = DoriProfile(id: "one", name: "One", workingDirectory: "~", configPath: "~/one.json")
+        let second = DoriProfile(id: "two", name: "Two", workingDirectory: "~", configPath: "~/two.json")
+        var state = ConversationState()
+        try state.reload(from: store)
+        #expect(state.selectedProfile == nil)
+        try store.save(DockSettings(profiles: [first, second]))
+        try state.reload(from: store)
+        #expect(state.selectedProfile == first)
+        state.replaceThreads([thread("shared", .working, at: 1)])
+        state.selectThread("shared")
+        try state.reload(from: store)
+        #expect(state.selectedThreadId == "shared")
+        #expect(throws: SettingsValidationError.unknownProfile("missing")) {
+            try state.select("missing", in: store)
+        }
+        #expect(state.selectedThreadId == "shared")
+        try state.select("two", in: store)
+        #expect(state.selectedProfile == second)
+        #expect(try store.load().selectedProfileId == "two")
+        #expect(state.threads.isEmpty)
+        state.replaceThreads([thread("shared", .done, at: 2)])
+        #expect(state.selectedThreadId == nil)
+        try store.remove("two")
+        try state.reload(from: store)
+        #expect(state.selectedProfile == first)
+        #expect(state.threads.isEmpty)
+    }
+
+    @Test func refreshOrdersByActivityWithoutRedirectingTheDraft() {
+        var state = ConversationState()
+        var first = thread("a", .waiting, at: 3)
+        first.title = "Release"
+        let second = thread("b", .working, at: 3)
+        let old = thread("c", .done, at: 1)
+        state.replaceThreads([old, second, first])
+        #expect(state.threads.map(\.id) == ["a", "b", "c"])
+        #expect(state.threads.map(\.displayTitle) == ["Release", "Thread b", "Thread c"])
+        #expect(Set(state.threads.map(\.statusSymbol)).count == 3)
+        state.selectThread("c")
+        state.replaceThreads([first, thread("c", .working, at: 4)])
+        #expect(state.threads.first?.id == "c")
+        #expect(state.selectedThreadId == "c")
+        state.replaceThreads([first])
+        #expect(state.selectedThreadId == nil)
+        state.selectThread("a")
+        state.selectThread(nil)
+        state.replaceThreads([second, first])
+        #expect(state.selectedThreadId == nil)
+    }
+
+    @Test func onlyConfirmedTextIsDeliveredAndFailedSendsStayEditable() {
+        var draft = MessageDraft()
+        var deliveries: [String] = []
+        draft.text = "original"
+        draft.confirm { text, _, _ in deliveries.append(text); return true }
+        #expect(deliveries.isEmpty)
+        draft.review()
+        draft.text = " \n "
+        draft.confirm { text, _, _ in deliveries.append(text); return true }
+        #expect(deliveries.isEmpty)
+        draft.text = " edited "
+        draft.confirm { text, _, _ in deliveries.append(text); return false }
+        #expect(deliveries == ["edited"])
+        #expect(draft.reviewing)
+        #expect(draft.text == " edited ")
+        draft.text = "final"
+        draft.confirm { text, source, raw in
+            #expect(source == .text)
+            #expect(raw == "original")
+            deliveries.append(text)
+            return true
+        }
+        draft.confirm { text, _, _ in deliveries.append(text); return true }
+        #expect(deliveries == ["edited", "final"])
+        #expect(!draft.reviewing)
+        #expect(draft.text.isEmpty)
+    }
+
+    @Test func voiceSharesTheDraftAndCancelDiscardsIt() {
+        var draft = MessageDraft()
+        draft.text = "Check"
+        draft.capture("the build")
+        #expect(draft.text == "Check the build")
+        draft.text = "Check the tests"
+        var sent: [String] = []
+        draft.confirm { text, source, raw in
+            #expect(source == .voice)
+            #expect(raw == "Check the build")
+            sent.append(text)
+            return true
+        }
+        #expect(sent == ["Check the tests"])
+        draft.capture("discard")
+        draft.cancel()
+        draft.confirm { text, _, _ in sent.append(text); return true }
+        #expect(sent == ["Check the tests"])
+        #expect(draft.text.isEmpty)
+        #expect(draft.source == .text)
+        #expect(draft.rawInput == nil)
+    }
+}
