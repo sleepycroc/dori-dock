@@ -20,6 +20,7 @@ public struct ListeningSession: Sendable {
     public enum Event: Sendable {
         case start
         case partial(String)
+        case stop
         case finish
         case edit(String)
         case confirm
@@ -28,6 +29,7 @@ public struct ListeningSession: Sendable {
     }
 
     public private(set) var state: State = .idle
+    private var inputEnded = false
 
     public init() {}
 
@@ -36,6 +38,7 @@ public struct ListeningSession: Sendable {
         case .start:
             switch state {
             case .idle, .cancelled, .failed, .sent:
+                inputEnded = false
                 state = .listening("")
             case .listening, .captured:
                 break
@@ -43,7 +46,10 @@ public struct ListeningSession: Sendable {
         case .partial(let text):
             guard case .listening = state else { return }
             state = .listening(text)
-        case .finish:
+        case .stop:
+            guard case .listening = state else { return }
+            inputEnded = true
+        case .fail(.recognitionFailed) where inputEnded, .finish:
             guard case .listening(let text) = state else { return }
             let draft = text.trimmingCharacters(in: .whitespacesAndNewlines)
             state = draft.isEmpty ? .idle : .captured(draft)

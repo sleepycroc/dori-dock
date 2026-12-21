@@ -77,11 +77,13 @@ final class SpeechRecognizer {
             let failed = error != nil
             DispatchQueue.main.async {
                 guard let self, self.attempt == id else { return }
+                if failed {
+                    self.complete(.fail(.recognitionFailed))
+                    return
+                }
                 if let text { self.session.handle(.partial(text)) }
                 if final {
                     self.complete(.finish)
-                } else if failed {
-                    self.complete(.fail(.recognitionFailed))
                 }
             }
         }
@@ -98,6 +100,7 @@ final class SpeechRecognizer {
         if task == nil {
             complete(.finish)
         } else {
+            session.handle(.stop)
             endInput()
         }
     }

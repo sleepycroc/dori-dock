@@ -2,6 +2,23 @@ import DoriDockCore
 import Testing
 
 struct ListeningSessionTests {
+    @Test func recognitionErrorAfterStopKeepsPartialText() {
+        var session = ListeningSession()
+        session.handle(.start)
+        session.handle(.partial("last words"))
+        session.handle(.stop)
+        session.handle(.fail(.recognitionFailed))
+        #expect(session.state == .captured("last words"))
+    }
+
+    @Test func recognitionErrorAfterStopWithoutSpeechReturnsToIdle() {
+        var session = ListeningSession()
+        session.handle(.start)
+        session.handle(.stop)
+        session.handle(.fail(.recognitionFailed))
+        #expect(session.state == .idle)
+    }
+
     @Test func onlyConfirmationAfterFinishSendsTheLatestCaption() {
         var session = ListeningSession()
         session.handle(.start)
@@ -54,7 +71,9 @@ struct ListeningSessionTests {
         #expect(session.state == .idle)
     }
 
-    @Test(arguments: [ListeningSession.Failure.permissionDenied, .recognizerUnavailable, .recognitionFailed])
+    @Test(arguments: [
+        ListeningSession.Failure.permissionDenied, .recognizerUnavailable, .recognitionFailed, .audioInputUnavailable,
+    ])
     func failurePreservesReasonAndAllowsFreshStart(_ reason: ListeningSession.Failure) {
         var session = ListeningSession()
         session.handle(.start)
