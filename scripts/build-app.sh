@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Builds dori-dock.app from source: the app, the dori-dock CLI inside it, ad-hoc signed.
-# Usage: scripts/build-app.sh [output-dir]   (default: ./build)
+# Usage: scripts/build-app.sh [output-dir]   (default: <repo>/build; prints the absolute .app path)
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-out_dir="${1:-build}"
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+out_dir="${1:-$repo_root/build}"
+mkdir -p "$out_dir"
+out_dir="$(cd "$out_dir" && pwd)"
 app="$out_dir/dori-dock.app"
+cd "$repo_root"
 
 swift build -c release --product DoriDockApp
 swift build -c release --product dori-dock
