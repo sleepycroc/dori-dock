@@ -1,0 +1,129 @@
+import DoriDockCore
+import Foundation
+import Testing
+
+struct CLITests {
+    private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let id = UUID().uuidString.lowercased()
+    private var paths: DockPaths { DockPaths(environment: ["DORI_DOCK_HOME": home.path]) }
+    private var config: URL { home.appendingPathComponent("config.json") }
+    private let original = Data(#"{"private":"keep"}"#.utf8)
+
+    private func fixture(executable: URL? = Bundle.main.executableURL) throws -> DockCLI {
+        let profile = DoriProfile(id: id, name: "Work", workingDirectory: home.path, configPath: config.path)
+        try SettingsStore(paths: paths, locations: .init()).add(profile)
+        try original.write(to: config)
+        return DockCLI(paths: paths, executable: executable)
+    }
+
+    private func cleanUp() {
+        do { try FileManager.default.removeItem(at: home) }
+        catch { Issue.record(error) }
+    }
+
+    @Test func receiveNotifiesObserverAndPersistsOneConversation() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let store = try ThreadStore(profileId: id, paths: paths)
+        let received = DispatchSemaphore(value: 0)
+        let token = try StoreNotifier.observe(profileId: id, queue: DispatchQueue(label: id)) {
+            received.signal()
+        }
+        defer { token.cancel() }
+        let text = "--write\n$(date) 'quoted'"
+        let reply = cli.run(["reply", "--dori", id, "--thread", "dock:t", "--text", text, "--key", "job"])
+        try #require(reply.exitCode == 0)
+        #expect(received.wait(timeout: .now() + 3) == .success)
+        #expect(try store.thread(id: "t")?.status == .waiting)
+
+        #expect(cli.run(["rename", "--thread", "t", "--title", "Release", "--dori", id]).exitCode == 0)
+        #expect(cli.run(["done", "--dori", id, "--thread", "dock:t", "--key", "final", "--text", "Ready"]).exitCode == 0)
+        let thread = try #require(try store.thread(id: "t"))
+        #expect(thread.title == "Release")
+        #expect(thread.status == .done)
+        #expect(thread.lane?.laneKey == "final")
+        let messages = try store.messages(threadId: "t")
+        #expect(messages.map(\.role) == [.dori, .system, .dori])
+        #expect(messages.map(\.text) == [text, "Dori named this thread \"Release\"", "Ready"])
+        #expect(messages.map(\.laneKey) == ["job", nil, "final"])
+    }
+
+    @Test func sendReturnsReusableThreadIDAndWritesOnlyOwnerMessagesToInbox() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let sent = cli.run(["send", "--dori", id, "--text", "--key"])
+        try #require(sent.exitCode == 0)
+        let thread = sent.stdout
+        let store = try ThreadStore(profileId: id, paths: paths)
+        #expect(cli.run(["done", "--dori", id, "--thread", thread]).exitCode == 0)
+        #expect(try store.thread(id: thread)?.status == .done)
+        #expect(cli.run(["send", "--dori", id, "--thread", "dock:\(thread)", "--text", "more"]).exitCode == 0)
+        #expect(try store.thread(id: thread)?.status == .working)
+        let messages = try store.messages(threadId: thread)
+        #expect(messages.map(\.source) == [.cli, .cli])
+        #expect(messages.map(\.text) == ["--key", "more"])
+        let inbox = try String(contentsOf: paths.inboundFile(id), encoding: .utf8)
+        let lines = inbox.split(separator: "\n")
+        try #require(lines.count == 2)
+        #expect(lines.allSatisfy { $0.hasPrefix("INBOUND dock \(id) \(thread) ") })
+        #expect(lines[0].hasSuffix(" owner \"--key\""))
+        #expect(lines[1].hasSuffix(" owner \"more\""))
+    }
+
+    @Test func hooksAndInstructionsResolveExecutableAndWriteBacksUpConfig() throws {
+        defer { cleanUp() }
+        let link = home.appendingPathComponent("alias")
+        let cli = try fixture(executable: link)
+        let binary = home.appendingPathComponent("Dock CLI")
+        try Data().write(to: binary)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: binary)
+        let path = binary.resolvingSymlinksInPath().path
+        let args = ["hooks", "--dori", id]
+        let preview = cli.run(args)
+        try #require(preview.exitCode == 0)
+        let json = try JSONDecoder().decode([String: [String: [String]]].self, from: Data(preview.stdout.utf8))
+        let hooks = try #require(json["hooks"])
+        let route = ["--dori", id, "--thread", "{thread}", "--text", "{text}", "--key", "{key}"]
+        #expect(hooks["threadReply"] == [path, "reply"] + route)
+        #expect(hooks["threadDone"] == [path, "done"] + route)
+        #expect(try Data(contentsOf: config) == original)
+        let instructions = cli.run(["instructions", "--dori", id])
+        #expect(instructions.stdout.contains("'\(path)' rename --dori '\(id)'"))
+        #expect(instructions.stdout.contains(paths.inboundFile(id).path))
+
+        let installed = cli.run(args + ["--write"])
+        try #require(installed.exitCode == 0)
+        let backup = URL(fileURLWithPath: installed.stdout)
+        #expect(backup.pathExtension == "bak")
+        #expect(try Data(contentsOf: backup) == original)
+        let updated = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any])
+        #expect(updated["hooks"] as? [String: [String]] == hooks)
+        #expect(updated["private"] as? String == "keep")
+    }
+
+    @Test func invalidArgumentsReturnUsageErrors() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        for args in [
+            ["unknown"], ["hooks", "--dori", "--write"], ["reply", "--dori", id, "--thread", "t"],
+            ["send", "--dori", id, "--text"], ["hooks", "--dori", id, "--dori", id],
+            ["instructions", "--write", "--dori", id], ["done", "--thread", "t"],
+            ["done", "--dori", id, "--thread", "slack:t"], ["rename", "--dori", id, "--thread", "t", "--title", " "],
+        ] {
+            let result = cli.run(args)
+            #expect(result.exitCode == 64, "\(args)")
+            #expect(result.stdout.isEmpty)
+            #expect(!result.stderr.isEmpty)
+        }
+    }
+
+    @Test func unknownProfileReportsOneLineWithoutCreatingData() {
+        let cli = DockCLI(paths: paths)
+        let result = cli.run(["done", "--dori", "absent\nprofile", "--thread", "t"])
+        #expect(result.exitCode == 1)
+        #expect(result.stdout.isEmpty)
+        #expect(result.stderr.contains("absent"))
+        #expect(result.stderr.firstIndex(where: { $0.isNewline }) == nil)
+        #expect(!FileManager.default.fileExists(atPath: home.path))
+    }
+}
