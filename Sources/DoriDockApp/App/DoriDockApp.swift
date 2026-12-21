@@ -5,7 +5,7 @@ struct DoriDockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("dori-dock", id: MainWindowView.windowId) {
+        MainWindowScene(model: appDelegate.model) {
             MainWindowView()
                 .environment(appDelegate.model)
         }
