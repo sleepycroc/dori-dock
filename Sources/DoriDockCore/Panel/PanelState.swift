@@ -75,10 +75,11 @@ public struct PanelCapture: Sendable {
     public let replyId: String?
     private let currentId: String?
 
-    public init(profile: DoriProfile, panel: PanelState, expanded: Bool) {
+    /// `replyTo` is the thread shown in the open chat, if any; without it speech starts a new thread.
+    public init(profile: DoriProfile, panel: PanelState, replyTo: String?) {
         self.profile = profile
-        currentId = panel.openTarget?.threadId
-        replyId = expanded && panel.answer != nil ? currentId : nil
+        replyId = replyTo
+        currentId = replyTo ?? panel.openTarget?.threadId
     }
 
     public func action(for state: ListeningSession.State, confirmed: Bool) -> Action? {

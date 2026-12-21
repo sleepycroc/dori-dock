@@ -2,8 +2,9 @@ import AppKit
 import DoriDockCore
 import SwiftUI
 
+/// Takes keyboard focus only for its text field, without activating the app the owner is working in.
 private final class FloatingPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
@@ -16,6 +17,7 @@ final class PanelController {
         backing: .buffered, defer: false
     )
     private(set) var expanded = false
+    var showingHistory = false
     private(set) var capture: PanelCapture?
     private(set) var speech: SpeechRecognizer?
     private(set) var error: String?
@@ -32,12 +34,14 @@ final class PanelController {
         window.isMovableByWindowBackground = true
         window.isOpaque = false
         window.backgroundColor = .clear
-        let host = NSHostingView(rootView: PanelView(controller: self))
+        window.hasShadow = true
+        window.becomesKeyOnlyIfNeeded = true
+        let host = NSHostingView(rootView: PanelView(controller: self).environment(model))
         host.sizingOptions = []
         window.contentView = host
         if let screen = NSScreen.main {
             let area = screen.visibleFrame
-            window.setFrame(NSRect(x: area.maxX - 300, y: area.maxY - 68, width: 280, height: 48), display: false)
+            window.setFrame(NSRect(x: area.maxX - 320, y: area.maxY - 76, width: 300, height: 56), display: false)
         }
         let name = "DoriDockFloatingPanel"
         window.setFrameUsingName(name, force: true)
@@ -46,20 +50,48 @@ final class PanelController {
         window.orderFrontRegardless()
     }
 
-    func togglePreview() {
-        expanded.toggle()
-        resize()
+    /// Opening from the pill shows the thread the pill summarizes.
+    func expandLatest() {
+        if let target = model.panelState.openTarget, target.profileId == model.selectedProfileId {
+            model.selectThread(target.threadId)
+        }
+        showingHistory = false
+        setExpanded(true)
     }
 
-    func openLatest() {
-        guard let target = model.panelState.openTarget else { return }
-        model.openThread(target.threadId, profileId: target.profileId)
-        if expanded { togglePreview() }
+    func collapse() {
+        setExpanded(false)
+    }
+
+    func startNewThread() {
+        model.selectThread(nil)
+        showingHistory = false
+    }
+
+    func show(threadId: String) {
+        model.selectThread(threadId)
+        showingHistory = false
+    }
+
+    func openInMainWindow() {
+        if let id = model.selectedThreadId {
+            model.openThread(id, profileId: model.selectedProfileId)
+        } else {
+            model.showMainWindow()
+        }
+        collapse()
+    }
+
+    private func setExpanded(_ value: Bool) {
+        expanded = value
+        resize()
+        if value { window.makeKey() }
     }
 
     private func resize() {
-        let height: CGFloat = capture != nil ? 220 : (expanded ? 156 : 48)
-        let size = NSSize(width: 280, height: height)
+        let size = expanded
+            ? NSSize(width: 380, height: 540)
+            : NSSize(width: 300, height: capture != nil ? 220 : 56)
         var origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - size.height)
         if let area = (window.screen ?? NSScreen.main)?.visibleFrame {
             origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
@@ -85,7 +117,10 @@ final class PanelController {
             error = nil
         }
         guard let profile = model.selectedProfile else { return }
-        capture = PanelCapture(profile: profile, panel: model.panelState, expanded: expanded)
+        capture = PanelCapture(
+            profile: profile, panel: model.panelState,
+            replyTo: expanded && !showingHistory ? model.selectedThreadId : nil
+        )
         let recognizer = SpeechRecognizer(locale: Locale(identifier: model.settings.speechLocale))
         speech = recognizer
         resize()
@@ -138,7 +173,6 @@ final class PanelController {
             }
             speech.confirm()
         }
-        expanded = false
         cancel()
     }
 }
