@@ -1,18 +1,43 @@
 import Foundation
 
+extension ListeningSession.Failure {
+    public var panelMessage: String {
+        switch self {
+        case .permissionDenied:
+            "Microphone or speech recognition access is off. Allow both in System Settings > Privacy & Security."
+        case .recognizerUnavailable:
+            "Speech recognition is unavailable. Check your dictation language or try again later."
+        case .recognitionFailed:
+            "Speech recognition stopped unexpectedly. Press the hotkey to try again."
+        case .audioInputUnavailable:
+            "No microphone is available. Check your input device in System Settings > Sound."
+        }
+    }
+}
+
 /// The service owns the seen watermark. Previewing a reply never advances it.
 public struct PanelState: Equatable, Sendable {
     public let name: String
     public let runningCount: Int
     public let showsFinish: Bool
-    public let threadId: String?
+    public struct OpenTarget: Equatable, Sendable {
+        public let threadId: String
+        public let profileId: String
+    }
+
+    /// Both the pill and the preview open the latest thread, even before its first reply.
+    public let openTarget: OpenTarget?
     public let answer: String?
 
     public init(profile: DoriProfile?, pill: PillState?, latest: DockThread?, messages: [DockMessage]) {
         name = profile?.name ?? "No Dori"
         runningCount = pill?.runningCount ?? 0
         showsFinish = pill?.finishedSinceLastSeen ?? false
-        threadId = latest?.id
+        if let profile, let latest {
+            openTarget = OpenTarget(threadId: latest.id, profileId: profile.id)
+        } else {
+            openTarget = nil
+        }
         let reply = messages.last { $0.threadId == latest?.id && $0.role == .dori }
         if let text = reply?.text {
             answer = text.count > 160 ? String(text.prefix(159)) + "…" : text
@@ -24,6 +49,21 @@ public struct PanelState: Equatable, Sendable {
 
 /// Freeze the destination when recording starts, even if a newer thread arrives.
 public struct PanelCapture: Sendable {
+    public enum HotkeyAction: Equatable, Sendable {
+        case start, stop, cancelPendingStart, ignore
+    }
+
+    /// Retry failures, but leave a captured draft for explicit Send or Cancel.
+    /// A second stop while speech is finalizing must not discard the last words.
+    public static func hotkeyAction(for state: ListeningSession.State?, stopping: Bool) -> HotkeyAction {
+        switch state {
+        case nil, .failed, .sent, .cancelled: .start
+        case .idle: .cancelPendingStart
+        case .listening: stopping ? .ignore : .stop
+        case .captured: .ignore
+        }
+    }
+
     public enum Action: Equatable, Sendable {
         case review
         case open(String)
@@ -37,8 +77,8 @@ public struct PanelCapture: Sendable {
 
     public init(profile: DoriProfile, panel: PanelState, expanded: Bool) {
         self.profile = profile
-        currentId = panel.threadId
-        replyId = expanded && panel.answer != nil ? panel.threadId : nil
+        currentId = panel.openTarget?.threadId
+        replyId = expanded && panel.answer != nil ? currentId : nil
     }
 
     public func action(for state: ListeningSession.State, confirmed: Bool) -> Action? {

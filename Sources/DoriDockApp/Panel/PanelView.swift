@@ -31,7 +31,10 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .onChange(of: session) { previous, current in
-            if previous == nil && current == .idle { return }
+            if current == .idle {
+                // A new recognizer starts idle, including when retrying a failure.
+                guard case .listening = previous else { return }
+            }
             controller.speechChanged()
         }
         .onChange(of: controller.model.selectedProfile) {
@@ -46,14 +49,12 @@ struct PanelView: View {
                 .frame(width: 20, height: 22)
                 .overlay { DragHandle() }
                 .help("Drag to move")
-            Text(panel.name).font(.headline).lineLimit(1)
-            Spacer(minLength: 0)
-            Label("\(panel.runningCount)", systemImage: "gearshape.2")
-                .accessibilityLabel("\(panel.runningCount) running")
-            if panel.showsFinish {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .accessibilityLabel("New completion")
+            if controller.capture == nil, panel.openTarget != nil {
+                Button(action: controller.openLatest) { pill }
+                    .buttonStyle(.plain)
+                    .help("Open latest thread")
+            } else {
+                pill
             }
             if controller.capture == nil {
                 Button(action: controller.toggleListening) {
@@ -70,13 +71,26 @@ struct PanelView: View {
         .buttonStyle(.borderless)
     }
 
+    private var pill: some View {
+        HStack(spacing: 10) {
+            Text(panel.name).font(.headline).lineLimit(1)
+            Spacer(minLength: 0)
+            Label("\(panel.runningCount)", systemImage: "gearshape.2")
+                .accessibilityLabel("\(panel.runningCount) running")
+            if panel.showsFinish {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("New completion")
+            }
+        }
+        .frame(minHeight: 24)
+        .contentShape(Rectangle())
+    }
+
     @ViewBuilder
     private var preview: some View {
-        if let id = panel.threadId, let profile = controller.model.selectedProfile {
-            Button {
-                controller.model.openThread(id, profileId: profile.id)
-                controller.togglePreview()
-            } label: {
+        if panel.openTarget != nil {
+            Button(action: controller.openLatest) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(panel.answer ?? "No answer yet").lineLimit(3)
                     Label("Open thread", systemImage: "arrow.up.right").foregroundStyle(.tint)
@@ -114,7 +128,7 @@ struct PanelView: View {
         switch session {
         case .listening(let text): text.isEmpty ? "Listening…" : text
         case .captured(let text): text
-        case .failed: ""
+        case .failed(let reason): reason.panelMessage
         default: "Starting…"
         }
     }

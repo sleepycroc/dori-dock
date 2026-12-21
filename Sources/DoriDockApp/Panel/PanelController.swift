@@ -51,6 +51,12 @@ final class PanelController {
         resize()
     }
 
+    func openLatest() {
+        guard let target = model.panelState.openTarget else { return }
+        model.openThread(target.threadId, profileId: target.profileId)
+        if expanded { togglePreview() }
+    }
+
     private func resize() {
         let height: CGFloat = capture != nil ? 220 : (expanded ? 156 : 48)
         let size = NSSize(width: 280, height: height)
@@ -63,15 +69,20 @@ final class PanelController {
     }
 
     func toggleListening() {
-        if let speech {
-            if case .listening = speech.session.state, !stopping {
-                stopping = true
-                speech.stop()
-                if case .idle = speech.session.state { cancel() }
-            } else if case .idle = speech.session.state {
-                cancel()
-            }
+        switch PanelCapture.hotkeyAction(for: speech?.session.state, stopping: stopping) {
+        case .ignore:
             return
+        case .cancelPendingStart:
+            cancel()
+            return
+        case .stop:
+            stopping = true
+            speech?.stop()
+            if speech?.session.state == .idle { cancel() }
+            return
+        case .start:
+            stopping = false
+            error = nil
         }
         guard let profile = model.selectedProfile else { return }
         capture = PanelCapture(profile: profile, panel: model.panelState, expanded: expanded)
@@ -100,8 +111,6 @@ final class PanelController {
             cancel()
         case .captured:
             route(confirmed: false)
-        case .failed(let reason):
-            error = "Dictation failed: \(reason)"
         default:
             break
         }

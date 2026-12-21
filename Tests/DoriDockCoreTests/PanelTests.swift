@@ -30,8 +30,35 @@ struct PanelTests {
         #expect(first.runningCount == 1)
         #expect(first.answer == "Complete")
         #expect(try snapshot().showsFinish)
-        try service.markSeen(threadId: "recent")
+        let target = try #require(first.openTarget)
+        #expect(target.profileId == profile.id)
+        try service.markSeen(threadId: target.threadId)
         #expect(try !snapshot().showsFinish)
+    }
+
+    @Test func pillOpensLatestThreadEvenBeforeAnAnswer() {
+        let waiting = panel([message("Other", thread: "older")])
+        #expect(waiting.openTarget?.threadId == "recent")
+        let empty = PanelState(profile: profile, pill: nil, latest: nil, messages: [])
+        #expect(empty.openTarget == nil)
+    }
+
+    @Test func hotkeyRetriesFailuresButProtectsFinalizingAndCapturedSpeech() {
+        #expect(PanelCapture.hotkeyAction(for: nil, stopping: false) == .start)
+        #expect(PanelCapture.hotkeyAction(for: .listening("Hi"), stopping: false) == .stop)
+        #expect(PanelCapture.hotkeyAction(for: .listening("Hi"), stopping: true) == .ignore)
+        for stopping in [false, true] {
+            #expect(PanelCapture.hotkeyAction(for: .failed(.recognitionFailed), stopping: stopping) == .start)
+            #expect(PanelCapture.hotkeyAction(for: .captured("Hi"), stopping: stopping) == .ignore)
+        }
+    }
+
+    @Test func failuresPointToTheRelevantRecoveryStep() {
+        typealias Failure = ListeningSession.Failure
+        #expect(Failure.permissionDenied.panelMessage.contains("Privacy & Security"))
+        #expect(Failure.audioInputUnavailable.panelMessage.contains("Sound"))
+        #expect(Failure.recognizerUnavailable.panelMessage.contains("language"))
+        #expect(Failure.recognitionFailed.panelMessage.contains("hotkey"))
     }
 
     @Test func previewUsesOnlyLatestDoriReplyInMostRecentThread() {
