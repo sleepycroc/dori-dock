@@ -27,7 +27,9 @@ struct HookInstallerTests {
         #expect(hooks["other"] == ["keep"])
         for command in ["reply", "done"] {
             let key = command == "reply" ? "threadReply" : "threadDone"
-            #expect(hooks[key] == [cli, command, "--dori", "work", "--thread", "{thread}", "--text", "{text}"])
+            #expect(hooks[key] == [
+                cli, command, "--dori", "work", "--thread", "{thread}", "--text", "{text}", "--key", "{key}",
+            ])
         }
         #expect(try installer.install() == nil)
         #expect(try Data(contentsOf: file) == installed)

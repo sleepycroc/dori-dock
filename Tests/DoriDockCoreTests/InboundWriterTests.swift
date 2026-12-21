@@ -27,12 +27,12 @@ struct InboundWriterTests {
         #expect(throws: InboundError.self) { try line.encoded() }
     }
 
-    @Test func concurrentAppendsKeepEachMessageExactlyOnce() async throws {
+    @Test func concurrentAppendsKeepEachLongMessageIntactExactlyOnce() async throws {
         let home = try adapterHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let paths = DockPaths(root: home)
         let writer = InboundWriter(paths: paths)
-        let texts = (0..<24).map { "owner-\($0)" }
+        let texts = (0..<64).map { String(repeating: "owner-\($0):", count: 2048) }
         try await withThrowingTaskGroup(of: Void.self) { group in
             for text in texts {
                 group.addTask {
@@ -43,7 +43,9 @@ struct InboundWriterTests {
         }
         let contents = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
         let expected = texts.map { "INBOUND dock work 42 1970-01-01T00:00:00Z owner \"\($0)\"" }
-        #expect(contents.hasSuffix("\n"))
-        #expect(contents.split(separator: "\n").map(String.init).sorted() == expected.sorted())
+        try #require(contents.hasSuffix("\n"))
+        let lines = contents.dropLast().split(separator: "\n", omittingEmptySubsequences: false)
+        try #require(lines.count == texts.count)
+        #expect(lines.map(String.init).sorted() == expected.sorted())
     }
 }

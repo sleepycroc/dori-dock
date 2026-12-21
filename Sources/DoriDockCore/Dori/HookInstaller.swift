@@ -12,7 +12,7 @@ public struct HookInstaller: Sendable {
 
     public init(profile: DoriProfile, cliPath: String, locations: ProfileLocations = .init()) {
         config = URL(fileURLWithPath: locations.configPath(for: profile)).resolvingSymlinksInPath()
-        let arguments = ["--dori", profile.id, "--thread", "{thread}", "--text", "{text}"]
+        let arguments = ["--dori", profile.id, "--thread", "{thread}", "--text", "{text}", "--key", "{key}"]
         threadReply = [cliPath, "reply"] + arguments
         threadDone = [cliPath, "done"] + arguments
     }

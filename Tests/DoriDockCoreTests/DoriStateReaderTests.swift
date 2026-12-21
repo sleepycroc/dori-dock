@@ -9,6 +9,27 @@ func adapterHome() throws -> URL {
 }
 
 struct DoriStateReaderTests {
+    @Test func missingLanesDirectoryReturnsAnEmptyRegistry() throws {
+        let home = try adapterHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reader = DoriStateReader(stateDirectory: home)
+        #expect(reader.lanes().isEmpty)
+    }
+
+    @Test func fileInsteadOfLanesDirectoryReportsUnavailableRegistry() throws {
+        let home = try adapterHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data("not a directory".utf8).write(to: home.appendingPathComponent("lanes"))
+
+        let results = DoriStateReader(stateDirectory: home).lanes()
+        try #require(results.count == 1)
+        guard case .registryUnavailable(let reason) = results[0] else {
+            Issue.record("Expected a registry error rather than a lane record or per-lane error")
+            return
+        }
+        #expect(!reason.isEmpty)
+    }
+
     @Test func profileRegistryKeepsValidLanesBesideUnreadableFiles() throws {
         let home = try adapterHome()
         defer { try? FileManager.default.removeItem(at: home) }
