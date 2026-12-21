@@ -1,0 +1,152 @@
+import Foundation
+
+public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConvertible {
+    case invalidId(String)
+    case duplicateId(String)
+    case unknownProfile(String)
+    case emptyName(String)
+    case relativePath(id: String, field: String)
+    case sharedConfigPath(String)
+    case sharedStateDirectory(String)
+    case unreadableConfig(path: String, reason: String)
+
+    public var errorDescription: String? { description }
+
+    public var description: String {
+        switch self {
+        case .invalidId(let id):
+            "Invalid profile ID '\(id)'. Use 1–40 lowercase letters, digits or hyphens, with no leading hyphen."
+        case .duplicateId(let id): "Profile ID '\(id)' is already registered."
+        case .unknownProfile(let id): "No profile is registered with ID '\(id)'."
+        case .emptyName(let id): "Enter a name for profile '\(id)'."
+        case .relativePath(let id, let field): "Use an absolute path for \(field) in profile '\(id)'."
+        case .sharedConfigPath(let path): "Multiple profiles use the same config file: \(path)."
+        case .sharedStateDirectory(let path): "Multiple profiles use the same state directory: \(path)."
+        case .unreadableConfig(let path, let reason): "Cannot read Dori config \(path): \(reason)."
+        }
+    }
+}
+
+public struct SettingsStore: Sendable {
+    private let paths: DockPaths
+    private let locations: ProfileLocations
+
+    public init(paths: DockPaths, locations: ProfileLocations) {
+        self.paths = paths
+        self.locations = locations
+    }
+
+    private func readSettings() throws -> DockSettings {
+        let data: Data
+        do {
+            data = try Data(contentsOf: paths.settingsFile)
+        } catch CocoaError.fileReadNoSuchFile {
+            return DockSettings()
+        }
+        return try JSONDecoder().decode(DockSettings.self, from: data)
+    }
+
+    public func load() throws -> DockSettings {
+        let settings = try readSettings()
+        try validate(settings)
+        return settings
+    }
+
+    public func save(_ settings: DockSettings) throws {
+        try validate(settings)
+        let data = try JSONEncoder().encode(settings)
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        try data.write(to: paths.settingsFile, options: .atomic)
+    }
+
+    // Validate the result so a changed external config cannot prevent repairing or removing its profile.
+    public func add(_ profile: DoriProfile) throws {
+        var settings = try readSettings()
+        settings.profiles.append(profile)
+        try save(settings)
+    }
+
+    public func update(_ profile: DoriProfile) throws {
+        var settings = try readSettings()
+        guard let index = settings.profiles.firstIndex(where: { $0.id == profile.id }) else {
+            throw SettingsValidationError.unknownProfile(profile.id)
+        }
+        settings.profiles[index] = profile
+        try save(settings)
+    }
+
+    public func remove(_ id: String) throws {
+        var settings = try readSettings()
+        guard let index = settings.profiles.firstIndex(where: { $0.id == id }) else {
+            throw SettingsValidationError.unknownProfile(id)
+        }
+        settings.profiles.remove(at: index)
+        if settings.selectedProfileId == id { settings.selectedProfileId = nil }
+        try save(settings)
+    }
+
+    public func select(_ id: String?) throws {
+        var settings = try readSettings()
+        settings.selectedProfileId = id
+        try save(settings)
+    }
+
+    public func validate(_ settings: DockSettings) throws {
+        var ids = Set<String>()
+        var configs = Set<String>()
+        var states = Set<String>()
+        for profile in settings.profiles {
+            let id = profile.id
+            guard id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) != nil else {
+                throw SettingsValidationError.invalidId(id)
+            }
+            guard ids.insert(id).inserted else { throw SettingsValidationError.duplicateId(id) }
+            guard !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw SettingsValidationError.emptyName(id)
+            }
+            guard locations.expand(profile.workingDirectory).hasPrefix("/") else {
+                throw SettingsValidationError.relativePath(id: id, field: "working directory")
+            }
+            let config = locations.expand(profile.configPath)
+            guard config.hasPrefix("/") else {
+                throw SettingsValidationError.relativePath(id: id, field: "config file")
+            }
+            guard configs.insert(URL(fileURLWithPath: config).resolvingSymlinksInPath().path).inserted else {
+                throw SettingsValidationError.sharedConfigPath(config)
+            }
+            if let path = profile.stateDirOverride, !locations.expand(path).hasPrefix("/") {
+                throw SettingsValidationError.relativePath(id: id, field: "state directory override")
+            }
+            let state = try stateDirectory(for: profile, config: config)
+            guard state.hasPrefix("/") else {
+                throw SettingsValidationError.relativePath(id: id, field: "state directory")
+            }
+            guard states.insert(URL(fileURLWithPath: state).resolvingSymlinksInPath().path).inserted else {
+                throw SettingsValidationError.sharedStateDirectory(state)
+            }
+        }
+        if let selected = settings.selectedProfileId, !ids.contains(selected) {
+            throw SettingsValidationError.unknownProfile(selected)
+        }
+    }
+
+    private func stateDirectory(for profile: DoriProfile, config: String) throws -> String {
+        let files = FileManager.default
+        var directory: ObjCBool = false
+        if files.fileExists(atPath: config, isDirectory: &directory),
+           directory.boolValue || !files.isReadableFile(atPath: config) {
+            throw SettingsValidationError.unreadableConfig(path: config, reason: "expected a readable file")
+        }
+        do {
+            // An override bypasses config parsing in ProfileLocations, but hooks still need a valid config.
+            if profile.stateDirOverride != nil {
+                var base = profile
+                base.stateDirOverride = nil
+                _ = try locations.effectiveStateDirectory(for: base)
+            }
+            return try locations.effectiveStateDirectory(for: profile)
+        } catch ProfileLocationError.unreadableConfig(let path, let reason) {
+            throw SettingsValidationError.unreadableConfig(path: path, reason: reason)
+        }
+    }
+}
