@@ -49,9 +49,13 @@ public struct ListeningSession: Sendable {
         case .stop:
             guard case .listening = state else { return }
             inputEnded = true
-        case .fail(.recognitionFailed) where inputEnded, .finish:
+        case .fail(.recognitionFailed), .finish:
             guard case .listening(let text) = state else { return }
             let draft = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if case .fail(let reason) = event, !inputEnded, draft.isEmpty {
+                state = .failed(reason)
+                return
+            }
             state = draft.isEmpty ? .idle : .captured(draft)
         case .edit(let text):
             guard case .captured = state else { return }

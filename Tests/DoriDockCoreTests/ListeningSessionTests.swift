@@ -2,6 +2,30 @@ import DoriDockCore
 import Testing
 
 struct ListeningSessionTests {
+    @Test func recognitionErrorBeforeStopKeepsTrimmedWordsForReview() {
+        var session = ListeningSession()
+        session.handle(.start)
+        session.handle(.partial(" last words\n"))
+        session.handle(.fail(.recognitionFailed))
+        #expect(session.state == .captured("last words"))
+    }
+
+    @Test func blankCaptionDoesNotHideRecognitionFailure() {
+        var session = ListeningSession()
+        session.handle(.start)
+        session.handle(.partial(" \n"))
+        session.handle(.fail(.recognitionFailed))
+        #expect(session.state == .failed(.recognitionFailed))
+    }
+
+    @Test func partialWordsDoNotHidePermissionFailure() {
+        var session = ListeningSession()
+        session.handle(.start)
+        session.handle(.partial("hello"))
+        session.handle(.fail(.permissionDenied))
+        #expect(session.state == .failed(.permissionDenied))
+    }
+
     @Test func recognitionErrorAfterStopKeepsPartialText() {
         var session = ListeningSession()
         session.handle(.start)
