@@ -12,6 +12,7 @@ private final class FloatingPanel: NSPanel {
 @Observable
 final class PanelController {
     let model: AppModel
+    let speaker: ReplySpeaker
     private let window = FloatingPanel(
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
         backing: .buffered, defer: false
@@ -23,8 +24,9 @@ final class PanelController {
     private(set) var error: String?
     private(set) var stopping = false
 
-    init(model: AppModel) {
+    init(model: AppModel, speaker: ReplySpeaker) {
         self.model = model
+        self.speaker = speaker
     }
 
     func show() {
@@ -36,7 +38,7 @@ final class PanelController {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.becomesKeyOnlyIfNeeded = true
-        let host = NSHostingView(rootView: PanelView(controller: self).environment(model))
+        let host = NSHostingView(rootView: PanelView(controller: self).environment(model).environment(speaker))
         host.sizingOptions = []
         window.contentView = host
         if let screen = NSScreen.main {
