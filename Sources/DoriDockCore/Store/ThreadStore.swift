@@ -1,0 +1,131 @@
+import Foundation
+import SQLite3
+
+/// One connection per instance. All access after initialization is serialized by `lock`.
+public final class ThreadStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private let database: SQLite
+    private let profileId: String
+
+    public init(profileId: String, paths: DockPaths = DockPaths()) throws {
+        guard !profileId.isEmpty, profileId != ".", profileId != "..",
+              !profileId.contains("/"), !profileId.utf8.contains(0) else {
+            throw ThreadStoreError.invalidProfileId
+        }
+        self.profileId = profileId
+        database = try SQLite(file: paths.storeFile(profileId))
+    }
+
+    @discardableResult
+    private func write(_ sql: String, _ values: [Binding]) throws -> Bool {
+        let changed = try lock.withLock { try database.change(sql, values) }
+        if changed { StoreNotifier.post(profileId: profileId) }
+        return changed
+    }
+
+    private static let threadColumns = """
+        id, title, status, created_at, updated_at, lane_key, lane_status, lane_session, last_seen_at
+        """
+
+    public func createThread(_ thread: DockThread) throws {
+        try write("INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            .text(thread.id), .text(thread.title), .text(thread.status.rawValue),
+            .date(thread.createdAt), .date(thread.updatedAt), .text(thread.lane?.laneKey),
+            .text(thread.lane?.laneStatus), .text(thread.lane?.session), .date(thread.lastSeenAt),
+        ])
+    }
+
+    private static func decodeThread(_ row: Row) throws -> DockThread {
+        guard let id = row.text(0), let status = row.text(2).flatMap(ThreadStatus.init(rawValue:)) else {
+            throw ThreadStoreError.invalidRow
+        }
+        return DockThread(
+            id: id, title: row.text(1), status: status, createdAt: row.date(3), updatedAt: row.date(4),
+            lane: row.text(5).map { LaneLink(laneKey: $0, laneStatus: row.text(6), session: row.text(7)) },
+            lastSeenAt: sqlite3_column_type(row.statement, 8) == SQLITE_NULL ? nil : row.date(8)
+        )
+    }
+
+    public func thread(id: String) throws -> DockThread? {
+        try lock.withLock {
+            try database.query("SELECT \(Self.threadColumns) FROM threads WHERE id = ?",
+                               [.text(id)], decode: Self.decodeThread).first
+        }
+    }
+
+    public func threads() throws -> [DockThread] {
+        try lock.withLock {
+            try database.query("SELECT \(Self.threadColumns) FROM threads ORDER BY updated_at DESC, id",
+                               decode: Self.decodeThread)
+        }
+    }
+
+    private func update(_ id: String, _ assignments: String, _ values: [Binding]) throws {
+        guard try write("UPDATE threads SET \(assignments) WHERE id = ?", values + [.text(id)]) else {
+            throw ThreadStoreError.missingThread(id)
+        }
+    }
+
+    public func updateTitle(id: String, title: String?, at date: Date = Date()) throws {
+        try update(id, "title = ?, updated_at = max(updated_at, ?)", [.text(title), .date(date)])
+    }
+
+    public func updateStatus(id: String, status: ThreadStatus, at date: Date = Date()) throws {
+        try update(id, "status = ?, updated_at = max(updated_at, ?)", [.text(status.rawValue), .date(date)])
+    }
+
+    public func updateLane(id: String, lane: LaneLink?, at date: Date = Date()) throws {
+        try update(id, "lane_key = ?, lane_status = ?, lane_session = ?, updated_at = max(updated_at, ?)", [
+            .text(lane?.laneKey), .text(lane?.laneStatus), .text(lane?.session), .date(date),
+        ])
+    }
+
+    /// Reading a conversation does not reorder the thread list.
+    public func markSeen(id: String, at date: Date = Date()) throws {
+        try update(id, "last_seen_at = ?", [.date(date)])
+    }
+
+    private static let messageColumns = """
+        id, thread_id, role, text, raw_input, source, created_at, lane_key, evidence
+        """
+
+    /// Returns false for an already imported ID. The insert and activity trigger commit together.
+    @discardableResult
+    public func appendMessage(_ message: DockMessage) throws -> Bool {
+        let evidence = try JSONEncoder().encode(message.evidence)
+        return try write("""
+            INSERT INTO messages (\(Self.messageColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING
+            """, [
+                .text(message.id), .text(message.threadId), .text(message.role.rawValue),
+                .text(message.text), .text(message.rawInput), .text(message.source.rawValue),
+                .date(message.createdAt), .text(message.laneKey), .text(String(decoding: evidence, as: UTF8.self)),
+            ])
+    }
+
+    public func hasMessage(id: String) throws -> Bool {
+        try lock.withLock {
+            try database.query("SELECT 1 FROM messages WHERE id = ?", [.text(id)]) { _ in true }.first ?? false
+        }
+    }
+
+    public func messages(threadId: String) throws -> [DockMessage] {
+        try lock.withLock {
+            try database.query("""
+                SELECT \(Self.messageColumns) FROM messages WHERE thread_id = ? ORDER BY created_at, rowid
+                """, [.text(threadId)]) { row in
+                guard let id = row.text(0), let thread = row.text(1),
+                      let role = row.text(2).flatMap(MessageRole.init(rawValue:)),
+                      let text = row.text(3), let source = row.text(5).flatMap(InputSource.init(rawValue:)),
+                      let evidence = row.text(8) else {
+                    throw ThreadStoreError.invalidRow
+                }
+                return DockMessage(
+                    id: id, threadId: thread, role: role, text: text, rawInput: row.text(4),
+                    source: source, createdAt: row.date(6), laneKey: row.text(7),
+                    evidence: try JSONDecoder().decode([String].self, from: Data(evidence.utf8))
+                )
+            }
+        }
+    }
+}
