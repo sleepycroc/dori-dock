@@ -8,21 +8,22 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case relativePath(id: String, field: String)
     case sharedConfigPath(String)
     case sharedStateDirectory(String)
-    case unreadableConfig(path: String, reason: String)
+    case unreadableConfig(id: String, path: String, reason: String)
 
     public var errorDescription: String? { description }
 
     public var description: String {
         switch self {
         case .invalidId(let id):
-            "Invalid profile ID '\(id)'. Use 1–40 lowercase letters, digits or hyphens, with no leading hyphen."
+            "Invalid profile ID '\(id)'. Use 1-40 lowercase letters, digits or hyphens, with no leading hyphen."
         case .duplicateId(let id): "Profile ID '\(id)' is already registered."
         case .unknownProfile(let id): "No profile is registered with ID '\(id)'."
         case .emptyName(let id): "Enter a name for profile '\(id)'."
         case .relativePath(let id, let field): "Use an absolute path for \(field) in profile '\(id)'."
         case .sharedConfigPath(let path): "Multiple profiles use the same config file: \(path)."
         case .sharedStateDirectory(let path): "Multiple profiles use the same state directory: \(path)."
-        case .unreadableConfig(let path, let reason): "Cannot read Dori config \(path): \(reason)."
+        case .unreadableConfig(let id, let path, let reason):
+            "Cannot read Dori config \(path) for profile '\(id)': \(reason)."
         }
     }
 }
@@ -36,7 +37,7 @@ public struct SettingsStore: Sendable {
         self.locations = locations
     }
 
-    private func readSettings() throws -> DockSettings {
+    public func load() throws -> DockSettings {
         let data: Data
         do {
             data = try Data(contentsOf: paths.settingsFile)
@@ -46,37 +47,44 @@ public struct SettingsStore: Sendable {
         return try JSONDecoder().decode(DockSettings.self, from: data)
     }
 
-    public func load() throws -> DockSettings {
-        let settings = try readSettings()
-        try validate(settings)
-        return settings
+    public func save(_ settings: DockSettings) throws {
+        try persist(settings, checkStateDirectories: false)
     }
 
-    public func save(_ settings: DockSettings) throws {
+    private func persist(_ input: DockSettings, checkStateDirectories: Bool) throws {
+        var settings = input
+        for index in settings.profiles.indices {
+            if settings.profiles[index].configPath.isEmpty {
+                settings.profiles[index].configPath = DoriProfile.defaultConfigPath
+            }
+            if settings.profiles[index].stateDirOverride == "" {
+                settings.profiles[index].stateDirOverride = nil
+            }
+        }
         try validate(settings)
+        if checkStateDirectories { try validateStateDirectories(settings.profiles) }
         let data = try JSONEncoder().encode(settings)
         try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
         try data.write(to: paths.settingsFile, options: .atomic)
     }
 
-    // Validate the result so a changed external config cannot prevent repairing or removing its profile.
     public func add(_ profile: DoriProfile) throws {
-        var settings = try readSettings()
+        var settings = try load()
         settings.profiles.append(profile)
-        try save(settings)
+        try persist(settings, checkStateDirectories: true)
     }
 
     public func update(_ profile: DoriProfile) throws {
-        var settings = try readSettings()
+        var settings = try load()
         guard let index = settings.profiles.firstIndex(where: { $0.id == profile.id }) else {
             throw SettingsValidationError.unknownProfile(profile.id)
         }
         settings.profiles[index] = profile
-        try save(settings)
+        try persist(settings, checkStateDirectories: true)
     }
 
     public func remove(_ id: String) throws {
-        var settings = try readSettings()
+        var settings = try load()
         guard let index = settings.profiles.firstIndex(where: { $0.id == id }) else {
             throw SettingsValidationError.unknownProfile(id)
         }
@@ -86,15 +94,15 @@ public struct SettingsStore: Sendable {
     }
 
     public func select(_ id: String?) throws {
-        var settings = try readSettings()
+        var settings = try load()
         settings.selectedProfileId = id
         try save(settings)
     }
 
+    /// Checks settings without parsing external Dori configs.
     public func validate(_ settings: DockSettings) throws {
         var ids = Set<String>()
         var configs = Set<String>()
-        var states = Set<String>()
         for profile in settings.profiles {
             let id = profile.id
             guard id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) != nil else {
@@ -107,26 +115,32 @@ public struct SettingsStore: Sendable {
             guard locations.expand(profile.workingDirectory).hasPrefix("/") else {
                 throw SettingsValidationError.relativePath(id: id, field: "working directory")
             }
-            let config = locations.expand(profile.configPath)
+            let config = locations.configPath(for: profile)
             guard config.hasPrefix("/") else {
                 throw SettingsValidationError.relativePath(id: id, field: "config file")
             }
             guard configs.insert(URL(fileURLWithPath: config).resolvingSymlinksInPath().path).inserted else {
                 throw SettingsValidationError.sharedConfigPath(config)
             }
-            if let path = profile.stateDirOverride, !locations.expand(path).hasPrefix("/") {
+            if let path = profile.stateDirOverride, !path.isEmpty, !locations.expand(path).hasPrefix("/") {
                 throw SettingsValidationError.relativePath(id: id, field: "state directory override")
-            }
-            let state = try stateDirectory(for: profile, config: config)
-            guard state.hasPrefix("/") else {
-                throw SettingsValidationError.relativePath(id: id, field: "state directory")
-            }
-            guard states.insert(URL(fileURLWithPath: state).resolvingSymlinksInPath().path).inserted else {
-                throw SettingsValidationError.sharedStateDirectory(state)
             }
         }
         if let selected = settings.selectedProfileId, !ids.contains(selected) {
             throw SettingsValidationError.unknownProfile(selected)
+        }
+    }
+
+    private func validateStateDirectories(_ profiles: [DoriProfile]) throws {
+        var states = Set<String>()
+        for profile in profiles {
+            let state = try stateDirectory(for: profile, config: locations.configPath(for: profile))
+            guard state.hasPrefix("/") else {
+                throw SettingsValidationError.relativePath(id: profile.id, field: "state directory")
+            }
+            guard states.insert(URL(fileURLWithPath: state).resolvingSymlinksInPath().path).inserted else {
+                throw SettingsValidationError.sharedStateDirectory(state)
+            }
         }
     }
 
@@ -135,7 +149,7 @@ public struct SettingsStore: Sendable {
         var directory: ObjCBool = false
         if files.fileExists(atPath: config, isDirectory: &directory),
            directory.boolValue || !files.isReadableFile(atPath: config) {
-            throw SettingsValidationError.unreadableConfig(path: config, reason: "expected a readable file")
+            throw SettingsValidationError.unreadableConfig(id: profile.id, path: config, reason: "expected a readable file")
         }
         do {
             // An override bypasses config parsing in ProfileLocations, but hooks still need a valid config.
@@ -146,7 +160,7 @@ public struct SettingsStore: Sendable {
             }
             return try locations.effectiveStateDirectory(for: profile)
         } catch ProfileLocationError.unreadableConfig(let path, let reason) {
-            throw SettingsValidationError.unreadableConfig(path: path, reason: reason)
+            throw SettingsValidationError.unreadableConfig(id: profile.id, path: path, reason: reason)
         }
     }
 }

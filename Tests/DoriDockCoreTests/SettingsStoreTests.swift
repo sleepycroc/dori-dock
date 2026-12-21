@@ -42,6 +42,7 @@ struct SettingsStoreTests {
         try withStore { store in
             try store.save(DockSettings())
             try Data("{".utf8).write(to: paths.settingsFile)
+            #expect(throws: DecodingError.self) { try store.load() }
             #expect(throws: DecodingError.self) { try store.add(work) }
             #expect(try Data(contentsOf: paths.settingsFile) == Data("{".utf8))
         }
@@ -100,17 +101,58 @@ struct SettingsStoreTests {
             #expect(throws: SettingsValidationError.emptyName(work.id)) { try store.add(blank) }
             var relative = work
             relative.workingDirectory = "work"
-            #expect(throws: SettingsValidationError.self) { try store.add(relative) }
+            #expect(throws: SettingsValidationError.relativePath(id: work.id, field: "working directory")) {
+                try store.add(relative)
+            }
             relative = work
             relative.configPath = "config.json"
-            #expect(throws: SettingsValidationError.self) { try store.add(relative) }
+            #expect(throws: SettingsValidationError.relativePath(id: work.id, field: "config file")) {
+                try store.add(relative)
+            }
             relative = work
             relative.stateDirOverride = "state"
-            #expect(throws: SettingsValidationError.self) { try store.add(relative) }
+            #expect(throws: SettingsValidationError.relativePath(id: work.id, field: "state directory override")) {
+                try store.add(relative)
+            }
         }
     }
 
-    @Test func removalClearsSelectionEvenWhenConfigBecomesUnreadable() throws {
+    @Test func emptyConfigPathUsesDefaultConfig() throws {
+        try withStore { store in
+            var profile = work
+            profile.configPath = ""
+            try store.add(profile)
+            #expect(try store.load().profiles == [work])
+        }
+    }
+
+    @Test func emptyOverrideIsStoredAsNil() throws {
+        try withStore { store in
+            var profile = work
+            profile.stateDirOverride = ""
+            try store.add(profile)
+            #expect(try store.load().profiles == [work])
+        }
+    }
+
+    @Test func unreadableConfigIdentifiesProfileOnAddAndUpdate() throws {
+        try withStore { store in
+            let config = home.appendingPathComponent("broken.json")
+            try Data("[]".utf8).write(to: config)
+            var profile = work
+            profile.configPath = config.path
+            let error = SettingsValidationError.unreadableConfig(
+                id: work.id, path: config.path, reason: "not a JSON object"
+            )
+            #expect(throws: error) { try store.add(profile) }
+            try store.add(work)
+            profile.stateDirOverride = "~/state"
+            #expect(throws: error) { try store.update(profile) }
+            #expect(try store.load().profiles == [work])
+        }
+    }
+
+    @Test func corruptedConfigDoesNotPreventListingSelectionOrRemoval() throws {
         try withStore { store in
             try store.add(work)
             try store.select(work.id)
@@ -118,10 +160,14 @@ struct SettingsStoreTests {
             updated.name = "Updated"
             updated.configPath = "~/work.json"
             updated.stateDirOverride = "~/state"
+            let config = home.appendingPathComponent("work.json")
+            try Data("{}".utf8).write(to: config)
             try store.update(updated)
             #expect(try store.load() == DockSettings(profiles: [updated], selectedProfileId: work.id))
-            try Data("[]".utf8).write(to: home.appendingPathComponent("work.json"))
-            #expect(throws: SettingsValidationError.self) { try store.load() }
+            try Data("[]".utf8).write(to: config)
+            #expect(try store.load().profiles == [updated])
+            try store.select(nil)
+            try store.select(work.id)
             try store.remove(work.id)
             #expect(try store.load() == DockSettings())
         }
