@@ -1,10 +1,25 @@
 import DoriDockCore
 import SwiftUI
 
+/// The scene exists even when no window content has been created yet.
+struct MainWindowScene<Content: View>: Scene {
+    let model: AppModel
+    @ViewBuilder let content: () -> Content
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Scene {
+        Window("dori-dock", id: MainWindowView.windowId, content: content)
+            .onChange(of: model.windowRequest, initial: true) { _, request in
+                guard request != nil else { return }
+                openWindow(id: MainWindowView.windowId)
+                NSApp.activate()
+            }
+    }
+}
+
 struct MainWindowView: View {
     static let windowId = "main"
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,33 +32,14 @@ struct MainWindowView: View {
                 .padding(10)
             }
             if let profile = model.selectedProfile {
-                HStack {
-                    Picker("Dori", selection: Binding(get: { profile.id }, set: model.select)) {
-                        ForEach(model.profiles) { Text($0.name).tag($0.id) }
-                    }
-                    .frame(maxWidth: 260)
-                    Spacer()
-                    if !model.laneReadErrors.isEmpty {
-                        Menu {
-                            ForEach(model.laneReadErrors.indices, id: \.self) { index in
-                                Text(String(describing: model.laneReadErrors[index]))
-                            }
-                        } label: {
-                            Label("Lane errors (\(model.laneReadErrors.count))", systemImage: "exclamationmark.triangle")
-                        }
-                        .fixedSize()
-                    }
-                    SettingsLink { Image(systemName: "gearshape") }.help("Settings")
-                }
-                .padding(12)
+                profileBar
                 Divider()
                 HSplitView {
                     sidebar
                     VStack(spacing: 0) {
                         ConversationView(profile: profile, messages: model.messages)
                         Divider()
-                        ComposerView(profile: profile, threadId: model.selectedThreadId, locale: model.settings.speechLocale)
-                            .id(ComposerTarget(profile: profile, thread: model.selectedThreadId, locale: model.settings.speechLocale))
+                        composer(for: profile)
                     }
                     .frame(minWidth: 420)
                 }
@@ -58,20 +54,53 @@ struct MainWindowView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 480)
-        .onAppear {
-            model.showMainWindow = { [openWindow] in openWindow(id: Self.windowId) }
+    }
+
+    private func composer(for profile: DoriProfile) -> some View {
+        @Bindable var model = model
+        let thread = model.selectedThreadId
+        let locale = model.settings.speechLocale
+        return ComposerView(
+            profile: profile, threadId: thread, locale: locale,
+            draft: $model.drafts[dynamicMember: \ConversationDrafts[profile.id, thread]]
+        )
+        .id(ComposerTarget(profile: profile, thread: thread, locale: locale))
+    }
+
+    private var profileBar: some View {
+        @Bindable var model = model
+        let errors = model.laneReadErrors
+        return HStack {
+            Picker("Dori", selection: $model.selectedProfileId) {
+                ForEach(model.profiles) { Text($0.name).tag(Optional($0.id)) }
+            }
+            .frame(maxWidth: 260)
+            Spacer()
+            if !errors.isEmpty {
+                Menu {
+                    ForEach(errors.indices, id: \.self) { index in
+                        Text(String(describing: errors[index]))
+                    }
+                } label: {
+                    Label("Lane errors (\(errors.count))", systemImage: "exclamationmark.triangle")
+                }
+                .fixedSize()
+            }
+            SettingsLink { Image(systemName: "gearshape") }.help("Settings")
         }
+        .padding(12)
     }
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
+        @Bindable var model = model
+        return VStack(spacing: 0) {
             Button {
                 model.selectThread(nil)
             } label: {
                 Label("New thread", systemImage: "square.and.pencil").frame(maxWidth: .infinity)
             }
             .padding(12)
-            List(model.threads, selection: Binding(get: { model.selectedThreadId }, set: model.selectThread)) { thread in
+            List(model.threads, selection: $model.selectedThreadId) { thread in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(thread.displayTitle).lineLimit(1)
                     Label(thread.status.rawValue.capitalized, systemImage: thread.statusSymbol)

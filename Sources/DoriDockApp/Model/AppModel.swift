@@ -1,5 +1,5 @@
-import AppKit
 import DoriDockCore
+import Foundation
 import Observation
 
 /// Serialize journal imports across rapid profile switches without blocking the UI.
@@ -15,17 +15,36 @@ private actor LaneSync {
 final class AppModel {
     let settingsStore = SettingsStore(paths: DockPaths(), locations: ProfileLocations())
     private var state = ConversationState()
+    var drafts = ConversationDrafts()
     private(set) var messages: [DockMessage] = []
     private(set) var pillState: PillState?
     private(set) var laneReadErrors: [ThreadSyncIssue] = []
-    var lastError: String?
-    @ObservationIgnored var showMainWindow: (() -> Void)?
+    private var sendError: String?
+    private var generalError: String?
+    var lastError: String? {
+        get { sendError ?? generalError }
+        set {
+            if newValue == nil, sendError != nil {
+                sendError = nil
+            } else {
+                generalError = newValue
+            }
+        }
+    }
+    private(set) var windowRequest: UUID?
 
     var settings: DockSettings { state.settings }
     var profiles: [DoriProfile] { settings.profiles }
     var selectedProfile: DoriProfile? { state.selectedProfile }
     var threads: [DockThread] { state.threads }
-    var selectedThreadId: String? { state.selectedThreadId }
+    var selectedProfileId: String? {
+        get { selectedProfile?.id }
+        set { if let newValue { select(newValue) } }
+    }
+    var selectedThreadId: String? {
+        get { state.selectedThreadId }
+        set { selectThread(newValue) }
+    }
     var runningCount: Int { pillState?.runningCount ?? 0 }
     var finishedSinceLastSeen: Bool { pillState?.finishedSinceLastSeen ?? false }
 
@@ -74,7 +93,8 @@ final class AppModel {
         messages = []
         laneReadErrors = []
         pillState = nil
-        lastError = nil
+        sendError = nil
+        generalError = nil
         guard let profile = selectedProfile else { return }
         do {
             observer = try StoreNotifier.observe(profileId: profile.id) { [weak self] in
@@ -125,42 +145,49 @@ final class AppModel {
 
     /// Prefer the active profile when two stores contain the same bare ID.
     func openThread(_ id: String, profileId: String? = nil) {
-        defer {
-            showMainWindow?()
-            NSApp.activate()
-        }
-        do {
-            let candidates = [selectedProfile].compactMap { $0 } + profiles.filter { $0 != selectedProfile }
-            for profile in candidates where profileId == nil || profile.id == profileId {
+        defer { windowRequest = UUID() }
+        let candidates = [selectedProfile].compactMap { $0 } + profiles.filter { $0 != selectedProfile }
+        var failures: [String] = []
+        for profile in candidates where profileId == nil || profile.id == profileId {
+            do {
                 guard try service(for: profile).store.thread(id: id) != nil else { continue }
-                if profile != selectedProfile { select(profile.id) }
-                guard selectedProfile == profile else { return }
-                refresh()
-                selectThread(id)
-                return
+            } catch {
+                failures.append("\(profile.name): \(error)")
+                continue
             }
-            lastError = "Thread \(id) was not found."
-        } catch {
-            lastError = String(describing: error)
+            if profile != selectedProfile { select(profile.id) }
+            guard selectedProfile == profile else { return }
+            refresh()
+            selectThread(id)
+            return
         }
+        lastError = failures.isEmpty ? "Thread \(id) was not found." : failures.joined(separator: "\n")
+    }
+
+    func canSend(to profile: DoriProfile, threadId: String?) -> Bool {
+        guard selectedProfile == profile, selectedThreadId == threadId else {
+            sendError = "Not sent. The selected Dori or thread changed. Return to the original draft to send it."
+            return false
+        }
+        return true
     }
 
     @discardableResult
     func send(text: String, source: InputSource, rawInput: String? = nil, threadId: String? = nil) -> String? {
         guard let profile = selectedProfile else {
-            lastError = "Register a Dori in Settings before sending."
+            sendError = "Register a Dori in Settings before sending."
             return nil
         }
         do {
             let id = try service(for: profile).send(
                 text: text, source: source, threadId: threadId, rawInput: rawInput
             )
-            lastError = nil
+            sendError = nil
             refresh()
             selectThread(id)
             return id
         } catch {
-            lastError = String(describing: error)
+            sendError = String(describing: error)
             return nil
         }
     }

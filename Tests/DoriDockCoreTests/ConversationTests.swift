@@ -90,6 +90,30 @@ struct ConversationTests {
         #expect(draft.text.isEmpty)
     }
 
+    @Test func switchingTargetsRetainsReviewAndKeepsNewThreadsSeparate() {
+        var drafts = ConversationDrafts()
+        drafts["one", "shared"].capture("original")
+        drafts["one", "shared"].text = "edited"
+        drafts["one", nil].text = "new conversation"
+        drafts["one", "other"].text = "another reply"
+        drafts["two", "shared"].text = "different Dori"
+        #expect(drafts["two", nil].text.isEmpty)
+        #expect(!drafts["two", "shared"].reviewing)
+        #expect(drafts["one", "shared"].reviewing)
+        #expect(drafts["one", "shared"].source == .voice)
+        #expect(drafts["one", "shared"].rawInput == "original")
+        #expect(drafts["one", "shared"].text == "edited")
+        drafts["one", "shared"].confirm { _, _, _ in false }
+        #expect(drafts["one", "shared"].text == "edited")
+        drafts["one", "shared"].confirm { _, _, _ in true }
+        #expect(drafts["one", "shared"].text.isEmpty)
+        #expect(!drafts["one", "shared"].reviewing)
+        drafts["one", "other"].cancel()
+        #expect(drafts["one", "other"].text.isEmpty)
+        #expect(drafts["one", nil].text == "new conversation")
+        #expect(drafts["two", "shared"].text == "different Dori")
+    }
+
     @Test func voiceSharesTheDraftAndCancelDiscardsIt() {
         var draft = MessageDraft()
         draft.text = "Check"

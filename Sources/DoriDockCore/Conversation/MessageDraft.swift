@@ -1,5 +1,25 @@
 import Foundation
 
+/// Each profile has its own new-thread draft as well as a draft for each reply.
+public struct ConversationDrafts: Sendable {
+    private struct Target: Hashable {
+        let profileId: String
+        let threadId: String?
+    }
+
+    private var entries: [Target: MessageDraft] = [:]
+
+    public init() {}
+
+    public subscript(profileId: String, threadId: String?) -> MessageDraft {
+        get { entries[Target(profileId: profileId, threadId: threadId)] ?? MessageDraft() }
+        set {
+            let target = Target(profileId: profileId, threadId: threadId)
+            entries[target] = newValue.text.isEmpty && !newValue.reviewing ? nil : newValue
+        }
+    }
+}
+
 public struct MessageDraft: Sendable {
     public var text = ""
     public private(set) var source: InputSource = .text

@@ -6,7 +6,7 @@ struct ComposerView: View {
     let threadId: String?
     let locale: String
     @Environment(AppModel.self) private var model
-    @State private var draft = MessageDraft()
+    @Binding var draft: MessageDraft
     @State private var speech: SpeechRecognizer?
 
     private var listening: Bool {
@@ -31,33 +31,7 @@ struct ComposerView: View {
                 .textFieldStyle(.roundedBorder)
                 .disabled(listening)
                 .onSubmit { draft.review() }
-            HStack {
-                if !draft.reviewing {
-                    Button(action: toggleMic) {
-                        Label(listening ? "Stop dictation" : "Dictate", systemImage: listening ? "stop.fill" : "mic")
-                    }
-                }
-                Spacer()
-                if listening || !draft.text.isEmpty || draft.reviewing {
-                    Button("Cancel") {
-                        speech?.cancel()
-                        draft.cancel()
-                    }
-                }
-                if draft.reviewing {
-                    Button("Send") {
-                        guard model.selectedProfile == profile, model.selectedThreadId == threadId else { return }
-                        draft.confirm { text, source, raw in
-                            model.send(text: text, source: source, rawInput: raw, threadId: threadId) != nil
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!draft.canSubmit)
-                } else {
-                    Button("Review") { draft.review() }
-                        .disabled(listening || !draft.canSubmit)
-                }
-            }
+            controls
         }
         .padding(14)
         .onChange(of: speech?.session.state) { _, state in
@@ -67,6 +41,38 @@ struct ComposerView: View {
             }
         }
         .onDisappear { speech?.cancel() }
+    }
+
+    private var controls: some View {
+        HStack {
+            if !draft.reviewing {
+                Button(action: toggleMic) {
+                    Label(listening ? "Stop dictation" : "Dictate", systemImage: listening ? "stop.fill" : "mic")
+                }
+            }
+            Spacer()
+            if listening || !draft.text.isEmpty || draft.reviewing {
+                Button("Cancel") {
+                    speech?.cancel()
+                    draft.cancel()
+                }
+            }
+            if draft.reviewing {
+                Button("Send", action: send)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!draft.canSubmit)
+            } else {
+                Button("Review") { draft.review() }
+                    .disabled(listening || !draft.canSubmit)
+            }
+        }
+    }
+
+    private func send() {
+        guard model.canSend(to: profile, threadId: threadId) else { return }
+        draft.confirm { text, source, raw in
+            model.send(text: text, source: source, rawInput: raw, threadId: threadId) != nil
+        }
     }
 
     private func toggleMic() {
