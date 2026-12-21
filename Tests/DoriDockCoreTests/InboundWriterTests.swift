@@ -1,0 +1,49 @@
+import DoriDockCore
+import Foundation
+import Testing
+
+struct InboundWriterTests {
+    private static func message(_ text: String) -> DockMessage {
+        DockMessage(id: "msg", threadId: "42", role: .owner, text: text, source: .text, createdAt: Date(timeIntervalSince1970: 0))
+    }
+
+    @Test func onlyClosedLanesReopenAndOwnerTextStaysOneJSONString() throws {
+        let message = Self.message("say \"hi\"\r\n$(date) \\ reopen=fake")
+        let prefix = "INBOUND dock work 42 1970-01-01T00:00:00Z owner "
+        for status in LaneRecord.Status.allCases {
+            let lane = LaneLink(laneKey: "job", laneStatus: status.rawValue)
+            let line = try InboundLine(doriId: "work", message: message, lane: lane).encoded()
+            let suffix = status == .closed ? " reopen=job" : ""
+            #expect(line.hasPrefix(prefix))
+            #expect(line.hasSuffix(suffix))
+            #expect(line.firstIndex(where: { $0.isNewline }) == nil)
+            let payload = line.dropFirst(prefix.count).dropLast(suffix.count)
+            #expect(try JSONDecoder().decode(String.self, from: Data(payload.utf8)) == message.text)
+        }
+    }
+
+    @Test func invalidProfileCannotEscapeInboxRoot() throws {
+        let line = InboundLine(doriId: "../other", message: Self.message("test"))
+        #expect(throws: InboundError.self) { try line.encoded() }
+    }
+
+    @Test func concurrentAppendsKeepEachMessageExactlyOnce() async throws {
+        let home = try adapterHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let paths = DockPaths(root: home)
+        let writer = InboundWriter(paths: paths)
+        let texts = (0..<24).map { "owner-\($0)" }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for text in texts {
+                group.addTask {
+                    try writer.append(InboundLine(doriId: "work", message: Self.message(text)))
+                }
+            }
+            try await group.waitForAll()
+        }
+        let contents = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
+        let expected = texts.map { "INBOUND dock work 42 1970-01-01T00:00:00Z owner \"\($0)\"" }
+        #expect(contents.hasSuffix("\n"))
+        #expect(contents.split(separator: "\n").map(String.init).sorted() == expected.sorted())
+    }
+}
