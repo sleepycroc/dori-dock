@@ -1,0 +1,58 @@
+import DoriDockCore
+import Foundation
+import Testing
+
+struct SettingsFormTests {
+    @Test func editingPreservesValuesAndClearsOptionalFields() {
+        let profile = DoriProfile(
+            id: "work", name: "Work", workingDirectory: "~/Projects",
+            configPath: "~/work.json", stateDirOverride: "~/state", runtime: .herdr, leadSession: "pane-1"
+        )
+        var form = ProfileForm(profile)
+        #expect(form.profile == profile)
+        form.configPath = ""
+        form.stateDirOverride = ""
+        form.leadSession = "  "
+        #expect(form.profile.configPath == DoriProfile.defaultConfigPath)
+        #expect(form.profile.stateDirOverride == nil)
+        #expect(form.profile.leadSession == nil)
+        #expect(ProfileForm().configPath == DoriProfile.defaultConfigPath)
+    }
+
+    @Test func storeFailuresIdentifyTheFieldWithoutChangingSavedProfiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(paths: DockPaths(root: root), locations: ProfileLocations(homeDirectory: root.path))
+        let saved = DoriProfile(id: "one", name: "One", workingDirectory: "~/work")
+        try store.add(saved)
+
+        func check(_ field: ProfileForm.Field, change: (inout ProfileForm) -> Void) throws {
+            var form = ProfileForm(saved)
+            form.id = "two"
+            form.configPath = "~/two.json"
+            change(&form)
+            do {
+                try store.add(form.profile)
+                Issue.record("Unexpectedly saved \(form.profile)")
+            } catch let error as SettingsValidationError {
+                #expect(error.formField == field)
+            }
+        }
+
+        try check(.id) { $0.id = "Not valid" }
+        try check(.id) { $0.id = saved.id }
+        try check(.name) { $0.name = " " }
+        try check(.workingDirectory) { $0.workingDirectory = "relative" }
+        try check(.configPath) { $0.configPath = "relative.json" }
+        try check(.configPath) { $0.configPath = "" }
+        try check(.stateDirOverride) { $0.stateDirOverride = "relative" }
+        try check(.stateDirOverride) { _ in } // Both use the default state directory.
+        let config = root.appendingPathComponent("two.json")
+        try Data(#"{"stateDir":"relative"}"#.utf8).write(to: config)
+        try check(.stateDirOverride) { _ in }
+        try Data("invalid".utf8).write(to: config)
+        try check(.configPath) { _ in }
+        #expect(try store.load().profiles == [saved])
+        #expect(SettingsValidationError.unknownProfile("missing").formField == .id)
+    }
+}
