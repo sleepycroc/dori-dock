@@ -35,6 +35,7 @@ extension SQLite {
                     lane_key TEXT,
                     evidence TEXT NOT NULL CHECK(json_valid(evidence))
                 );
+                CREATE INDEX threads_by_activity ON threads(updated_at DESC, id);
                 CREATE INDEX messages_by_thread ON messages(thread_id, created_at);
                 CREATE TRIGGER message_activity AFTER INSERT ON messages BEGIN
                     UPDATE threads SET updated_at = max(updated_at, NEW.created_at)

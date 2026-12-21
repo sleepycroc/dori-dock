@@ -3,13 +3,13 @@ import Foundation
 import SQLite3
 import Testing
 
-final class ThreadStoreTests {
+struct ThreadStoreTests {
     private let profile = UUID().uuidString.lowercased()
     private let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
     private let start = Date(timeIntervalSinceReferenceDate: 100.125)
     private let later = Date(timeIntervalSinceReferenceDate: 200.25)
 
-    deinit {
+    private func cleanUp() {
         do {
             try FileManager.default.removeItem(at: paths.root)
         } catch {
@@ -31,6 +31,7 @@ final class ThreadStoreTests {
     }
 
     @Test func reopenPreservesMessagesAndEditedMetadata() throws {
+        defer { cleanUp() }
         let lane = LaneLink(laneKey: "job", laneStatus: "verified-done", session: "session")
         let seen = later.addingTimeInterval(1)
         do {
@@ -51,6 +52,7 @@ final class ThreadStoreTests {
     }
 
     @Test func openConnectionsSeeEachOthersChangesInActivityOrder() throws {
+        defer { cleanUp() }
         let app = try open()
         let cli = try open()
         try app.createThread(thread)
@@ -67,7 +69,43 @@ final class ThreadStoreTests {
         #expect(try app.messages(threadId: "other").isEmpty)
     }
 
+    @Test func appReadsCommittedMessagesWhileCLIWrites() async throws {
+        defer { cleanUp() }
+        let cli = try open()
+        let app = try open()
+        try cli.createThread(thread)
+        let expected = (1...64).map { index in
+            DockMessage(id: "m\(index)", threadId: "t", role: .dori, text: "reply \(index)",
+                        source: .cli, createdAt: start.addingTimeInterval(Double(index)))
+        }
+
+        // Bound each batch so reads are interleaved with writes even on a serial executor.
+        for offset in stride(from: 0, to: expected.count, by: 8) {
+            let batch = expected.dropFirst(offset).prefix(8)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    for message in batch {
+                        try cli.appendMessage(message)
+                    }
+                }
+                for _ in batch {
+                    group.addTask {
+                        let threads = try app.threads()
+                        let messages = try app.messages(threadId: "t")
+                        #expect(threads.map(\.id) == ["t"])
+                        #expect((offset...offset + batch.count).contains(messages.count))
+                        #expect(messages == Array(expected.prefix(messages.count)))
+                    }
+                }
+                try await group.waitForAll()
+            }
+        }
+        #expect(try app.messages(threadId: "t") == expected)
+        #expect(try app.threads().first?.updatedAt == expected.last?.createdAt)
+    }
+
     @Test func concurrentImportsAcrossConnectionsInsertExactlyOnce() async throws {
+        defer { cleanUp() }
         let app = try open()
         let cli = try open()
         try app.createThread(thread)
@@ -83,6 +121,7 @@ final class ThreadStoreTests {
     }
 
     @Test func orphanMessageFailsWithForeignKeyConstraint() throws {
+        defer { cleanUp() }
         let store = try open()
         do {
             try store.appendMessage(report)
@@ -95,6 +134,7 @@ final class ThreadStoreTests {
     }
 
     @Test func reimportDoesNotOverwriteOrBumpActivity() throws {
+        defer { cleanUp() }
         let store = try open()
         try store.createThread(thread)
         try store.appendMessage(report)
@@ -109,6 +149,7 @@ final class ThreadStoreTests {
     }
 
     @Test func writeNotifiesActiveProfileObserverAfterCommit() throws {
+        defer { cleanUp() }
         let store = try open()
         let reader = try open()
         let queue = DispatchQueue(label: profile)
@@ -131,19 +172,22 @@ final class ThreadStoreTests {
         #expect(received.wait(timeout: .now() + 3) == .success)
     }
 
-    @Test func repeatedOpenRecordsOnlyVersionOneAtProfilePath() throws {
+    @Test func repeatedOpenPreservesWALAndRecordsOnlyVersionOne() throws {
+        defer { cleanUp() }
         for _ in 0..<3 { _ = try open() }
 
         var db: OpaquePointer?
-        defer { sqlite3_close(db) }
+        defer { #expect(sqlite3_close_v2(db) == SQLITE_OK) }
         let file = paths.storeFile(profile)
         try #require(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        let sql = "SELECT version FROM schema_migrations"
+        let sql = "SELECT version, journal_mode FROM schema_migrations CROSS JOIN pragma_journal_mode"
         try #require(sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK)
         try #require(sqlite3_step(statement) == SQLITE_ROW)
         #expect(sqlite3_column_int(statement, 0) == 1)
+        let mode = try #require(sqlite3_column_text(statement, 1))
+        #expect(String(cString: mode) == "wal")
         #expect(sqlite3_step(statement) == SQLITE_DONE)
     }
 }

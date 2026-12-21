@@ -3,6 +3,7 @@ import SQLite3
 
 public enum ThreadStoreError: Error, Equatable {
     case invalidProfileId
+    case walUnavailable(actualMode: String?)
     case sqlite(code: Int32, message: String)
     case invalidRow
     case unsupportedSchema(Int32)
@@ -51,16 +52,23 @@ final class SQLite {
         let code = sqlite3_open(file.path, &connection)
         guard code == SQLITE_OK, let connection else {
             let message = String(cString: sqlite3_errmsg(connection))
-            sqlite3_close(connection)
+            Self.close(connection)
             throw ThreadStoreError.sqlite(code: code, message: message)
         }
         handle = connection
         try check(sqlite3_busy_timeout(handle, 5000))
-        try execute("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+        let mode = try query("PRAGMA journal_mode = WAL") { $0.text(0) }.first ?? nil
+        guard mode == "wal" else { throw ThreadStoreError.walUnavailable(actualMode: mode) }
+        try execute("PRAGMA foreign_keys = ON")
         try migrate()
     }
 
-    deinit { sqlite3_close(handle) }
+    deinit { Self.close(handle) }
+
+    private static func close(_ connection: OpaquePointer?) {
+        let result = sqlite3_close_v2(connection)
+        assert(result == SQLITE_OK, "SQLite close failed with code \(result)")
+    }
 
     private func check(_ code: Int32) throws {
         guard code == SQLITE_OK else {
