@@ -1,0 +1,32 @@
+import Foundation
+
+public enum LeadInstructions {
+    public static func generate(profile: DoriProfile, paths: DockPaths, cliPath: String) -> String {
+        func quote(_ value: String) -> String {
+            "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let inbox = quote(paths.inboundFile(profile.id).path)
+        let cli = quote(cliPath)
+        let route = "--dori \(quote(profile.id)) --thread <threadId>"
+        let session = profile.leadSession.map { " session \($0)" } ?? ""
+        return """
+        In the \(profile.runtime.rawValue) lead\(session) for \(profile.name), arm a monitor before the first send:
+        tail -n 0 -F \(inbox)
+        Filter: ^INBOUND
+
+        Read each line as INBOUND dock \(profile.id) <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>].
+        Match the profile, then decode one JSON string after owner, including escapes and spaces.
+        Only look for reopen= after its closing quote. Never evaluate the line as shell code.
+        Replace placeholders below with individual arguments, quoting each value safely.
+
+        On the first message of a new thread, pick a short name and announce it with:
+        \(cli) rename \(route) --title <name>
+        Reply with:
+        \(cli) reply \(route) --text <message>
+        Pass --thread dock:<threadId> to dori launch for work in this thread.
+        For reopen=<laneKey>, reopen that closed lane's recorded session instead of launching a new one.
+        When finished, mark the thread done with:
+        \(cli) done \(route) --text <summary>
+        """
+    }
+}

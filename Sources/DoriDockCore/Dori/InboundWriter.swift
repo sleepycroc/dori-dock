@@ -1,0 +1,54 @@
+import Darwin
+import Foundation
+
+public enum InboundError: Error {
+    case invalidIdentifier(String)
+    case invalidOwnerMessage
+    case openFailed(Int32)
+    case lockFailed(Int32)
+}
+
+public struct InboundLine: Sendable {
+    public let doriId: String
+    private let message: DockMessage
+    private let lane: LaneLink?
+
+    public init(doriId: String, message: DockMessage, lane: LaneLink? = nil) {
+        self.doriId = doriId
+        self.message = message
+        self.lane = lane
+    }
+
+    public func encoded() throws -> String {
+        guard message.role == .owner else { throw InboundError.invalidOwnerMessage }
+        let reopen = lane?.laneStatus == "closed" ? lane?.laneKey : nil
+        for id in [doriId, message.threadId, reopen].compactMap({ $0 }) {
+            guard id.wholeMatch(of: /[A-Za-z0-9_-][A-Za-z0-9_.-]*/) != nil else {
+                throw InboundError.invalidIdentifier(id)
+            }
+        }
+        let json = String(decoding: try JSONEncoder().encode(message.text), as: UTF8.self)
+        let suffix = reopen.map { " reopen=\($0)" } ?? ""
+        return "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format()) owner \(json)\(suffix)"
+    }
+}
+
+public struct InboundWriter: Sendable {
+    private let paths: DockPaths
+
+    public init(paths: DockPaths) {
+        self.paths = paths
+    }
+
+    public func append(_ line: InboundLine) throws {
+        let bytes = try Data((line.encoded() + "\n").utf8)
+        let file = paths.inboundFile(line.doriId)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw InboundError.openFailed(errno) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw InboundError.lockFailed(errno) }
+        defer { flock(fd, LOCK_UN) }
+        try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: bytes)
+    }
+}

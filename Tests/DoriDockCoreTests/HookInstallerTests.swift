@@ -1,0 +1,60 @@
+import DoriDockCore
+import Foundation
+import Testing
+
+struct HookInstallerTests {
+    private let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~", configPath: "~/work.json")
+    private let cli = "/Applications/Dori Dock/bin/dori-dock"
+
+    @Test func previewIsReadOnlyAndInstallPreservesUnrelatedSettingsAndBacksUpOnce() throws {
+        let home = try adapterHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent("work.json")
+        let original = Data(#"{"custom":{"enabled":true},"hooks":{"other":["keep"],"threadReply":["old"]}}"#.utf8)
+        try original.write(to: file)
+        let installer = HookInstaller(profile: profile, cliPath: cli, locations: ProfileLocations(homeDirectory: home.path))
+        let preview = try installer.preview()
+        #expect(try Data(contentsOf: file) == original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.path) == ["work.json"])
+
+        let backup = try #require(try installer.install())
+        #expect(try Data(contentsOf: backup) == original)
+        let installed = try Data(contentsOf: file)
+        #expect(installed == preview)
+        let object = try #require(try JSONSerialization.jsonObject(with: installed) as? [String: Any])
+        #expect(object["custom"] as? [String: Bool] == ["enabled": true])
+        let hooks = try #require(object["hooks"] as? [String: [String]])
+        #expect(hooks["other"] == ["keep"])
+        for command in ["reply", "done"] {
+            let key = command == "reply" ? "threadReply" : "threadDone"
+            #expect(hooks[key] == [
+                cli, command, "--dori", "work", "--thread", "{thread}", "--text", "{text}", "--key", "{key}",
+            ])
+        }
+        #expect(try installer.install() == nil)
+        #expect(try Data(contentsOf: file) == installed)
+        let names = try FileManager.default.contentsOfDirectory(atPath: home.path)
+        #expect(Set(names) == ["work.json", backup.lastPathComponent])
+    }
+
+    @Test(arguments: ["{", "[]", #"{"hooks":"invalid"}"#])
+    func invalidConfigIsNeverOverwritten(json: String) throws {
+        let home = try adapterHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent("work.json")
+        try Data(json.utf8).write(to: file)
+        let installer = HookInstaller(profile: profile, cliPath: cli, locations: ProfileLocations(homeDirectory: home.path))
+        #expect(throws: (any Error).self) { try installer.install() }
+        #expect(try Data(contentsOf: file) == Data(json.utf8))
+    }
+
+    @Test func monitorAndCommandsQuoteProfileSpecificPaths() {
+        let paths = DockPaths(root: URL(fileURLWithPath: "/tmp/owner's dock"))
+        let instructions = LeadInstructions.generate(profile: profile, paths: paths, cliPath: cli)
+        let commands = instructions.components(separatedBy: "\n")
+        #expect(commands.contains("tail -n 0 -F '/tmp/owner'\\''s dock/work/inbound.log'"))
+        for command in ["reply", "done", "rename"] {
+            #expect(commands.contains { $0.hasPrefix("'\(cli)' \(command) --dori 'work' --thread <threadId> ") })
+        }
+    }
+}
