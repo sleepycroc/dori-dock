@@ -36,6 +36,7 @@ The script builds the app and the `dori-dock` command, puts the command inside t
 To use the command from a terminal, link it onto your PATH (optional; the hooks use its full path either way):
 
 ```sh
+mkdir -p ~/.local/bin
 ln -s /Applications/dori-dock.app/Contents/Resources/bin/dori-dock ~/.local/bin/dori-dock
 ```
 
@@ -55,11 +56,11 @@ Open **Settings** (Command-Comma), click **Add profile…**, and add one profile
 | Runtime | `herdr` or `hc`, where its lead session runs. |
 | Lead session ID | The lead's herdr pane or hc terminal id, shown in the lead instructions. |
 
-Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.
+The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot start with a hyphen. Paths must be absolute (`~` is allowed). Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.
 
 Then, for each profile:
 
-1. **Install hooks.** Click **Install hooks**. dori-dock adds `hooks.threadReply` and `hooks.threadDone` to that Dori's config, keeps every other key, and writes a backup next to it first. From a terminal: `dori-dock hooks --dori <id> --write` (without `--write` it only prints the hooks).
+1. **Install hooks.** Click **Install hooks**. dori-dock sets `hooks.threadReply` and `hooks.threadDone` in that Dori's config and keeps every other key. If the config already had those two hooks (for example pointing at a messenger), they are replaced; when the config changes, a backup of the previous file is written next to it first. From a terminal: `dori-dock hooks --dori <id> --write` (without `--write` it only prints the hooks).
 2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. It tells the lead to watch the inbound file with `tail -n 0 -F <file>` filtered on `^INBOUND`, to name new threads and reply with `dori-dock`, to launch lanes with `--thread dock:<threadId>`, and to reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
 
 ### Several Doris
@@ -76,7 +77,7 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 ## Use
 
 - **Floating panel.** A small pill shows the current Dori, how many jobs are running, and a mark when one finished. It never takes focus from the app you are in.
-- **Talk.** Press Option-Space to start listening; the panel shows live captions. Nothing is sent until you press **Send**; **Cancel** discards it. Speaking from the pill starts a new thread; speaking from an open answer continues that thread.
+- **Talk.** Press Option-Space to start listening and again to stop; the panel shows live captions. Nothing is sent until you press **Send**; **Cancel** discards it. Speaking from the pill starts a new thread; speaking from an open answer continues that thread.
 - **Details.** Click the pill, or say "details", to open the thread in the main window. The small arrow on the pill expands it to show the latest answer.
 - **Main window.** Pick a Dori at the top, a thread on the left (working, waiting or done), and read the conversation with lane reports and evidence links in the middle. Type or dictate at the bottom; a draft is shown for confirmation before it is sent.
 - **Speech language.** Korean (`ko-KR`) by default; change it under **Settings > Preferences** and click **Save locale**.
@@ -90,13 +91,17 @@ dori-dock rename --dori ID --thread REF --title T
 dori-dock send --dori ID [--thread REF] --text T
 dori-dock hooks --dori ID [--write]
 dori-dock instructions --dori ID
+dori-dock --help
+dori-dock --version
 ```
 
-`REF` is `dock:<id>` or `<id>`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
+`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--thread none` (a lane with no thread) is skipped with a note and exits 0. `hooks --write` prints the backup path when one was written. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
 
 ## Privacy
 
-dori-dock sends no telemetry and makes no network requests. Everything it stores stays in `~/.dori-dock` (or `DORI_DOCK_HOME`).
+dori-dock sends no telemetry and has no network code of its own. Everything it stores stays in `~/.dori-dock` (or `DORI_DOCK_HOME`).
+
+Dictation uses Apple's Speech framework. It runs on device when your Mac has an on-device model for the chosen language; otherwise Apple's speech recognition servers process the audio, under Apple's privacy terms.
 
 Dori itself has its own anonymous usage telemetry. To turn it off, set `DORI_TELEMETRY=0` (or `DO_NOT_TRACK=1`) in the environment your Dori sessions run in.
 
