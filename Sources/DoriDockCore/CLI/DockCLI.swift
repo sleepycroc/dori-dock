@@ -1,0 +1,113 @@
+import Foundation
+
+public struct CLIResult: Sendable {
+    public let exitCode: Int32
+    public let stdout: String
+    public let stderr: String
+
+    fileprivate static func success(_ output: String = "") -> Self {
+        Self(exitCode: 0, stdout: output, stderr: "")
+    }
+
+    fileprivate static func failure(_ message: String, code: Int32 = 1) -> Self {
+        let line = message.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return Self(exitCode: code, stdout: "", stderr: "dori-dock: \(line)")
+    }
+}
+
+public struct DockCLI: Sendable {
+    private let paths: DockPaths
+    private let executable: URL?
+
+    public init(paths: DockPaths = DockPaths(), executable: URL? = Bundle.main.executableURL) {
+        self.paths = paths
+        self.executable = executable
+    }
+
+    /// Arguments exclude argv[0]. The caller writes each nonempty stream with a trailing newline.
+    public func run(_ arguments: [String]) -> CLIResult {
+        switch arguments {
+        case [], ["--help"], ["-h"], ["help"]: return .success(Command.help)
+        case ["--version"]: return .success(DoriDock.version)
+        default: break
+        }
+        do {
+            let (id, command) = try Command.parse(arguments)
+            let settings = SettingsStore(paths: paths, locations: .init())
+            let configuration = try settings.load()
+            try settings.validate(configuration)
+            guard let profile = configuration.profiles.first(where: { $0.id == id }) else {
+                throw SettingsValidationError.unknownProfile(id)
+            }
+            func service() throws -> ThreadService {
+                try ThreadService(profile: profile, paths: paths)
+            }
+            switch command {
+            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _):
+                return CLIResult(exitCode: 0, stdout: "", stderr: "dori-dock: skipping lane with no thread")
+            case let .reply(thread, text, key):
+                try service().reply(threadId: thread, text: text, laneKey: key)
+            case let .done(thread, text, key):
+                try service().done(threadId: thread, text: text, laneKey: key)
+            case let .rename(thread, title):
+                try service().rename(threadId: thread, title: title)
+            case let .send(thread, text):
+                return .success(try service().send(text: text, source: .cli, threadId: thread))
+            case .hooks, .instructions:
+                guard let cliPath = executable?.absoluteURL.resolvingSymlinksInPath().path else {
+                    return .failure("Cannot locate the running executable")
+                }
+                guard case .hooks(let write) = command else {
+                    return .success(LeadInstructions.generate(profile: profile, paths: paths, cliPath: cliPath))
+                }
+                let installer = HookInstaller(profile: profile, cliPath: cliPath)
+                if write {
+                    return .success(try installer.install()?.path ?? "")
+                }
+                // Only print the hook fragment, not unrelated (potentially private) config values.
+                let hooks = ["threadReply": installer.threadReply, "threadDone": installer.threadDone]
+                let data = try JSONSerialization.data(
+                    withJSONObject: ["hooks": hooks], options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                )
+                return .success(String(decoding: data, as: UTF8.self))
+            }
+            return .success()
+        } catch let error as UsageError {
+            return .failure(error.message, code: 64)
+        } catch ThreadServiceError.invalidThread(let reference) {
+            return .failure("Invalid thread reference '\(reference)'", code: 64)
+        } catch ThreadServiceError.emptyText {
+            return .failure("Message or title must not be empty", code: 64)
+        } catch {
+            return .failure(runtimeMessage(error))
+        }
+    }
+
+    private func runtimeMessage(_ error: Error) -> String {
+        switch error {
+        case let validation as SettingsValidationError: validation.description
+        case is DecodingError: "Cannot decode settings at \(paths.settingsFile.path)"
+        case let location as ProfileLocationError: location.description
+        case let store as ThreadStoreError:
+            switch store {
+            case .invalidProfileId: "Invalid profile ID for thread storage"
+            case .missingThread(let id): "Thread '\(id)' does not exist"
+            case .sqlite(_, let message): "Thread database error: \(message)"
+            case .walUnavailable: "Cannot enable write-ahead logging for the thread database"
+            case .invalidRow: "Cannot read a record in the thread database"
+            case .unsupportedSchema(let version): "Unsupported thread database version \(version)"
+            }
+        case let inbound as InboundError:
+            switch inbound {
+            case .invalidIdentifier(let id): "Invalid inbound identifier '\(id)'"
+            case .invalidOwnerMessage: "Only owner messages can be sent to Dori"
+            case .openFailed(let code): "Cannot open the inbound log (errno \(code))"
+            case .lockFailed(let code): "Cannot lock the inbound log (errno \(code))"
+            }
+        case HookInstallError.invalidConfig: "Dori config must be a JSON object"
+        case HookInstallError.invalidHooks: "Dori config hooks must be a JSON object"
+        case let file as CocoaError: file.localizedDescription
+        default: "Could not complete the command"
+        }
+    }
+}
