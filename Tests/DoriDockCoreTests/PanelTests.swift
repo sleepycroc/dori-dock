@@ -69,22 +69,20 @@ struct PanelTests {
         #expect(panel([message("Question", role: .owner)]).answer == nil)
     }
 
-    @Test func onlyDictatingFromVisibleAnswerContinuesThread() {
+    @Test func onlyDictatingIntoAnOpenChatContinuesItsThread() {
         let state = panel([message("Answer")])
-        let reply = PanelCapture(profile: profile, panel: state, expanded: true)
-        let fresh = PanelCapture(profile: profile, panel: state, expanded: false)
-        let waiting = PanelCapture(profile: profile, panel: panel([]), expanded: true)
+        let reply = PanelCapture(profile: profile, panel: state, replyTo: "older")
+        let fresh = PanelCapture(profile: profile, panel: state, replyTo: nil)
         #expect(reply.action(for: .listening("Yes"), confirmed: true) == nil)
         #expect(reply.action(for: .captured("Yes"), confirmed: false) == .review)
         #expect(reply.action(for: .cancelled, confirmed: true) == nil)
-        #expect(reply.action(for: .captured("Yes"), confirmed: true) == .send("Yes", threadId: "recent"))
-        for capture in [fresh, waiting] {
-            #expect(capture.action(for: .captured("Yes"), confirmed: true) == .send("Yes", threadId: nil))
-        }
+        #expect(reply.action(for: .captured("Yes"), confirmed: true) == .send("Yes", threadId: "older"))
+        #expect(reply.action(for: .captured("details"), confirmed: false) == .open("older"))
+        #expect(fresh.action(for: .captured("Yes"), confirmed: true) == .send("Yes", threadId: nil))
     }
 
     @Test func onlyExactFinalCommandsOpenDetails() {
-        let capture = PanelCapture(profile: profile, panel: panel([]), expanded: false)
+        let capture = PanelCapture(profile: profile, panel: panel([]), replyTo: nil)
         #expect(capture.action(for: .listening("details"), confirmed: false) == nil)
         for command in ["details", " Details\n", "자세히"] {
             #expect(capture.action(for: .captured(command), confirmed: false) == .open("recent"))
@@ -93,7 +91,7 @@ struct PanelTests {
             #expect(capture.action(for: .captured(text), confirmed: false) == .review)
         }
         let empty = PanelState(profile: profile, pill: nil, latest: nil, messages: [])
-        let missing = PanelCapture(profile: profile, panel: empty, expanded: false)
+        let missing = PanelCapture(profile: profile, panel: empty, replyTo: nil)
         #expect(missing.action(for: .captured("details"), confirmed: true) == .noThread)
     }
 }

@@ -76,10 +76,10 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 
 ## Use
 
-- **Floating panel.** A small pill shows the current Dori, how many jobs are running, and a mark when one finished. It never takes focus from the app you are in.
-- **Talk.** Press Option-Space to start listening and again to stop; the panel shows live captions. Nothing is sent until you press **Send**; **Cancel** discards it. Speaking from the pill starts a new thread; speaking from an open answer continues that thread.
-- **Details.** Click the pill, or say "details", to open the thread in the main window. The small arrow on the pill expands it to show the latest answer.
-- **Main window.** Pick a Dori at the top, a thread on the left (working, waiting or done), and read the conversation with lane reports and evidence links in the middle. Type or dictate at the bottom; a draft is shown for confirmation before it is sent.
+- **Floating panel.** A small pill shows the current Dori, its latest answer, how many jobs are running, and a green mark when one finished. It stays above other windows and does not activate dori-dock.
+- **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return to send (Option-Return adds a line), or use the microphone. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
+- **Talk.** Press Option-Space to start listening and again to stop; the panel shows live captions. Nothing is sent until you press **Send**; **Cancel** discards it. Speaking from the pill starts a new thread; speaking while the panel chat is open continues the thread shown there. Say "details" to open that thread in the main window.
+- **Main window.** Switch Dori from the menu at the top of the sidebar, search threads, and pick one from **In progress** or **Done**. The conversation shows your messages, Dori's replies, lane reports and evidence links. Type or dictate at the bottom and press Return to send; dictated text waits in the field so you can check or edit it first. Command-N starts a new thread.
 - **Speech language.** Korean (`ko-KR`) by default; change it under **Settings > Preferences** and click **Save locale**.
 
 ## Command reference

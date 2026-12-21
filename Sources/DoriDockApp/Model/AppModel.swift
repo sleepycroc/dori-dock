@@ -46,8 +46,7 @@ final class AppModel {
         get { state.selectedThreadId }
         set { selectThread(newValue) }
     }
-    var runningCount: Int { pillState?.runningCount ?? 0 }
-    var finishedSinceLastSeen: Bool { pillState?.finishedSinceLastSeen ?? false }
+    var selectedThread: DockThread? { threads.first { $0.id == selectedThreadId } }
 
     private let sync = LaneSync()
     @ObservationIgnored private var services: [DoriProfile: ThreadService] = [:]
@@ -148,6 +147,10 @@ final class AppModel {
             catch { lastError = String(describing: error) }
         }
         refresh()
+    }
+
+    func showMainWindow() {
+        windowRequest = UUID()
     }
 
     /// Prefer the active profile when two stores contain the same bare ID.

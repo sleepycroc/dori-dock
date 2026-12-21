@@ -43,8 +43,26 @@ extension DockThread {
         return "Thread \(id)"
     }
 
-    public var statusSymbol: String {
-        switch status {
+    /// Whether a search query (case- and diacritic-insensitive, trimmed) finds this thread; empty matches all.
+    public func matches(_ query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return needle.isEmpty || displayTitle.localizedStandardContains(needle)
+    }
+
+    /// A finish the owner has not looked at since it happened.
+    public var hasUnseenFinish: Bool {
+        guard status == .done else { return false }
+        guard let seen = lastSeenAt else { return true }
+        guard let finished = finishedAt else { return false }
+        return finished > seen
+    }
+
+    public var statusSymbol: String { status.symbol }
+}
+
+extension ThreadStatus {
+    public var symbol: String {
+        switch self {
         case .working: "arrow.triangle.2.circlepath"
         case .waiting: "bubble.left"
         case .done: "checkmark.circle"

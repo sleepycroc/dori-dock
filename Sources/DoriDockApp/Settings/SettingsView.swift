@@ -43,8 +43,14 @@ struct SettingsView: View {
     private func profileRow(_ profile: DoriProfile) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
+                DoriAvatar(name: profile.name, size: 26)
                 Text(profile.name).font(.headline)
-                Text(profile.id).foregroundStyle(.secondary)
+                Text(profile.id)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
                 Spacer()
                 Button("Edit…") { editing = profile }
                 Button("Remove…", role: .destructive) { removing = profile }

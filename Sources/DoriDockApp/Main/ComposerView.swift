@@ -1,13 +1,43 @@
 import DoriDockCore
 import SwiftUI
 
+/// Binds the composer to the selected Dori and thread, keeping a separate draft per target.
+struct ThreadComposer: View {
+    let profile: DoriProfile
+    var compact = false
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        composer
+    }
+
+    private var composer: some View {
+        @Bindable var model = model
+        let thread = model.selectedThreadId
+        let locale = model.settings.speechLocale
+        return ComposerView(
+            profile: profile, threadId: thread, locale: locale, compact: compact,
+            draft: $model.drafts[dynamicMember: \ConversationDrafts[profile.id, thread]]
+        )
+        .id(ComposerTarget(profile: profile, thread: thread, locale: locale))
+    }
+}
+
+private struct ComposerTarget: Hashable {
+    let profile: DoriProfile
+    let thread: String?
+    let locale: String
+}
+
 struct ComposerView: View {
     let profile: DoriProfile
     let threadId: String?
     let locale: String
+    let compact: Bool
     @Environment(AppModel.self) private var model
     @Binding var draft: MessageDraft
     @State private var speech: SpeechRecognizer?
+    @FocusState private var focused: Bool
 
     private var listening: Bool {
         if case .listening = speech?.session.state { return true }
@@ -15,64 +45,99 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(threadId == nil ? "New thread with \(profile.name)" : "Reply to \(profile.name)")
-                .font(.subheadline.bold())
-            if case .failed(let reason) = speech?.session.state {
-                Text("Dictation failed: \(String(describing: reason)). You can still type your message.")
+        VStack(alignment: .leading, spacing: 6) {
+            hint
+            HStack(alignment: .bottom, spacing: 8) {
+                micButton
+                TextField(placeholder, text: $draft.text, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...(compact ? 4 : 8))
+                    .focused($focused)
+                    .disabled(listening)
+                    .onSubmit(send)
+                    .padding(.vertical, 4)
+                if listening || !draft.text.isEmpty {
+                    Button(action: discard) {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .help("Discard")
+                }
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                }
+                .disabled(!canSend)
+                .help("Send (Return)")
             }
-            if let speech, listening {
-                Text(speech.partialCaption.isEmpty ? "Listening…" : speech.partialCaption)
-                    .foregroundStyle(.secondary)
-            }
-            if draft.reviewing { Text("Review your message before sending.").foregroundStyle(.secondary) }
-            TextField("Message", text: $draft.text, axis: .vertical)
-                .lineLimit(1...6)
-                .textFieldStyle(.roundedBorder)
-                .disabled(listening)
-                .onSubmit { draft.review() }
-            controls
+            .buttonStyle(.plain)
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .padding(.vertical, 5)
+            .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25))
+            )
         }
-        .padding(14)
+        .padding(compact ? 10 : 14)
+        .onAppear { focused = true }
         .onChange(of: speech?.session.state) { _, state in
             if case .captured(let text) = state {
                 draft.capture(text)
                 speech?.cancel()
+                focused = true
             }
         }
         .onDisappear { speech?.cancel() }
     }
 
-    private var controls: some View {
-        HStack {
-            if !draft.reviewing {
-                Button(action: toggleMic) {
-                    Label(listening ? "Stop dictation" : "Dictate", systemImage: listening ? "stop.fill" : "mic")
-                }
-            }
-            Spacer()
-            if listening || !draft.text.isEmpty || draft.reviewing {
-                Button("Cancel") {
-                    speech?.cancel()
-                    draft.cancel()
-                }
-            }
-            if draft.reviewing {
-                Button("Send", action: send)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!draft.canSubmit)
-            } else {
-                Button("Review") { draft.review() }
-                    .disabled(listening || !draft.canSubmit)
-            }
+    private var placeholder: String {
+        threadId == nil ? "Ask \(profile.name) something new…" : "Reply to \(profile.name)…"
+    }
+
+    private var canSend: Bool { draft.canSubmit && !listening }
+
+    @ViewBuilder
+    private var hint: some View {
+        if case .failed(let reason) = speech?.session.state {
+            Label(reason.panelMessage, systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        } else if let speech, listening {
+            Label(speech.partialCaption.isEmpty ? "Listening…" : speech.partialCaption, systemImage: "waveform")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+        } else if draft.reviewing, draft.source == .voice {
+            Text("Check the transcript, edit it if needed, then press Return to send.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
+    private var micButton: some View {
+        Button(action: toggleMic) {
+            Image(systemName: listening ? "stop.circle.fill" : "mic")
+                .font(.system(size: 16))
+                .foregroundStyle(listening ? Color.red : Color.secondary)
+                .frame(width: 22, height: 24)
+        }
+        .help(listening ? "Stop dictation" : "Dictate")
+        .accessibilityLabel(listening ? "Stop dictation" : "Dictate")
+    }
+
     private func send() {
-        guard model.canSend(to: profile, threadId: threadId) else { return }
+        guard canSend, model.canSend(to: profile, threadId: threadId) else { return }
+        draft.review()
         draft.confirm { text, source, raw in
             model.send(text: text, source: source, rawInput: raw, threadId: threadId) != nil
         }
+    }
+
+    private func discard() {
+        speech?.cancel()
+        draft.cancel()
     }
 
     private func toggleMic() {

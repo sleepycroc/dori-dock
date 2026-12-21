@@ -132,18 +132,11 @@ public struct ThreadService: Sendable {
         try store.markSeen(id: bareId(threadId), at: now())
     }
 
-    private func unseenFinish(_ thread: DockThread) -> Bool {
-        guard thread.status == .done else { return false }
-        guard let seen = thread.lastSeenAt else { return true }
-        guard let finished = thread.finishedAt else { return false }
-        return finished > seen
-    }
-
     public func pillState() throws -> PillState {
         let threads = try store.threads()
         return PillState(
             runningCount: threads.filter { $0.status == .working }.count,
-            finishedSinceLastSeen: threads.contains(where: unseenFinish)
+            finishedSinceLastSeen: threads.contains(where: \.hasUnseenFinish)
         )
     }
 

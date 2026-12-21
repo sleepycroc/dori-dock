@@ -62,6 +62,18 @@ struct ConversationTests {
         #expect(state.selectedThreadId == nil)
     }
 
+    @Test func searchMatchesTitlesIgnoringCaseAndBlankQueries() {
+        var named = thread("a1", .done, at: 1)
+        named.title = "Release Notes"
+        let unnamed = thread("b2", .working, at: 2)
+        #expect(named.matches("  release "))
+        #expect(named.matches("NOTES"))
+        #expect(!named.matches("build"))
+        #expect(unnamed.matches("b2"))
+        #expect(!unnamed.matches("a1"))
+        #expect([named, unnamed].filter { $0.matches(" ") }.count == 2)
+    }
+
     @Test func onlyConfirmedTextIsDeliveredAndFailedSendsStayEditable() {
         var draft = MessageDraft()
         var deliveries: [String] = []
