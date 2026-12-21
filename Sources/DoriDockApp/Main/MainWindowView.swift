@@ -22,26 +22,13 @@ struct MainWindowView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let error = model.lastError {
-                HStack {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                    Spacer()
-                    Button("Dismiss") { model.lastError = nil }
-                }
-                .padding(10)
-            }
+        Group {
             if let profile = model.selectedProfile {
-                profileBar
-                Divider()
-                HSplitView {
-                    sidebar
-                    VStack(spacing: 0) {
-                        ConversationView(profile: profile, messages: model.messages)
-                        Divider()
-                        composer(for: profile)
-                    }
-                    .frame(minWidth: 420)
+                NavigationSplitView {
+                    ThreadSidebar(profile: profile)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+                } detail: {
+                    ThreadDetail(profile: profile)
                 }
             } else {
                 ContentUnavailableView {
@@ -53,138 +40,159 @@ struct MainWindowView: View {
                 }
             }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: 760, minHeight: 500)
+    }
+}
+
+private struct ThreadSidebar: View {
+    let profile: DoriProfile
+    @Environment(AppModel.self) private var model
+    @State private var query = ""
+
+    var body: some View {
+        list
+            .searchable(text: $query, placement: .sidebar, prompt: "Search threads")
+            .safeAreaInset(edge: .top, spacing: 0) { header }
     }
 
-    private func composer(for profile: DoriProfile) -> some View {
+    private var list: some View {
         @Bindable var model = model
-        let thread = model.selectedThreadId
-        let locale = model.settings.speechLocale
-        return ComposerView(
-            profile: profile, threadId: thread, locale: locale,
-            draft: $model.drafts[dynamicMember: \ConversationDrafts[profile.id, thread]]
-        )
-        .id(ComposerTarget(profile: profile, thread: thread, locale: locale))
-    }
-
-    private var profileBar: some View {
-        @Bindable var model = model
-        let errors = model.laneReadErrors
-        return HStack {
-            Picker("Dori", selection: $model.selectedProfileId) {
-                ForEach(model.profiles) { Text($0.name).tag(Optional($0.id)) }
-            }
-            .frame(maxWidth: 260)
-            Spacer()
-            if !errors.isEmpty {
-                Menu {
-                    ForEach(errors.indices, id: \.self) { index in
-                        Text(String(describing: errors[index]))
-                    }
-                } label: {
-                    Label("Lane errors (\(errors.count))", systemImage: "exclamationmark.triangle")
+        let matches = model.threads.filter { $0.matches(query) }
+        let active = matches.filter { $0.status != .done }
+        let done = matches.filter { $0.status == .done }
+        return List(selection: $model.selectedThreadId) {
+            if !active.isEmpty {
+                Section("In progress") {
+                    ForEach(active) { ThreadRow(thread: $0) }
                 }
-                .fixedSize()
             }
-            SettingsLink { Image(systemName: "gearshape") }.help("Settings")
+            if !done.isEmpty {
+                Section("Done") {
+                    ForEach(done) { ThreadRow(thread: $0) }
+                }
+            }
         }
-        .padding(12)
+        .listStyle(.sidebar)
+        .overlay {
+            if model.threads.isEmpty {
+                Text("No threads yet").foregroundStyle(.secondary)
+            } else if matches.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
     }
 
-    private var sidebar: some View {
-        @Bindable var model = model
-        return VStack(spacing: 0) {
+    private var header: some View {
+        HStack(spacing: 8) {
+            ProfileMenu(profile: profile)
+            Spacer(minLength: 4)
             Button {
                 model.selectThread(nil)
             } label: {
-                Label("New thread", systemImage: "square.and.pencil").frame(maxWidth: .infinity)
+                Image(systemName: "square.and.pencil")
             }
-            .padding(12)
-            List(model.threads, selection: $model.selectedThreadId) { thread in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(thread.displayTitle).lineLimit(1)
-                    Label(thread.status.rawValue.capitalized, systemImage: thread.statusSymbol)
-                        .font(.caption)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-                }
-                .padding(.vertical, 4)
-            }
-            .listStyle(.sidebar)
-            .overlay {
-                if model.threads.isEmpty { Text("No threads yet").foregroundStyle(.secondary) }
-            }
+            .buttonStyle(.borderless)
+            .help("New thread")
+            .keyboardShortcut("n", modifiers: .command)
         }
-        .frame(minWidth: 190, idealWidth: 230, maxWidth: 320)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }
 
-private struct ComposerTarget: Hashable {
+struct ProfileMenu: View {
     let profile: DoriProfile
-    let thread: String?
-    let locale: String
-}
-
-private struct ConversationView: View {
-    let profile: DoriProfile
-    let messages: [DockMessage]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(messages) { message in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(author(message)).font(.headline)
-                                Text(message.createdAt, style: .time).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Text(verbatim: message.text).textSelection(.enabled)
-                            ForEach(message.evidence, id: \.self) { evidence in
-                                evidenceLink(evidence)
-                            }
-                        }
-                        .id(message.id)
+        Menu {
+            ForEach(model.profiles) { item in
+                Button {
+                    model.select(item.id)
+                } label: {
+                    if item == profile {
+                        Label(item.name, systemImage: "checkmark")
+                    } else {
+                        Text(item.name)
                     }
                 }
-                .padding(20)
             }
-            .overlay {
-                if messages.isEmpty {
-                    ContentUnavailableView("No messages yet", systemImage: "text.bubble",
-                                           description: Text("Type or dictate a message to \(profile.name)."))
-                }
+            Divider()
+            SettingsLink { Text("Manage Doris…") }
+        } label: {
+            HStack(spacing: 8) {
+                DoriAvatar(name: profile.name, size: 24)
+                Text(profile.name).font(.headline).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
-            .onChange(of: messages.last?.id, initial: true) { _, id in
-                if let id { proxy.scrollTo(id, anchor: .bottom) }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Switch Dori")
+    }
+}
+
+private struct ThreadDetail: View {
+    let profile: DoriProfile
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ConversationView(profile: profile, messages: model.messages)
+            ThreadComposer(profile: profile)
+                .background(.bar)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { banner }
+        .navigationTitle(model.selectedThread?.displayTitle ?? "New thread")
+        .navigationSubtitle(profile.name)
+        .toolbar { toolbar }
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if let error = model.lastError {
+            HStack(alignment: .firstTextBaseline) {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
+                Spacer()
+                Button("Dismiss") { model.lastError = nil }
             }
+            .font(.callout)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.orange.opacity(0.1))
         }
     }
 
-    private func author(_ message: DockMessage) -> String {
-        switch message.role {
-        case .owner: "You"
-        case .dori: profile.name
-        case .lane: "Lane · \(message.laneKey ?? "Report")"
-        case .system: "System"
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if let thread = model.selectedThread {
+            ToolbarItem(placement: .principal) { StatusBadge(status: thread.status) }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            laneErrors
+            SettingsLink { Image(systemName: "gearshape") }.help("Settings")
         }
     }
 
     @ViewBuilder
-    private func evidenceLink(_ value: String) -> some View {
-        if let url = URL(string: value), let scheme = url.scheme, ["https", "http"].contains(scheme.lowercased()) {
-            Link(value, destination: url)
-        } else {
-            Button(value) {
-                let locations = ProfileLocations()
-                let base = URL(fileURLWithPath: locations.expand(profile.workingDirectory), isDirectory: true)
-                let url = URL(string: value)
-                let file = url?.isFileURL == true ? url : URL(fileURLWithPath: locations.expand(value), relativeTo: base)
-                if let file { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    private var laneErrors: some View {
+        let errors = model.laneReadErrors
+        if !errors.isEmpty {
+            Menu {
+                ForEach(errors.indices, id: \.self) { index in
+                    Text(String(describing: errors[index]))
+                }
+            } label: {
+                Label("Lane errors (\(errors.count))", systemImage: "exclamationmark.triangle")
             }
-            .buttonStyle(.link)
-            .help("Reveal in Finder")
+            .help("Some lane files could not be read")
         }
     }
 }
