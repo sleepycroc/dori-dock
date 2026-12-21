@@ -18,6 +18,7 @@ final class AppModel {
     var drafts = ConversationDrafts()
     private(set) var messages: [DockMessage] = []
     private(set) var pillState: PillState?
+    private(set) var panelState = PanelState(profile: nil, pill: nil, latest: nil, messages: [])
     private(set) var laneReadErrors: [ThreadSyncIssue] = []
     private var sendError: String?
     private var generalError: String?
@@ -93,6 +94,7 @@ final class AppModel {
         messages = []
         laneReadErrors = []
         pillState = nil
+        panelState = PanelState(profile: selectedProfile, pill: nil, latest: nil, messages: [])
         sendError = nil
         generalError = nil
         guard let profile = selectedProfile else { return }
@@ -128,6 +130,11 @@ final class AppModel {
             state.replaceThreads(try service.store.threads())
             messages = try selectedThreadId.map { try service.store.messages(threadId: $0) } ?? []
             pillState = try service.pillState()
+            let latest = threads.first
+            let preview = latest?.id == selectedThreadId
+                ? messages
+                : try latest.map { try service.store.messages(threadId: $0.id) } ?? []
+            panelState = PanelState(profile: profile, pill: pillState, latest: latest, messages: preview)
         } catch {
             lastError = String(describing: error)
         }
