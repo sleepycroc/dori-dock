@@ -2,6 +2,14 @@ import DoriDockCore
 import Testing
 
 struct ListeningSessionTests {
+    @Test func uploadFailureAfterStopIsNotAnEmptyTurn() {
+        var session = ListeningSession()
+        session.handle(.start)
+        session.handle(.stop)
+        session.handle(.fail(.serverFailed("Unknown model")))
+        #expect(session.state == .failed(.serverFailed("Unknown model")))
+    }
+
     @Test func recognitionErrorBeforeStopKeepsTrimmedWordsForReview() {
         var session = ListeningSession()
         session.handle(.start)

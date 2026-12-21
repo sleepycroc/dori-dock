@@ -12,15 +12,29 @@ public enum TranscriptionError: LocalizedError, Equatable {
     }
 }
 
+public struct SpeechServerError: LocalizedError, Decodable, Sendable {
+    private struct Envelope: Decodable { let error: SpeechServerError }
+    let message: String
+
+    public var errorDescription: String? { message }
+
+    public static func parse(_ data: Data, status: Int) -> Self {
+        if let failure = try? JSONDecoder().decode(Envelope.self, from: data),
+           !failure.error.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return failure.error
+        }
+        return Self(message: "Speech server returned HTTP \(status).")
+    }
+}
+
 public struct TranscriptionResponse: Decodable, Sendable {
     public let text: String
 
-    private struct Failure: Decodable { let message: String }
     private enum CodingKeys: CodingKey { case text, error }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        if let failure = try values.decodeIfPresent(Failure.self, forKey: .error) {
+        if let failure = try values.decodeIfPresent(SpeechServerError.self, forKey: .error) {
             throw TranscriptionError.server(failure.message)
         }
         text = try values.decode(String.self, forKey: .text)

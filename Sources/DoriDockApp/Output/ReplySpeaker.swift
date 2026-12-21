@@ -1,4 +1,5 @@
 import AVFoundation
+import DoriDockCore
 import Observation
 
 @MainActor
@@ -6,11 +7,32 @@ import Observation
 final class ReplySpeaker {
     private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var delegate: PlaybackDelegate?
+    @ObservationIgnored private var playback: ServerPlayback?
     private(set) var speakingId: String?
+    private(set) var lastError: String?
     var onFinish: (@MainActor (String) -> Void)?
 
-    func speak(_ sentences: [String], locale: String, id: String) {
+    func speak(_ sentences: [String], locale: String, id: String, engine: SpeechEngine = .system) {
         stop()
+        lastError = nil
+        guard !sentences.isEmpty else { return }
+        switch engine {
+        case .server(let server):
+            let stream = ServerPlayback(server: server, sentences: sentences) { [weak self] source, error in
+                guard let self, self.playback === source else { return }
+                self.lastError = error
+                self.stop()
+                if error == nil { self.onFinish?(id) }
+            }
+            playback = stream
+            speakingId = id
+            stream.start()
+        case .system:
+            speakUsingSystem(sentences, locale: locale, id: id)
+        }
+    }
+
+    private func speakUsingSystem(_ sentences: [String], locale: String, id: String) {
         let voice = AVSpeechSynthesisVoice(language: locale)
         let utterances = sentences.map { sentence in
             let utterance = AVSpeechUtterance(string: sentence)
@@ -36,6 +58,8 @@ final class ReplySpeaker {
 
     func stop() {
         guard speakingId != nil else { return }
+        playback?.stop()
+        playback = nil
         delegate = nil
         speakingId = nil
         synthesizer.stopSpeaking(at: .immediate)

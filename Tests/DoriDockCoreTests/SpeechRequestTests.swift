@@ -3,6 +3,16 @@ import Foundation
 import Testing
 
 struct SpeechRequestTests {
+    @Test func serverFailurePrefersTheProvidedMessage() {
+        let data = Data(#"{"error":{"message":"Invalid voice"}}"#.utf8)
+        #expect(SpeechServerError.parse(data, status: 400).localizedDescription == "Invalid voice")
+    }
+
+    @Test(arguments: ["not JSON", #"{"error":{"message":" "}}"#])
+    func missingServerMessageReportsStatus(_ body: String) {
+        #expect(SpeechServerError.parse(Data(body.utf8), status: 503).localizedDescription.contains("503"))
+    }
+
     @Test(arguments: ["https://voice.test/api/v1", "https://voice.test/api/v1/"])
     func transcriptionPreservesBasePathAndMultipartBytes(base: String) throws {
         let server = SpeechServer(baseURL: base, model: "listen")
