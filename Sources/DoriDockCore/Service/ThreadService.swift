@@ -22,7 +22,6 @@ public struct ThreadService: Sendable {
     private let profile: DoriProfile
     private let locations: ProfileLocations
     private let writer: InboundWriter
-    private let finishes: URL
     private let now: @Sendable () -> Date
     private let makeId: @Sendable () -> String
 
@@ -37,7 +36,6 @@ public struct ThreadService: Sendable {
         self.makeId = makeId
         store = try ThreadStore(profileId: profile.id, paths: paths)
         writer = InboundWriter(paths: paths)
-        finishes = paths.profileDirectory(profile.id).appendingPathComponent("finishes", isDirectory: true)
     }
 
     private func bareId(_ reference: String) throws -> String {
@@ -69,7 +67,7 @@ public struct ThreadService: Sendable {
             id: makeId(), threadId: thread.id, role: .owner, text: text,
             rawInput: rawInput ?? text, source: source, createdAt: date
         )
-        // The writer validates all wire identifiers before opening the inbox.
+        // Append INBOUND first so a failed append never leaves a message that looks delivered.
         try writer.append(InboundLine(doriId: profile.id, message: message, lane: thread.lane))
         if threadId == nil { try store.createThread(thread) }
         try store.appendMessage(message)
@@ -100,12 +98,14 @@ public struct ThreadService: Sendable {
                 try store.updateLane(id: id, lane: link, at: date)
             }
             if thread.status != status {
-                try transition(id: id, to: status, at: date)
+                try store.updateStatus(id: id, status: status, at: date)
             }
         } else {
             // A hook can be the first event in a Dori-initiated conversation.
-            if status == .done { try recordFinish(id: id, at: date) }
-            try store.createThread(DockThread(id: id, status: status, createdAt: date, updatedAt: date, lane: link))
+            try store.createThread(DockThread(
+                id: id, status: status, createdAt: date, updatedAt: date, lane: link,
+                finishedAt: status == .done ? date : nil
+            ))
         }
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             try store.appendMessage(DockMessage(
@@ -132,40 +132,18 @@ public struct ThreadService: Sendable {
         try store.markSeen(id: bareId(threadId), at: now())
     }
 
-    // ThreadStore has no completion column. Keep one atomic timestamp per thread so
-    // independent CLI processes cannot overwrite another thread's completion.
-    private func finishFile(_ id: String) -> URL {
-        let key = id.utf8.map { String($0, radix: 16) }.joined()
-        return finishes.appendingPathComponent(key + ".json")
-    }
-
-    private func recordFinish(id: String, at date: Date) throws {
-        try FileManager.default.createDirectory(at: finishes, withIntermediateDirectories: true)
-        try JSONEncoder().encode(date).write(to: finishFile(id), options: .atomic)
-    }
-
-    private func transition(id: String, to status: ThreadStatus, at date: Date) throws {
-        if status == .done { try recordFinish(id: id, at: date) }
-        try store.updateStatus(id: id, status: status, at: date)
-    }
-
-    private func unseenFinish(_ thread: DockThread) throws -> Bool {
+    private func unseenFinish(_ thread: DockThread) -> Bool {
         guard thread.status == .done else { return false }
         guard let seen = thread.lastSeenAt else { return true }
-        do {
-            let data = try Data(contentsOf: finishFile(thread.id))
-            return try JSONDecoder().decode(Date.self, from: data) > seen
-        } catch CocoaError.fileReadNoSuchFile {
-            // A previously seen thread from before completion tracking has no known new finish.
-            return false
-        }
+        guard let finished = thread.finishedAt else { return false }
+        return finished > seen
     }
 
     public func pillState() throws -> PillState {
         let threads = try store.threads()
         return PillState(
             runningCount: threads.filter { $0.status == .working }.count,
-            finishedSinceLastSeen: try threads.contains(where: unseenFinish)
+            finishedSinceLastSeen: threads.contains(where: unseenFinish)
         )
     }
 
@@ -228,7 +206,7 @@ public struct ThreadService: Sendable {
                 try store.updateLane(id: id, lane: link, at: date)
             }
             if let status = currentStatus, existing?.status != status {
-                try transition(id: id, to: status, at: date)
+                try store.updateStatus(id: id, status: status, at: date)
             }
         }
         return issues

@@ -43,7 +43,13 @@ extension SQLite {
                 END;
                 INSERT INTO schema_migrations VALUES (1);
                 """)
-        case 1: break
+            fallthrough
+        case 1:
+            try execute("""
+                ALTER TABLE threads ADD COLUMN finished_at REAL;
+                INSERT INTO schema_migrations VALUES (2);
+                """)
+        case 2: break
         case let version?: throw ThreadStoreError.unsupportedSchema(version)
         }
         try execute("COMMIT")

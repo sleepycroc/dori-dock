@@ -36,6 +36,8 @@ public struct DockThread: Codable, Hashable, Sendable, Identifiable {
     public var lane: LaneLink?
     /// When the owner last looked at this thread; a finish after it shows the finished mark.
     public var lastSeenAt: Date?
+    /// When the current done state began, if known.
+    public var finishedAt: Date?
 
     public init(
         id: String,
@@ -44,7 +46,8 @@ public struct DockThread: Codable, Hashable, Sendable, Identifiable {
         createdAt: Date,
         updatedAt: Date,
         lane: LaneLink? = nil,
-        lastSeenAt: Date? = nil
+        lastSeenAt: Date? = nil,
+        finishedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -53,6 +56,7 @@ public struct DockThread: Codable, Hashable, Sendable, Identifiable {
         self.updatedAt = updatedAt
         self.lane = lane
         self.lastSeenAt = lastSeenAt
+        self.finishedAt = finishedAt
     }
 
     /// The messenger thread reference Dori stores on its lanes.
