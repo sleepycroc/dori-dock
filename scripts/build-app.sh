@@ -34,7 +34,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>dori-dock listens while you hold the hotkey so you can talk to your Dori.</string>
+  <key>NSMicrophoneUsageDescription</key><string>dori-dock listens after you press the hotkey so you can talk to your Dori.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>dori-dock turns what you say into text before you send it to your Dori.</string>
 </dict>
 </plist>

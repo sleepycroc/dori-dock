@@ -1,22 +1,120 @@
 # dori-dock
 
-A macOS app for talking to the Dori installed on your own Mac, by voice or text:
-a small floating panel that stays on screen, and a main window for threads and history.
+A macOS app for talking to the Dori installed on your own Mac, by voice or text.
+A small floating panel stays on screen for quick requests, and a main window keeps every thread and its history.
 
 > dori-dock is an unofficial, independent macOS client for Dori. It is not affiliated with or endorsed by Sisyphus Labs. "Dori" is a trademark of its respective owner.
 
-## Build
+dori-dock contains no Dori code. You install Dori yourself through its official install path, and dori-dock talks to it only through files and the `dori-dock` command.
 
-Requires macOS 14 or later and Xcode (Swift 6).
+## How it works
+
+- **Sending.** When you send a message, dori-dock appends one `INBOUND` line to a per-Dori inbound file (`~/.dori-dock/<id>/inbound.log`). Your Dori's lead session watches that file, the same way it watches a messenger.
+- **Receiving.** Dori calls the `dori-dock` command to reply, rename a thread or mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
+- **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
+- **Storage.** Threads and messages live in one SQLite file per Dori under `~/.dori-dock`. Set `DORI_DOCK_HOME` to keep them somewhere else.
+
+Each thread is `dock:<threadId>` on the Dori side. A follow-up goes to the same thread, and a follow-up to a thread whose lane was closed asks the lead to reopen that lane's recorded session.
+
+## Requirements
+
+- macOS 14 or later
+- Xcode 16 or later (Swift 6), to build from source
+- Dori in Dori mode, installed through its official install script, with a lead session running on herdr or hc
+
+## Install
+
+```sh
+git clone https://github.com/sleepycroc/dori-dock.git
+cd dori-dock
+scripts/build-app.sh                 # prints the path of build/dori-dock.app
+cp -R build/dori-dock.app /Applications/
+```
+
+The script builds the app and the `dori-dock` command, puts the command inside the app at `Contents/Resources/bin/dori-dock`, and signs both ad hoc for your Mac.
+
+To use the command from a terminal, link it onto your PATH (optional; the hooks use its full path either way):
+
+```sh
+mkdir -p ~/.local/bin
+ln -s /Applications/dori-dock.app/Contents/Resources/bin/dori-dock ~/.local/bin/dori-dock
+```
+
+Open dori-dock. macOS asks for microphone and speech recognition access the first time you dictate.
+
+## Register a Dori
+
+Open **Settings** (Command-Comma), click **Add profile…**, and add one profile per Dori:
+
+| Field | Meaning |
+|---|---|
+| Profile ID | A short lowercase slug such as `work` or `personal`. It names the data folder and routes the hooks. |
+| Name | What the switcher and the panel show. |
+| Working folder | The folder this Dori works in. |
+| Config file | That Dori's `config.json` (what `DORI_CONFIG` points at). Leave empty for `~/.dori/config.json`. |
+| State directory override | Only if that Dori runs with `DORI_STATE_DIR`. Otherwise its config's `stateDir` is used, else `~/.dori/state`. |
+| Runtime | `herdr` or `hc`, where its lead session runs. |
+| Lead session ID | The lead's herdr pane or hc terminal id, shown in the lead instructions. |
+
+The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot start with a hyphen. Paths must be absolute (`~` is allowed). Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.
+
+Then, for each profile:
+
+1. **Install hooks.** Click **Install hooks**. dori-dock sets `hooks.threadReply` and `hooks.threadDone` in that Dori's config and keeps every other key. If the config already had those two hooks (for example pointing at a messenger), they are replaced; when the config changes, a backup of the previous file is written next to it first. From a terminal: `dori-dock hooks --dori <id> --write` (without `--write` it only prints the hooks).
+2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. It tells the lead to watch the inbound file with `tail -n 0 -F <file>` filtered on `^INBOUND`, to name new threads and reply with `dori-dock`, to launch lanes with `--thread dock:<threadId>`, and to reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
+
+### Several Doris
+
+Give each Dori its own config and state directory, and start each one with its own `DORI_CONFIG`. For example, a work Dori and a personal Dori:
+
+```text
+work       config ~/.dori-work/config.json      ("stateDir": "~/.dori-work/state")      folder ~/work
+personal   config ~/.dori/config.json           ("stateDir": "~/.dori/state")           folder ~/personal
+```
+
+Register both in Settings, install hooks for each, and paste each profile's instructions into its own lead. Switch between them at the top of the main window.
+
+## Use
+
+- **Floating panel.** A small pill shows the current Dori, how many jobs are running, and a mark when one finished. It never takes focus from the app you are in.
+- **Talk.** Press Option-Space to start listening and again to stop; the panel shows live captions. Nothing is sent until you press **Send**; **Cancel** discards it. Speaking from the pill starts a new thread; speaking from an open answer continues that thread.
+- **Details.** Click the pill, or say "details", to open the thread in the main window. The small arrow on the pill expands it to show the latest answer.
+- **Main window.** Pick a Dori at the top, a thread on the left (working, waiting or done), and read the conversation with lane reports and evidence links in the middle. Type or dictate at the bottom; a draft is shown for confirmation before it is sent.
+- **Speech language.** Korean (`ko-KR`) by default; change it under **Settings > Preferences** and click **Save locale**.
+
+## Command reference
+
+```text
+dori-dock reply --dori ID --thread REF --text T [--key K]
+dori-dock done --dori ID --thread REF [--text T] [--key K]
+dori-dock rename --dori ID --thread REF --title T
+dori-dock send --dori ID [--thread REF] --text T
+dori-dock hooks --dori ID [--write]
+dori-dock instructions --dori ID
+dori-dock --help
+dori-dock --version
+```
+
+`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--thread none` (a lane with no thread) is skipped with a note and exits 0. `hooks --write` prints the backup path when one was written. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
+
+## Privacy
+
+dori-dock sends no telemetry and has no network code of its own. Everything it stores stays in `~/.dori-dock` (or `DORI_DOCK_HOME`).
+
+Dictation uses Apple's Speech framework. It runs on device when your Mac has an on-device model for the chosen language; otherwise Apple's speech recognition servers process the audio, under Apple's privacy terms.
+
+Dori itself has its own anonymous usage telemetry. To turn it off, set `DORI_TELEMETRY=0` (or `DO_NOT_TRACK=1`) in the environment your Dori sessions run in.
+
+## Development
 
 ```sh
 swift build
 swift test
-scripts/build-app.sh   # prints the path of build/dori-dock.app
+scripts/build-app.sh [output-dir]
 ```
+
+Git conventions: [docs/contributing/git](docs/contributing/git/)
 
 ## License
 
-[MIT](LICENSE). dori-dock sends no telemetry.
-
-Git conventions: [docs/contributing/git](docs/contributing/git/)
+[MIT](LICENSE)
