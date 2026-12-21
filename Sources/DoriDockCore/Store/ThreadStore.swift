@@ -24,14 +24,15 @@ public final class ThreadStore: @unchecked Sendable {
     }
 
     private static let threadColumns = """
-        id, title, status, created_at, updated_at, lane_key, lane_status, lane_session, last_seen_at
+        id, title, status, created_at, updated_at, lane_key, lane_status, lane_session, last_seen_at, finished_at
         """
 
     public func createThread(_ thread: DockThread) throws {
-        try write("INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        try write("INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             .text(thread.id), .text(thread.title), .text(thread.status.rawValue),
             .date(thread.createdAt), .date(thread.updatedAt), .text(thread.lane?.laneKey),
             .text(thread.lane?.laneStatus), .text(thread.lane?.session), .date(thread.lastSeenAt),
+            .date(thread.finishedAt),
         ])
     }
 
@@ -42,7 +43,8 @@ public final class ThreadStore: @unchecked Sendable {
         return DockThread(
             id: id, title: row.text(1), status: status, createdAt: row.date(3), updatedAt: row.date(4),
             lane: row.text(5).map { LaneLink(laneKey: $0, laneStatus: row.text(6), session: row.text(7)) },
-            lastSeenAt: sqlite3_column_type(row.statement, 8) == SQLITE_NULL ? nil : row.date(8)
+            lastSeenAt: sqlite3_column_type(row.statement, 8) == SQLITE_NULL ? nil : row.date(8),
+            finishedAt: sqlite3_column_type(row.statement, 9) == SQLITE_NULL ? nil : row.date(9)
         )
     }
 
@@ -71,7 +73,11 @@ public final class ThreadStore: @unchecked Sendable {
     }
 
     public func updateStatus(id: String, status: ThreadStatus, at date: Date = Date()) throws {
-        try update(id, "status = ?, updated_at = max(updated_at, ?)", [.text(status.rawValue), .date(date)])
+        // Compare against the stored status so concurrent done events preserve the first finish.
+        try update(id, """
+            finished_at = CASE WHEN status = ? THEN finished_at ELSE ? END,
+            status = ?, updated_at = max(updated_at, ?)
+            """, [.text(status.rawValue), .date(status == .done ? date : nil), .text(status.rawValue), .date(date)])
     }
 
     public func updateLane(id: String, lane: LaneLink?, at date: Date = Date()) throws {

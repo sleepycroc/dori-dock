@@ -46,7 +46,7 @@ struct ThreadStoreTests {
 
         let reopened = try open()
         let expected = DockThread(id: "t", title: "Review", status: .done, createdAt: start,
-                                  updatedAt: later, lane: lane, lastSeenAt: seen)
+                                  updatedAt: later, lane: lane, lastSeenAt: seen, finishedAt: start)
         #expect(try reopened.thread(id: "t") == expected)
         #expect(try reopened.messages(threadId: "t") == [report])
     }
@@ -172,7 +172,66 @@ struct ThreadStoreTests {
         #expect(received.wait(timeout: .now() + 3) == .success)
     }
 
-    @Test func repeatedOpenPreservesWALAndRecordsOnlyVersionOne() throws {
+    @Test func upgradeFromVersionOnePreservesThreadsAndMessages() throws {
+        defer { cleanUp() }
+        try FileManager.default.createDirectory(at: paths.profileDirectory(profile), withIntermediateDirectories: true)
+        do {
+            var db: OpaquePointer?
+            try #require(sqlite3_open(paths.storeFile(profile).path, &db) == SQLITE_OK)
+            defer { #expect(sqlite3_close_v2(db) == SQLITE_OK) }
+            let fixture = """
+                CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY);
+                INSERT INTO schema_migrations VALUES (1);
+                CREATE TABLE threads (
+                    id TEXT PRIMARY KEY NOT NULL, title TEXT, status TEXT NOT NULL,
+                    created_at REAL NOT NULL, updated_at REAL NOT NULL, lane_key TEXT,
+                    lane_status TEXT, lane_session TEXT, last_seen_at REAL
+                );
+                CREATE TABLE messages (
+                    id TEXT PRIMARY KEY NOT NULL, thread_id TEXT NOT NULL REFERENCES threads(id),
+                    role TEXT NOT NULL, text TEXT NOT NULL, raw_input TEXT, source TEXT NOT NULL,
+                    created_at REAL NOT NULL, lane_key TEXT, evidence TEXT NOT NULL CHECK(json_valid(evidence))
+                );
+                INSERT INTO threads VALUES ('t','Release','done',100.125,200.25,NULL,NULL,NULL,100.125);
+                INSERT INTO messages VALUES ('m','t','dori','Ready',NULL,'cli',200.25,NULL,'[]');
+                """
+            try #require(sqlite3_exec(db, fixture, nil, nil, nil) == SQLITE_OK)
+        }
+        let upgraded = try open()
+        let expected = DockThread(id: "t", title: "Release", status: .done, createdAt: start,
+                                  updatedAt: later, lastSeenAt: start)
+        #expect(try upgraded.thread(id: "t") == expected)
+        #expect(try upgraded.messages(threadId: "t") == [
+            DockMessage(id: "m", threadId: "t", role: .dori, text: "Ready", source: .cli, createdAt: later)
+        ])
+        try upgraded.updateStatus(id: "t", status: .working, at: later)
+        try upgraded.updateStatus(id: "t", status: .done, at: later)
+        #expect(try open().threads().first?.finishedAt == later)
+    }
+
+    @Test func finishTimeSurvivesRepeatedDoneAndClearsWhenReopened() throws {
+        defer { cleanUp() }
+        let store = try open()
+        var completed = thread
+        completed.status = .done
+        completed.finishedAt = start
+        try store.createThread(completed)
+        let other = try open()
+        #expect(try other.thread(id: "t") == completed)
+        try other.updateStatus(id: "t", status: .done, at: later)
+        #expect(try store.thread(id: "t")?.finishedAt == start)
+        try other.updateStatus(id: "t", status: .waiting, at: later)
+        let reopened = try #require(try store.thread(id: "t"))
+        #expect(reopened.status == .waiting)
+        #expect(reopened.finishedAt == nil)
+    }
+
+    @Test func legacyThreadDecodesWithoutFinishTime() throws {
+        let json = #"{"id":"t","status":"working","createdAt":100.125,"updatedAt":100.125}"#
+        #expect(try JSONDecoder().decode(DockThread.self, from: Data(json.utf8)) == thread)
+    }
+
+    @Test func repeatedOpenPreservesWALAndRecordsEachMigrationOnce() throws {
         defer { cleanUp() }
         for _ in 0..<3 { _ = try open() }
 
@@ -182,12 +241,14 @@ struct ThreadStoreTests {
         try #require(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        let sql = "SELECT version, journal_mode FROM schema_migrations CROSS JOIN pragma_journal_mode"
+        let sql = "SELECT version, journal_mode FROM schema_migrations CROSS JOIN pragma_journal_mode ORDER BY version"
         try #require(sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK)
         try #require(sqlite3_step(statement) == SQLITE_ROW)
         #expect(sqlite3_column_int(statement, 0) == 1)
         let mode = try #require(sqlite3_column_text(statement, 1))
         #expect(String(cString: mode) == "wal")
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        #expect(sqlite3_column_int(statement, 0) == 2)
         #expect(sqlite3_step(statement) == SQLITE_DONE)
     }
 }
