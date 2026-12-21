@@ -48,6 +48,22 @@ struct CLITests {
         #expect(messages.map(\.laneKey) == ["job", nil, "final"])
     }
 
+    @Test(arguments: ["", " \t\n"])
+    func blankHookKeyPreservesExistingLane(key: String) throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let store = try ThreadStore(profileId: id, paths: paths)
+        let lane = LaneLink(laneKey: "job", laneStatus: "closed", session: "s1")
+        let now = Date()
+        try store.createThread(DockThread(id: "t", createdAt: now, updatedAt: now, lane: lane))
+        for command in ["reply", "done"] {
+            let result = cli.run([command, "--dori", id, "--thread", "dock:t", "--text", command, "--key", key])
+            #expect(result.exitCode == 0)
+            #expect(try store.thread(id: "t")?.lane == lane)
+        }
+        #expect(try store.messages(threadId: "t").map(\.laneKey) == [nil, nil])
+    }
+
     @Test func sendReturnsReusableThreadIDAndWritesOnlyOwnerMessagesToInbox() throws {
         defer { cleanUp() }
         let cli = try fixture()
@@ -101,6 +117,18 @@ struct CLITests {
         #expect(updated["private"] as? String == "keep")
     }
 
+    @Test func unlinkedLaneSkipsThreadCommandsWithoutCreatingProfileData() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        for args in [["reply", "--text", "hello"], ["done"], ["rename", "--title", "title"], ["send", "--text", "hi"]] {
+            let result = cli.run(args + ["--dori", id, "--thread", "none"])
+            #expect(result.exitCode == 0)
+            #expect(result.stdout.isEmpty)
+            #expect(result.stderr.contains("no thread"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: paths.profileDirectory(id).path))
+    }
+
     @Test func invalidArgumentsReturnUsageErrors() throws {
         defer { cleanUp() }
         let cli = try fixture()
@@ -115,6 +143,26 @@ struct CLITests {
             #expect(result.stdout.isEmpty)
             #expect(!result.stderr.isEmpty)
         }
+    }
+
+    @Test(arguments: ["reply", "done", "send"])
+    func whitespaceTextIdentifiesTheEmptyOption(command: String) throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let result = cli.run([command, "--dori", id, "--thread", "t", "--text", " \t\n"])
+        #expect(result.exitCode == 64)
+        #expect(result.stderr == "dori-dock: --text must not be empty")
+        #expect(!FileManager.default.fileExists(atPath: paths.profileDirectory(id).path))
+    }
+
+    @Test func corruptSettingsReportTheFileInsteadOfSwiftErrorDetails() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        try Data("{".utf8).write(to: paths.settingsFile)
+        let result = cli.run(["hooks", "--dori", id])
+        #expect(result.exitCode == 1)
+        #expect(result.stdout.isEmpty)
+        #expect(result.stderr == "dori-dock: Cannot decode settings at \(paths.settingsFile.path)")
     }
 
     @Test func unknownProfileReportsOneLineWithoutCreatingData() {

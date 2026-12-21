@@ -26,6 +26,7 @@ enum Command {
       --version
 
     REF is dock:<id> or <id>. Send prints the thread ID.
+    --thread none skips an unlinked lane with a note on stderr and exits successfully.
     Hooks prints JSON unless --write is given, then prints the backup path if created.
     """
 
@@ -50,26 +51,37 @@ enum Command {
             }
         }
 
+        func value(for flag: String) throws -> String? {
+            guard let value = options.removeValue(forKey: flag) else { return nil }
+            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw UsageError(message: "\(flag) must not be empty")
+            }
+            return value
+        }
+
         func required(_ flag: String) throws -> String {
-            guard let value = options.removeValue(forKey: flag),
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard let value = try value(for: flag) else {
                 throw UsageError(message: "Missing value for \(flag)")
             }
             return value
         }
 
+        func laneKey() -> String? {
+            guard let key = options.removeValue(forKey: "--key"),
+                  !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return key
+        }
+
         let command: Command
         switch name {
         case "reply":
-            command = try .reply(thread: required("--thread"), text: required("--text"),
-                                 key: options.removeValue(forKey: "--key"))
+            command = try .reply(thread: required("--thread"), text: required("--text"), key: laneKey())
         case "done":
-            command = try .done(thread: required("--thread"), text: options.removeValue(forKey: "--text"),
-                                key: options.removeValue(forKey: "--key"))
+            command = try .done(thread: required("--thread"), text: value(for: "--text"), key: laneKey())
         case "rename":
             command = try .rename(thread: required("--thread"), title: required("--title"))
         case "send":
-            command = try .send(thread: options.removeValue(forKey: "--thread"), text: required("--text"))
+            command = try .send(thread: value(for: "--thread"), text: required("--text"))
         case "hooks":
             command = .hooks(write: options.removeValue(forKey: "--write") != nil)
         case "instructions":

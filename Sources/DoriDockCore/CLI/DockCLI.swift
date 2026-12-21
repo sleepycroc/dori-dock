@@ -43,6 +43,8 @@ public struct DockCLI: Sendable {
                 try ThreadService(profile: profile, paths: paths)
             }
             switch command {
+            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _):
+                return CLIResult(exitCode: 0, stdout: "", stderr: "dori-dock: skipping lane with no thread")
             case let .reply(thread, text, key):
                 try service().reply(threadId: thread, text: text, laneKey: key)
             case let .done(thread, text, key):
@@ -74,14 +76,38 @@ public struct DockCLI: Sendable {
             return .failure(error.message, code: 64)
         } catch ThreadServiceError.invalidThread(let reference) {
             return .failure("Invalid thread reference '\(reference)'", code: 64)
-        } catch ThreadStoreError.missingThread(let id) {
-            return .failure("Thread '\(id)' does not exist")
-        } catch HookInstallError.invalidConfig {
-            return .failure("Dori config must be a JSON object")
-        } catch HookInstallError.invalidHooks {
-            return .failure("Dori config hooks must be a JSON object")
+        } catch ThreadServiceError.emptyText {
+            return .failure("Message or title must not be empty", code: 64)
         } catch {
-            return .failure(String(describing: error))
+            return .failure(runtimeMessage(error))
+        }
+    }
+
+    private func runtimeMessage(_ error: Error) -> String {
+        switch error {
+        case let validation as SettingsValidationError: validation.description
+        case is DecodingError: "Cannot decode settings at \(paths.settingsFile.path)"
+        case let location as ProfileLocationError: location.description
+        case let store as ThreadStoreError:
+            switch store {
+            case .invalidProfileId: "Invalid profile ID for thread storage"
+            case .missingThread(let id): "Thread '\(id)' does not exist"
+            case .sqlite(_, let message): "Thread database error: \(message)"
+            case .walUnavailable: "Cannot enable write-ahead logging for the thread database"
+            case .invalidRow: "Cannot read a record in the thread database"
+            case .unsupportedSchema(let version): "Unsupported thread database version \(version)"
+            }
+        case let inbound as InboundError:
+            switch inbound {
+            case .invalidIdentifier(let id): "Invalid inbound identifier '\(id)'"
+            case .invalidOwnerMessage: "Only owner messages can be sent to Dori"
+            case .openFailed(let code): "Cannot open the inbound log (errno \(code))"
+            case .lockFailed(let code): "Cannot lock the inbound log (errno \(code))"
+            }
+        case HookInstallError.invalidConfig: "Dori config must be a JSON object"
+        case HookInstallError.invalidHooks: "Dori config hooks must be a JSON object"
+        case let file as CocoaError: file.localizedDescription
+        default: "Could not complete the command"
         }
     }
 }
