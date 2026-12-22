@@ -42,7 +42,8 @@ public struct PanelState: Equatable, Sendable {
         }
         let reply = messages.last { $0.threadId == latest?.id && $0.role == .dori }
         if let text = reply?.text {
-            answer = text.count > 160 ? String(text.prefix(159)) + "…" : text
+            // Look at no more than 161 characters instead of counting a long reply.
+            answer = text.dropFirst(160).isEmpty ? text : String(text.prefix(159)) + "…"
         } else {
             answer = nil
         }
