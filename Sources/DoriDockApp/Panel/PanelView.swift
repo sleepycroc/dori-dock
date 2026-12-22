@@ -211,7 +211,7 @@ struct PanelView: View {
                 }
                 Button("Send", action: controller.send)
                     .buttonStyle(.borderedProminent)
-                    .disabled(capture.action(for: session ?? .idle, confirmed: false) != .review)
+                    .disabled(controller.sending || capture.action(for: session ?? .idle, confirmed: false) != .review)
             }
         }
     }

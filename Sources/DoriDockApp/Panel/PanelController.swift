@@ -25,6 +25,7 @@ final class PanelController {
     private(set) var speech: SpeechRecognizer?
     private(set) var error: String?
     private(set) var stopping = false
+    private(set) var sending = false
 
     init(model: AppModel, speaker: ReplySpeaker) {
         self.model = model
@@ -182,11 +183,22 @@ final class PanelController {
         case .open(let id):
             model.openThread(id, profileId: capture.profile.id)
         case .send(let text, let threadId):
-            guard model.send(text: text, source: .voice, threadId: threadId) != nil else {
-                error = model.lastError ?? "Could not send."
-                return
+            guard !sending else { return }
+            sending = true
+            Task { [weak self] in
+                let sent = await self?.model.send(text: text, source: .voice, threadId: threadId)
+                guard let self else { return }
+                sending = false
+                // The owner may have cancelled or started another recording meanwhile.
+                guard self.speech === speech else { return }
+                guard sent != nil else {
+                    error = model.lastError ?? "Could not send."
+                    return
+                }
+                speech.confirm()
+                cancel()
             }
-            speech.confirm()
+            return
         }
         cancel()
     }

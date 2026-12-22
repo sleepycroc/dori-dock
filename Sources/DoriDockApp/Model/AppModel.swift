@@ -182,23 +182,40 @@ final class AppModel {
         return true
     }
 
+    /// Delivery can wait on omo, so it runs off the main thread.
     @discardableResult
-    func send(text: String, source: InputSource, rawInput: String? = nil, threadId: String? = nil) -> String? {
+    func send(text: String, source: InputSource, rawInput: String? = nil, threadId: String? = nil) async -> String? {
         guard let profile = selectedProfile else {
             sendError = "Register a Dori in Settings before sending."
             return nil
         }
         do {
-            let id = try service(for: profile).send(
-                text: text, source: source, threadId: threadId, rawInput: rawInput
-            )
+            let service = try service(for: profile)
+            let id = try await Task.detached {
+                try service.send(text: text, source: source, threadId: threadId, rawInput: rawInput)
+            }.value
             sendError = nil
+            guard selectedProfile?.id == profile.id else { return id }
             refresh()
             selectThread(id)
             return id
         } catch {
             sendError = String(describing: error)
             return nil
+        }
+    }
+
+    /// Remembers the selected Dori's send mode for every later message.
+    func setSendMode(_ mode: LeadSendMode) {
+        guard let profile = selectedProfile else { return }
+        do {
+            var settings = try settingsStore.load()
+            guard let index = settings.profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+            settings.profiles[index].delivery = settings.profiles[index].delivery.with(mode: mode)
+            try settingsStore.save(settings)
+            reloadSettings()
+        } catch {
+            lastError = String(describing: error)
         }
     }
 }

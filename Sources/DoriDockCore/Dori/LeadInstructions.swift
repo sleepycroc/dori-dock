@@ -9,10 +9,22 @@ public enum LeadInstructions {
         let cli = quote(cliPath)
         let route = "--dori \(quote(profile.id)) --thread <threadId>"
         let session = profile.leadSession.map { " session \($0)" } ?? ""
+        let lead = "In the \(profile.runtime.rawValue) lead\(session) for \(profile.name)"
+        let arrival = switch profile.delivery {
+        case .inboundFile:
+            """
+            \(lead), arm a monitor before the first send:
+            tail -n 0 -F \(inbox)
+            Filter: ^INBOUND
+            """
+        case .omoThread(let thread, _):
+            """
+            \(lead), dori-dock delivers each owner message straight into this session (omo thread \(thread))
+            with omo thread send, as one line starting with INBOUND. Do not arm a monitor for it.
+            """
+        }
         return """
-        In the \(profile.runtime.rawValue) lead\(session) for \(profile.name), arm a monitor before the first send:
-        tail -n 0 -F \(inbox)
-        Filter: ^INBOUND
+        \(arrival)
 
         Read each line as INBOUND dock \(profile.id) <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>].
         Match the profile, then decode one JSON string after owner, including escapes and spaces.

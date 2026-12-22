@@ -8,7 +8,7 @@ enum Command {
     case reply(thread: String, text: String, key: String?)
     case done(thread: String, text: String?, key: String?)
     case rename(thread: String, title: String)
-    case send(thread: String?, text: String)
+    case send(thread: String?, text: String, mode: LeadSendMode?)
     case hooks(write: Bool)
     case instructions
 
@@ -19,13 +19,14 @@ enum Command {
       reply --dori ID --thread REF --text T [--key K]
       done --dori ID --thread REF [--text T] [--key K]
       rename --dori ID --thread REF --title T
-      send --dori ID [--thread REF] --text T
+      send --dori ID [--thread REF] --text T [--mode steer|follow-up]
       hooks --dori ID [--write]
       instructions --dori ID
       --help
       --version
 
     REF is dock:<id> or <id>. Send prints the thread ID.
+    --mode overrides the profile's send mode and needs omo thread delivery.
     --thread none skips an unlinked lane with a note on stderr and exits successfully.
     Hooks prints JSON unless --write is given, then prints the backup path if created.
     """
@@ -39,7 +40,7 @@ enum Command {
             switch flag {
             case "--write":
                 options[flag] = ""
-            case "--dori", "--thread", "--text", "--key", "--title":
+            case "--dori", "--thread", "--text", "--key", "--title", "--mode":
                 // Hook text is one literal argv element, even when it looks like a flag.
                 guard let value = tokens.next(),
                       flag == "--text" || flag == "--title" || !value.hasPrefix("--") else {
@@ -81,7 +82,13 @@ enum Command {
         case "rename":
             command = try .rename(thread: required("--thread"), title: required("--title"))
         case "send":
-            command = try .send(thread: value(for: "--thread"), text: required("--text"))
+            let mode = try value(for: "--mode").map { raw in
+                guard let mode = LeadSendMode(rawValue: raw) else {
+                    throw UsageError(message: "--mode must be steer or follow-up")
+                }
+                return mode
+            }
+            command = try .send(thread: value(for: "--thread"), text: required("--text"), mode: mode)
         case "hooks":
             command = .hooks(write: options.removeValue(forKey: "--write") != nil)
         case "instructions":

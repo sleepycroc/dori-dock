@@ -9,7 +9,9 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
 
 ## How it works
 
-- **Sending.** When you send a message, dori-dock appends one `INBOUND` line to a per-Dori inbound file (`~/.dori-dock/<id>/inbound.log`). Your Dori's lead session watches that file, the same way it watches a messenger.
+- **Sending.** Each profile chooses one of two deliveries:
+  - **Inbound file the lead watches** (default): dori-dock appends one `INBOUND` line to `~/.dori-dock/<id>/inbound.log`, and the lead watches it with `tail -n 0 -F` filtered on `^INBOUND`. Works with any agent harness that can monitor a command.
+  - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock looks for `omo` on `PATH`, then in `~/.local/bin`. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
 - **Receiving.** Dori calls the `dori-dock` command to reply, rename a thread or mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
 - **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
 - **Storage.** Threads and messages live in one SQLite file per Dori under `~/.dori-dock`. Set `DORI_DOCK_HOME` to keep them somewhere else.
@@ -21,6 +23,7 @@ Each thread is `dock:<threadId>` on the Dori side. A follow-up goes to the same 
 - macOS 14 or later
 - Xcode 16 or later (Swift 6), to build from source
 - Dori in Dori mode, installed through its official install script, with a lead session running on herdr or hc
+- `omo` on `PATH` or in `~/.local/bin`, only if you use `omo thread send` delivery
 
 ## Install
 
@@ -55,13 +58,16 @@ Open **Settings** (Command-Comma), click **Add profile…**, and add one profile
 | State directory override | Only if that Dori runs with `DORI_STATE_DIR`. Otherwise its config's `stateDir` is used, else `~/.dori/state`. |
 | Runtime | `herdr` or `hc`, where its lead session runs. |
 | Lead session ID | The lead's herdr pane or hc terminal id, shown in the lead instructions. |
+| Delivery | **Inbound file the lead watches** (default, works with any agent harness that can monitor a command) or **omo thread send** (delivers straight into an omo lead session). |
+| omo thread | Shown for **omo thread send**. The lead's thread value from `omo thread list`; click **Choose…** to pick from omo's threads. |
+| Send mode | Shown for **omo thread send**. **Steer** reaches Dori now, even in the middle of a task (into the running turn, or as a new turn when idle). **Follow-up** waits until Dori finishes its current task, then starts. |
 
 The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot start with a hyphen. Paths must be absolute (`~` is allowed). Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.
 
 Then, for each profile:
 
 1. **Install hooks.** Click **Install hooks**. dori-dock sets `hooks.threadReply` and `hooks.threadDone` in that Dori's config and keeps every other key. If the config already had those two hooks (for example pointing at a messenger), they are replaced; when the config changes, a backup of the previous file is written next to it first. From a terminal: `dori-dock hooks --dori <id> --write` (without `--write` it only prints the hooks).
-2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. It tells the lead to watch the inbound file with `tail -n 0 -F <file>` filtered on `^INBOUND`, to name new threads and reply with `dori-dock`, to launch lanes with `--thread dock:<threadId>`, and to reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
+2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. For inbound-file delivery, it tells the lead to watch the inbound file with `tail -n 0 -F <file>` filtered on `^INBOUND`. For **omo thread send**, it omits the monitor because messages arrive directly in the session. In both cases, it tells the lead to name new threads, reply and mark threads done with `dori-dock`, launch lanes with `--thread dock:<threadId>`, and reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
 
 ### Several Doris
 
@@ -80,6 +86,7 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 - **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return to send (Option-Return adds a line), or use the microphone. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
 - **Talk.** Press Option-Space for a hands-free conversation, or turn off automatic sending to review each dictation first. Starting from the pill creates a new thread; starting from an open panel chat continues that thread. Say "details" to open the thread in the main window.
 - **Main window.** Switch Dori from the menu at the top of the sidebar, search threads, and pick one from **In progress** or **Done**. The conversation shows your messages, Dori's replies, lane reports and evidence links. Type or dictate at the bottom and press Return to send; dictated text waits in the field so you can check or edit it first. Command-N starts a new thread.
+- **Send mode.** For profiles using **omo thread send**, a small menu next to the message field in both the main window and the panel chat switches between **Steer** and **Follow-up**. The choice is saved with the profile and also applies to voice messages.
 - **Speech language.** The default is Korean (`ko-KR`). Change **Speech locale** under **Settings > Preferences** and click **Save locale**. Server recognition receives the language code; server output uses the configured model and voice.
 
 ## Voice conversation
@@ -105,18 +112,18 @@ Enter the **Base URL** (for example, `http://127.0.0.1:8000/v1`, without the end
 dori-dock reply --dori ID --thread REF --text T [--key K]
 dori-dock done --dori ID --thread REF [--text T] [--key K]
 dori-dock rename --dori ID --thread REF --title T
-dori-dock send --dori ID [--thread REF] --text T
+dori-dock send --dori ID [--thread REF] --text T [--mode steer|follow-up]
 dori-dock hooks --dori ID [--write]
 dori-dock instructions --dori ID
 dori-dock --help
 dori-dock --version
 ```
 
-`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--thread none` (a lane with no thread) is skipped with a note and exits 0. `hooks --write` prints the backup path when one was written. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
+`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--mode` overrides the profile's send mode and only works for profiles that use `omo thread send` (otherwise it exits with code 64). `--thread none` (a lane with no thread) is skipped with a note and exits 0. `hooks --write` prints the backup path when one was written. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
 
 ## Privacy
 
-dori-dock sends no telemetry and contacts no server directly unless you configure a speech server. Server recognition sends recorded audio to the recognition server. Server output sends reply text to the speech server. Threads and messages stay in `~/.dori-dock` (or `DORI_DOCK_HOME`).
+dori-dock sends no telemetry and contacts no server directly unless you configure a speech server. Server recognition sends recorded audio to the recognition server. Server output sends reply text to the speech server. When you use `omo thread send`, dori-dock runs the local `omo` command, which talks to the local omo daemon; no new network service is contacted. Threads and messages stay in `~/.dori-dock` (or `DORI_DOCK_HOME`).
 
 System dictation runs on device when your Mac has a model for the chosen language. Otherwise the system may process audio remotely under its own privacy terms.
 

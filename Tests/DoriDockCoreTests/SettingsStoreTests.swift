@@ -52,6 +52,30 @@ struct SettingsStoreTests {
         }
     }
 
+    @Test func deliveryRoundTripsAndOlderProfilesUseTheInboundFile() throws {
+        try withStore { store in
+            try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+            let legacy = """
+            {"profiles":[{"id":"work","name":"Work","workingDirectory":"~/work","configPath":"~/.dori/config.json",
+            "runtime":"hc"}],"hotkey":{"keyCode":49,"modifiers":2048},"speechLocale":"ko-KR"}
+            """
+            try Data(legacy.utf8).write(to: paths.settingsFile)
+            #expect(try store.load().profiles == [work])
+            var omo = work
+            omo.delivery = .omoThread(thread: "01a2-lead", mode: .followUp)
+            try store.save(DockSettings(profiles: [omo]))
+            #expect(try store.load().profiles == [omo])
+            for thread in ["", "-lead", "two words", "line\nbreak"] {
+                var invalid = work
+                invalid.delivery = .omoThread(thread: thread, mode: .steer)
+                #expect(throws: SettingsValidationError.invalidOmoThread(work.id)) {
+                    try store.save(DockSettings(profiles: [invalid]))
+                }
+            }
+            #expect(try store.load().profiles == [omo])
+        }
+    }
+
     @Test func partialVoiceSettingsUseDefaultsForOmittedFields() throws {
         let json = """
         {"autoSend":false,"speech":{"type":"server","server":{"baseURL":"https://voice.test","model":"say","voice":"a"}}}

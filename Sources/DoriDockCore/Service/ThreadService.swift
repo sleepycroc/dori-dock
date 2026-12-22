@@ -3,6 +3,8 @@ import Foundation
 public enum ThreadServiceError: Error, Equatable {
     case emptyText
     case invalidThread(String)
+    /// A send mode was given for a profile that delivers through its inbound file.
+    case sendModeNeedsOmoThread
 }
 
 public enum ThreadSyncIssue: Sendable, Equatable {
@@ -22,16 +24,19 @@ public struct ThreadService: Sendable {
     private let profile: DoriProfile
     private let locations: ProfileLocations
     private let writer: InboundWriter
+    private let omo: OmoClient
     private let now: @Sendable () -> Date
     private let makeId: @Sendable () -> String
 
     public init(
         profile: DoriProfile, paths: DockPaths = DockPaths(), locations: ProfileLocations = .init(),
+        omo: OmoClient = OmoClient(),
         now: @escaping @Sendable () -> Date = { Date() },
         makeId: @escaping @Sendable () -> String = { UUID().uuidString }
     ) throws {
         self.profile = profile
         self.locations = locations
+        self.omo = omo
         self.now = now
         self.makeId = makeId
         store = try ThreadStore(profileId: profile.id, paths: paths)
@@ -47,9 +52,11 @@ public struct ThreadService: Sendable {
     }
 
     /// Returns the bare thread ID. Supply rawInput when the owner edited a draft.
+    /// A mode overrides the profile's send mode and needs omo delivery.
     @discardableResult
     public func send(
-        text: String, source: InputSource, threadId: String? = nil, rawInput: String? = nil
+        text: String, source: InputSource, threadId: String? = nil, rawInput: String? = nil,
+        mode: LeadSendMode? = nil
     ) throws -> String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ThreadServiceError.emptyText
@@ -67,8 +74,15 @@ public struct ThreadService: Sendable {
             id: makeId(), threadId: thread.id, role: .owner, text: text,
             rawInput: rawInput ?? text, source: source, createdAt: date
         )
-        // Append INBOUND first so a failed append never leaves a message that looks delivered.
-        try writer.append(InboundLine(doriId: profile.id, message: message, lane: thread.lane))
+        // Deliver first so a failed delivery never leaves a message that looks delivered.
+        let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane)
+        switch profile.delivery {
+        case .inboundFile:
+            guard mode == nil else { throw ThreadServiceError.sendModeNeedsOmoThread }
+            try writer.append(line)
+        case .omoThread(let target, let profileMode):
+            try omo.send(line.encoded(), to: target, mode: mode ?? profileMode, idempotencyKey: message.id)
+        }
         if threadId == nil { try store.createThread(thread) }
         try store.appendMessage(message)
         if thread.status != .working {

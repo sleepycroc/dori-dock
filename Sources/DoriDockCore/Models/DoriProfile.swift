@@ -4,6 +4,58 @@ public enum SessionRuntime: String, Codable, Sendable, CaseIterable {
     case hc
 }
 
+/// How an owner message reaches a lead that is in the middle of a turn.
+public enum LeadSendMode: String, Codable, Sendable, CaseIterable {
+    /// Reaches the lead now: inside its running turn, or as a new turn when it is idle.
+    case steer
+    /// Waits behind the running turn and starts once that turn ends.
+    case followUp = "follow-up"
+}
+
+/// How dori-dock hands owner messages to the lead.
+public enum LeadDelivery: Codable, Hashable, Sendable {
+    /// Appends `INBOUND` lines to the profile's inbound file, which the lead watches with `tail -F`.
+    /// Works with any agent harness that can monitor a command.
+    case inboundFile
+    /// Delivers each `INBOUND` line into the lead's omo session with `omo thread send`.
+    case omoThread(thread: String, mode: LeadSendMode)
+
+    private enum CodingKeys: CodingKey { case type, thread, mode }
+    private enum Kind: String, Codable { case inboundFile, omoThread }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(Kind.self, forKey: .type) {
+        case .inboundFile:
+            self = .inboundFile
+        case .omoThread:
+            self = .omoThread(
+                thread: try values.decode(String.self, forKey: .thread),
+                mode: try values.decodeIfPresent(LeadSendMode.self, forKey: .mode) ?? .steer
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .inboundFile:
+            try values.encode(Kind.inboundFile, forKey: .type)
+        case .omoThread(let thread, let mode):
+            try values.encode(Kind.omoThread, forKey: .type)
+            try values.encode(thread, forKey: .thread)
+            try values.encode(mode, forKey: .mode)
+        }
+    }
+
+    public func with(mode: LeadSendMode) -> LeadDelivery {
+        switch self {
+        case .inboundFile: .inboundFile
+        case .omoThread(let thread, _): .omoThread(thread: thread, mode: mode)
+        }
+    }
+}
+
 /// One registered Dori. Every path comes from the user's settings; nothing is tied to this machine.
 public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
     /// Lowercase slug, unique across profiles. Used in hook routing (`--dori <id>`) and data folder names.
@@ -18,6 +70,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
     public var runtime: SessionRuntime
     /// The lead's herdr pane or hc terminal id. Informational; used in the lead instructions.
     public var leadSession: String?
+    public var delivery: LeadDelivery
 
     public static let defaultConfigPath = "~/.dori/config.json"
 
@@ -28,7 +81,8 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         configPath: String = DoriProfile.defaultConfigPath,
         stateDirOverride: String? = nil,
         runtime: SessionRuntime = .hc,
-        leadSession: String? = nil
+        leadSession: String? = nil,
+        delivery: LeadDelivery = .inboundFile
     ) {
         self.id = id
         self.name = name
@@ -37,5 +91,19 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         self.stateDirOverride = stateDirOverride
         self.runtime = runtime
         self.leadSession = leadSession
+        self.delivery = delivery
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        workingDirectory = try values.decode(String.self, forKey: .workingDirectory)
+        configPath = try values.decode(String.self, forKey: .configPath)
+        stateDirOverride = try values.decodeIfPresent(String.self, forKey: .stateDirOverride)
+        runtime = try values.decode(SessionRuntime.self, forKey: .runtime)
+        leadSession = try values.decodeIfPresent(String.self, forKey: .leadSession)
+        // Profiles saved before delivery was configurable keep using the inbound file.
+        delivery = try values.decodeIfPresent(LeadDelivery.self, forKey: .delivery) ?? .inboundFile
     }
 }

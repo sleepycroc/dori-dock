@@ -37,6 +37,7 @@ struct ComposerView: View {
     @Environment(AppModel.self) private var model
     @Binding var draft: MessageDraft
     @State private var speech: SpeechRecognizer?
+    @State private var sending = false
     @FocusState private var focused: Bool
 
     private var listening: Bool {
@@ -53,22 +54,17 @@ struct ComposerView: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...(compact ? 4 : 8))
                     .focused($focused)
-                    .disabled(listening)
+                    .disabled(listening || sending)
                     .onSubmit(send)
                     .padding(.vertical, 4)
-                if listening || !draft.text.isEmpty {
+                if (listening || !draft.text.isEmpty) && !sending {
                     Button(action: discard) {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .help("Discard")
                 }
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
-                }
-                .disabled(!canSend)
-                .help("Send (Return)")
+                sendModeControl
+                sendControl
             }
             .buttonStyle(.plain)
             .padding(.leading, 10)
@@ -96,7 +92,7 @@ struct ComposerView: View {
         threadId == nil ? "Ask \(profile.name) something new…" : "Reply to \(profile.name)…"
     }
 
-    private var canSend: Bool { draft.canSubmit && !listening }
+    private var canSend: Bool { draft.canSubmit && !listening && !sending }
 
     @ViewBuilder
     private var hint: some View {
@@ -127,15 +123,51 @@ struct ComposerView: View {
         .accessibilityLabel(listening ? "Stop dictation" : "Dictate")
     }
 
+    @ViewBuilder
+    private var sendModeControl: some View {
+        if case .omoThread(_, let mode) = profile.delivery {
+            SendModeMenu(mode: mode)
+                .disabled(sending)
+        }
+    }
+
+    @ViewBuilder
+    private var sendControl: some View {
+        if sending {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 22, height: 24)
+                .help("Sending…")
+                .accessibilityLabel("Sending")
+        } else {
+            Button(action: send) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                    .frame(width: 22, height: 24)
+            }
+            .disabled(!canSend)
+            .help("Send (Return)")
+            .accessibilityLabel("Send")
+        }
+    }
+
     private func send() {
         guard canSend, model.canSend(to: profile, threadId: threadId) else { return }
         draft.review()
-        draft.confirm { text, source, raw in
-            model.send(text: text, source: source, rawInput: raw, threadId: threadId) != nil
+        guard let submission = draft.submission else { return }
+        sending = true
+        Task {
+            let sent = await model.send(
+                text: submission.text, source: submission.source, rawInput: submission.rawInput, threadId: threadId
+            )
+            sending = false
+            if sent != nil { draft.cancel() }
         }
     }
 
     private func discard() {
+        guard !sending else { return }
         speech?.cancel()
         draft.cancel()
     }

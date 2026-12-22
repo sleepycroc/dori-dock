@@ -1,0 +1,105 @@
+import DoriDockCore
+import Foundation
+import Testing
+
+/// An `omo` executable stand-in that records its arguments and answers with fixed output and exit status.
+struct FakeOmo {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var executable: URL { folder.appendingPathComponent("omo") }
+    var client: OmoClient { OmoClient(executable: executable) }
+
+    init(exitStatus: Int32 = 0, stdout: String = #"{"kind":"ok"}"#, stderr: String = "") throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(stdout.utf8).write(to: folder.appendingPathComponent("stdout"))
+        try Data(stderr.utf8).write(to: folder.appendingPathComponent("stderr"))
+        let script = """
+        #!/bin/sh
+        here="$(dirname "$0")"
+        printf '%s\\0' "$@" > "$here/argv"
+        cat "$here/stdout"
+        cat "$here/stderr" >&2
+        exit \(exitStatus)
+        """
+        try Data(script.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    }
+
+    /// The arguments of the last run, or nil when omo never ran.
+    func arguments() throws -> [String]? {
+        guard let data = FileManager.default.contents(atPath: folder.appendingPathComponent("argv").path) else {
+            return nil
+        }
+        return String(decoding: data, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
+            .dropLast().map(String.init)
+    }
+
+    func remove() {
+        do { try FileManager.default.removeItem(at: folder) }
+        catch { Issue.record(error) }
+    }
+}
+
+struct OmoClientTests {
+    private static let notFound = #"{"kind":"error","error":{"code":"not_found","message":"No visible thread"}}"#
+
+    @Test(arguments: [(LeadSendMode.steer, "auto"), (.followUp, "follow_up")])
+    func sendPassesModeKeyTargetAndTextAsSeparateArguments(mode: LeadSendMode, omoMode: String) throws {
+        let omo = try FakeOmo()
+        defer { omo.remove() }
+        let text = #"INBOUND dock work t 1970-01-01T00:00:00Z owner "--json $(date)""#
+        try omo.client.send(text, to: "lead-1", mode: mode, idempotencyKey: "m1")
+        #expect(try omo.arguments() == [
+            "thread", "send", "--all-scope", "--json", "--mode", omoMode, "--idempotency-key", "m1", "lead-1", text,
+        ])
+    }
+
+    @Test func failuresCarryOmosMessageOrItsLastErrorLine() throws {
+        let rejected = try FakeOmo(exitStatus: 1, stdout: Self.notFound, stderr: "omo thread send: not_found\n")
+        defer { rejected.remove() }
+        #expect(throws: OmoError.failed(command: "send", reason: "No visible thread")) {
+            try rejected.client.send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+        }
+        let usage = try FakeOmo(exitStatus: 2, stdout: "", stderr: "thread tui: probe\nomo thread send: expects 2 argument(s)\n\n")
+        defer { usage.remove() }
+        #expect(throws: OmoError.failed(command: "send", reason: "omo thread send: expects 2 argument(s)")) {
+            try usage.client.send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+        }
+        let silent = try FakeOmo(exitStatus: 3, stdout: "")
+        defer { silent.remove() }
+        #expect(throws: OmoError.failed(command: "list", reason: "exit status 3")) { try silent.client.threads() }
+    }
+
+    @Test func threadListDecodesRowsAndRejectsOtherOutput() throws {
+        let list = #"{"kind":"ok","threads":[{"thread":"t1","name":"Lead","state":"idle","cwd":"/w","extra":1},{"thread":"t2"}]}"#
+        let omo = try FakeOmo(stdout: list)
+        defer { omo.remove() }
+        let threads = try omo.client.threads()
+        #expect(try omo.arguments() == ["thread", "list", "--all-scope", "--json"])
+        #expect(threads.map(\.thread) == ["t1", "t2"])
+        #expect(threads.map(\.name) == ["Lead", nil])
+        #expect(threads.map(\.cwd) == ["/w", nil])
+        let garbled = try FakeOmo(stdout: "threads: t1")
+        defer { garbled.remove() }
+        #expect(throws: OmoError.unreadableThreadList) { try garbled.client.threads() }
+    }
+
+    @Test func omoIsFoundOnPathThenInLocalBin() throws {
+        let onPath = try FakeOmo()
+        defer { onPath.remove() }
+        let home = try FakeOmo()
+        defer { home.remove() }
+        let localBin = home.folder.appendingPathComponent(".local/bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: localBin, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: home.executable, to: localBin.appendingPathComponent("omo"))
+
+        try OmoClient(environment: ["PATH": "/nonexistent:\(onPath.folder.path)"], homeDirectory: home.folder.path)
+            .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+        #expect(try onPath.arguments() != nil)
+        #expect(try home.arguments() == nil)
+        try OmoClient(environment: [:], homeDirectory: home.folder.path).send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+        #expect(FileManager.default.fileExists(atPath: localBin.appendingPathComponent("argv").path))
+        #expect(throws: OmoError.executableNotFound) {
+            try OmoClient(environment: [:], homeDirectory: "/nonexistent").threads()
+        }
+    }
+}

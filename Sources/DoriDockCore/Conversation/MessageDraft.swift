@@ -21,6 +21,12 @@ public struct ConversationDrafts: Sendable {
 }
 
 public struct MessageDraft: Sendable {
+    public struct Submission: Equatable, Sendable {
+        public let text: String
+        public let source: InputSource
+        public let rawInput: String
+    }
+
     public var text = ""
     public private(set) var source: InputSource = .text
     public private(set) var rawInput: String?
@@ -43,11 +49,11 @@ public struct MessageDraft: Sendable {
         review()
     }
 
-    public mutating func confirm(send: (String, InputSource, String) -> Bool) {
-        guard let rawInput, canSubmit else { return }
-        if send(text.trimmingCharacters(in: .whitespacesAndNewlines), source, rawInput) {
-            cancel()
-        }
+    /// What to send once the draft is under review: the trimmed text, its source and the original input.
+    /// The draft stays as it is until the caller clears it after a successful send.
+    public var submission: Submission? {
+        guard let rawInput, canSubmit else { return nil }
+        return Submission(text: text.trimmingCharacters(in: .whitespacesAndNewlines), source: source, rawInput: rawInput)
     }
 
     public mutating func cancel() {

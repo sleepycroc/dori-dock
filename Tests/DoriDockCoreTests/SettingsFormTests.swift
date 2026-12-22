@@ -19,6 +19,20 @@ struct SettingsFormTests {
         #expect(ProfileForm().configPath == DoriProfile.defaultConfigPath)
     }
 
+    @Test func deliveryChoiceBuildsTheProfileDelivery() {
+        let profile = DoriProfile(
+            id: "work", name: "Work", workingDirectory: "~", delivery: .omoThread(thread: "lead", mode: .followUp)
+        )
+        var form = ProfileForm(profile)
+        #expect(form.profile == profile)
+        form.omoThread = " lead-2 \n"
+        #expect(form.profile.delivery == .omoThread(thread: "lead-2", mode: .followUp))
+        form.delivery = .inboundFile
+        #expect(form.profile.delivery == .inboundFile)
+        #expect(ProfileForm().profile.delivery == .inboundFile)
+        #expect(SettingsValidationError.invalidOmoThread("work").formField == .omoThread)
+    }
+
     @Test func storeFailuresIdentifyTheFieldWithoutChangingSavedProfiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

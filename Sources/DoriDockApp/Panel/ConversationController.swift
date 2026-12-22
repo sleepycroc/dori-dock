@@ -132,13 +132,17 @@ final class ConversationController {
             // Capture any outstanding reply before advancing the send watermark.
             messagesChanged(model.messages)
             let started = Date.now
-            guard let id = model.send(text: text, source: .voice, threadId: threadId) else {
-                handle(.sendFailed(model.lastError ?? "Could not send."))
-                return
+            Task { [weak self] in
+                guard let self else { return }
+                // The loop ignores a late result once the owner has moved on.
+                guard let id = await model.send(text: text, source: .voice, threadId: threadId) else {
+                    handle(.sendFailed(model.lastError ?? "Could not send."))
+                    return
+                }
+                let sent = model.messages.last { $0.role == .owner && $0.source == .voice && $0.threadId == id }
+                handle(.sent(threadId: id, at: sent?.createdAt ?? started))
+                messagesChanged(model.messages)
             }
-            let sent = model.messages.last { $0.role == .owner && $0.source == .voice && $0.threadId == id }
-            handle(.sent(threadId: id, at: sent?.createdAt ?? started))
-            messagesChanged(model.messages)
         case .speak(let message):
             let sentences = SpokenText.sentences(message.text)
             guard !sentences.isEmpty else {
