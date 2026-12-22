@@ -13,6 +13,8 @@ private final class FloatingPanel: NSPanel {
 final class PanelController {
     let model: AppModel
     let speaker: ReplySpeaker
+    let conversation: ConversationController
+    private var replyTo: String? { expanded && !showingHistory ? model.selectedThreadId : nil }
     private let window = FloatingPanel(
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
         backing: .buffered, defer: false
@@ -27,6 +29,7 @@ final class PanelController {
     init(model: AppModel, speaker: ReplySpeaker) {
         self.model = model
         self.speaker = speaker
+        conversation = ConversationController(model: model, speaker: speaker)
     }
 
     func show() {
@@ -54,7 +57,8 @@ final class PanelController {
 
     /// Opening from the pill shows the thread the pill summarizes.
     func expandLatest() {
-        if let target = model.panelState.openTarget, target.profileId == model.selectedProfileId {
+        if !conversation.state.active, let target = model.panelState.openTarget,
+           target.profileId == model.selectedProfileId {
             model.selectThread(target.threadId)
         }
         showingHistory = false
@@ -90,10 +94,11 @@ final class PanelController {
         if value { window.makeKey() }
     }
 
-    private func resize() {
+    func resize() {
+        let compactHeight: CGFloat = conversation.state.active ? 156 : (capture != nil ? 220 : 56)
         let size = expanded
             ? NSSize(width: 380, height: 540)
-            : NSSize(width: 300, height: capture != nil ? 220 : 56)
+            : NSSize(width: 300, height: compactHeight)
         var origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - size.height)
         if let area = (window.screen ?? NSScreen.main)?.visibleFrame {
             origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
@@ -103,6 +108,15 @@ final class PanelController {
     }
 
     func toggleListening() {
+        if model.settings.voice.autoSend {
+            guard model.selectedProfile != nil else { return }
+            if capture != nil { cancel() }
+            conversation.toggle(threadId: replyTo)
+            showingHistory = false
+            if conversation.state.active { window.makeKey() }
+            return
+        }
+        if conversation.state.active { conversation.reset() }
         switch PanelCapture.hotkeyAction(for: speech?.session.state, stopping: stopping) {
         case .ignore:
             return
@@ -119,10 +133,7 @@ final class PanelController {
             error = nil
         }
         guard let profile = model.selectedProfile else { return }
-        capture = PanelCapture(
-            profile: profile, panel: model.panelState,
-            replyTo: expanded && !showingHistory ? model.selectedThreadId : nil
-        )
+        capture = PanelCapture(profile: profile, panel: model.panelState, replyTo: replyTo)
         let recognizer = SpeechRecognizer(locale: Locale(identifier: model.settings.speechLocale))
         speech = recognizer
         resize()
@@ -133,6 +144,7 @@ final class PanelController {
     }
 
     func cancel() {
+        conversation.reset()
         speech?.cancel()
         speech = nil
         capture = nil

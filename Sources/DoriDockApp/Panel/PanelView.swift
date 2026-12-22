@@ -16,6 +16,7 @@ private struct DragHandle: NSViewRepresentable {
 struct PanelView: View {
     let controller: PanelController
     private var model: AppModel { controller.model }
+    private var conversation: ConversationController { controller.conversation }
     private var panel: PanelState { model.panelState }
     private var session: ListeningSession.State? { controller.speech?.session.state }
 
@@ -35,6 +36,10 @@ struct PanelView: View {
                     recording(capture).padding([.horizontal, .bottom], 12)
                 }
             }
+            if conversation.state.active {
+                ConversationStrip(controller: conversation)
+                    .padding([.horizontal, .bottom], 12)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: controller.expanded ? 16 : 28,
@@ -43,7 +48,21 @@ struct PanelView: View {
             RoundedRectangle(cornerRadius: controller.expanded ? 16 : 28, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08))
         )
-        .onExitCommand { controller.collapse() }
+        .onExitCommand {
+            if conversation.state.active { conversation.cancel() }
+            else { controller.collapse() }
+        }
+        .onChange(of: conversation.state.active) { controller.resize() }
+        .onChange(of: conversation.session) { previous, current in
+            if current == .idle {
+                guard case .listening = previous else { return }
+            }
+            conversation.speechChanged()
+        }
+        .onChange(of: model.messages) { conversation.messagesChanged(model.messages) }
+        .onChange(of: model.selectedThreadId) { conversation.keepSelection() }
+        .onChange(of: controller.speaker.speakingId) { conversation.playbackChanged() }
+        .onChange(of: model.settings.voice.autoSend) { controller.cancel() }
         .onChange(of: session) { previous, current in
             if current == .idle {
                 // A new recognizer starts idle, including when retrying a failure.
@@ -72,7 +91,7 @@ struct PanelView: View {
                 .buttonStyle(.plain)
                 .disabled(model.selectedProfile == nil)
                 .help("Open chat")
-            if controller.capture == nil {
+            if controller.capture == nil && !conversation.state.active {
                 roundButton("mic.fill", help: "Dictate a new thread (⌥Space)", action: controller.toggleListening)
                     .disabled(model.selectedProfile == nil)
             }
@@ -127,11 +146,13 @@ struct PanelView: View {
                         help: controller.showingHistory ? "Back to chat" : "History") {
                 controller.showingHistory.toggle()
             }
+            .disabled(conversation.state.active)
             Text(headerTitle)
                 .font(.headline)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             roundButton("square.and.pencil", help: "New thread", action: controller.startNewThread)
+                .disabled(conversation.state.active)
             roundButton("macwindow", help: "Open in main window", action: controller.openInMainWindow)
             roundButton("chevron.up", help: "Collapse (Esc)", action: controller.collapse)
         }
@@ -160,7 +181,9 @@ struct PanelView: View {
                     .padding(.top, 8)
                 }
                 ConversationView(profile: profile, messages: model.messages, compact: true)
-                ThreadComposer(profile: profile, compact: true)
+                if !conversation.state.active {
+                    ThreadComposer(profile: profile, compact: true)
+                }
             }
         } else {
             ContentUnavailableView {
@@ -213,53 +236,5 @@ struct PanelView: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
-    }
-}
-
-private struct PanelHistory: View {
-    let profile: DoriProfile
-    let controller: PanelController
-    @State private var query = ""
-
-    private var model: AppModel { controller.model }
-
-    var body: some View {
-        let matches = model.threads.filter { $0.matches(query) }
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                if model.profiles.count > 1 { ProfileMenu(profile: profile) }
-                TextField("Search threads", text: $query)
-                    .textFieldStyle(.roundedBorder)
-            }
-            .padding([.horizontal, .top], 12)
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(matches) { thread in
-                        Button {
-                            controller.show(threadId: thread.id)
-                        } label: {
-                            ThreadRow(thread: thread)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(
-                                    thread.id == model.selectedThreadId ? Color.accentColor.opacity(0.15) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
-            }
-            .overlay {
-                if model.threads.isEmpty {
-                    Text("No threads yet").foregroundStyle(.secondary)
-                } else if matches.isEmpty {
-                    Text("No threads match “\(query)”").foregroundStyle(.secondary)
-                }
-            }
-        }
     }
 }
