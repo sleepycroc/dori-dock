@@ -126,14 +126,23 @@ final class AppModel {
         guard let profile = selectedProfile else { return }
         do {
             let service = try service(for: profile)
-            state.replaceThreads(try service.store.threads())
-            messages = try selectedThreadId.map { try service.store.messages(threadId: $0) } ?? []
-            pillState = try service.pillState()
+            // Refresh runs every few seconds; assign only what changed so unchanged views,
+            // including long conversations, are not rebuilt.
+            var next = state
+            next.replaceThreads(try service.store.threads())
+            if next.threads != state.threads || next.selectedThreadId != state.selectedThreadId {
+                state = next
+            }
+            let current = try selectedThreadId.map { try service.store.messages(threadId: $0) } ?? []
+            if current != messages { messages = current }
+            let pill = try service.pillState()
+            if pill != pillState { pillState = pill }
             let latest = threads.first
             let preview = latest?.id == selectedThreadId
                 ? messages
                 : try latest.map { try service.store.messages(threadId: $0.id) } ?? []
-            panelState = PanelState(profile: profile, pill: pillState, latest: latest, messages: preview)
+            let panel = PanelState(profile: profile, pill: pillState, latest: latest, messages: preview)
+            if panel != panelState { panelState = panel }
         } catch {
             lastError = String(describing: error)
         }
