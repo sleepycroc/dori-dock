@@ -19,6 +19,8 @@ final class SpeechRecognizer {
     @ObservationIgnored private var attempt: UUID?
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
+    @ObservationIgnored private var activity = VoiceActivity()
+    @ObservationIgnored private var endpoint: EndOfSpeech?
 
     init(locale: Locale = Locale(identifier: "ko-KR")) {
         recognizer = SFSpeechRecognizer(locale: locale)
@@ -60,9 +62,15 @@ final class SpeechRecognizer {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        request.addsPunctuation = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
-        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.audioTap(for: request))
+        let tap = Self.audioTap(for: request) { [weak self] level in
+            guard let self, self.attempt == id else { return }
+            self.receive(level: level)
+        }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: tap)
         do {
             engine.prepare()
             try engine.start()
@@ -71,18 +79,26 @@ final class SpeechRecognizer {
             return
         }
 
+        activity = VoiceActivity()
+        endpoint = EndOfSpeech(start: ProcessInfo.processInfo.systemUptime)
         task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let final = result?.isFinal == true
-            let failed = error != nil
+            let errorCode = (error as NSError?)?.code
             DispatchQueue.main.async {
                 guard let self, self.attempt == id else { return }
-                if failed {
-                    self.complete(.fail(.recognitionFailed))
+                // Speech reports "no speech detected" as error 1110; words heard earlier still count.
+                if errorCode == 1110, self.partialCaption.isEmpty {
+                    self.discardEmptyTurn()
                     return
                 }
-                if let text { self.session.handle(.partial(text)) }
-                if final {
+                if let text, text != self.partialCaption, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.activity.recordTranscriptChange(at: ProcessInfo.processInfo.systemUptime)
+                    self.session.handle(.partial(text))
+                }
+                if errorCode != nil {
+                    self.complete(.fail(.recognitionFailed))
+                } else if final {
                     self.complete(.finish)
                 }
             }
@@ -90,8 +106,45 @@ final class SpeechRecognizer {
     }
 
     // The audio engine invokes the tap off the main actor.
-    private nonisolated static func audioTap(for request: SFSpeechAudioBufferRecognitionRequest) -> AVAudioNodeTapBlock {
-        { buffer, _ in request.append(buffer) }
+    private nonisolated static func audioTap(
+        for request: SFSpeechAudioBufferRecognitionRequest,
+        report: @escaping @MainActor @Sendable (Float) -> Void
+    ) -> AVAudioNodeTapBlock {
+        { buffer, _ in
+            request.append(buffer)
+            let level = rmsDecibels(buffer)
+            DispatchQueue.main.async { report(level) }
+        }
+    }
+
+    private nonisolated static func rmsDecibels(_ buffer: AVAudioPCMBuffer) -> Float {
+        let frames = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        guard frames > 0, channels > 0, let data = buffer.floatChannelData else { return -.infinity }
+        let stride = buffer.stride
+        var energy: Float = 0
+        for channel in 0..<channels {
+            let samples = data[channel]
+            for frame in 0..<frames {
+                let sample = samples[frame * stride]
+                energy += sample * sample
+            }
+        }
+        return 10 * log10(energy / Float(frames * channels))
+    }
+
+    private func receive(level: Float) {
+        guard let endpoint else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        activity.sample(time: now, levelDecibels: level)
+        switch endpoint.decision(now: now, lastSpeech: activity.lastSpeechTime, transcript: partialCaption) {
+        case .keepListening:
+            break
+        case .endOfSpeech, .timeLimit:
+            stop()
+        case .noSpeech:
+            discardEmptyTurn()
+        }
     }
 
     func stop() {
@@ -122,7 +175,13 @@ final class SpeechRecognizer {
         session.handle(event)
     }
 
+    private func discardEmptyTurn() {
+        resetAudio()
+        session = ListeningSession()
+    }
+
     private func endInput() {
+        endpoint = nil
         guard let request else { return }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
