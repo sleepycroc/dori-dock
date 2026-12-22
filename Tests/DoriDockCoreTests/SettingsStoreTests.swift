@@ -38,6 +38,57 @@ struct SettingsStoreTests {
         }
     }
 
+    @Test func legacySettingsPreserveLocaleAndDefaultBothEngines() throws {
+        try withStore { store in
+            try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+            let json = #"{"profiles":[],"hotkey":{"keyCode":12,"modifiers":256},"speechLocale":"fr-FR"}"#
+            try Data(json.utf8).write(to: paths.settingsFile)
+            let settings = try store.load()
+            #expect(settings.speechLocale == "fr-FR")
+            #expect(settings.hotkey == HotkeySetting(keyCode: 12, modifiers: 256))
+            #expect(settings.voice.autoSend && settings.voice.speakReplies)
+            #expect(settings.voice.recognition == .system)
+            #expect(settings.voice.speech == .system)
+        }
+    }
+
+    @Test func partialVoiceSettingsUseDefaultsForOmittedFields() throws {
+        let json = """
+        {"autoSend":false,"speech":{"type":"server","server":{"baseURL":"https://voice.test","model":"say","voice":"a"}}}
+        """
+        let voice = try JSONDecoder().decode(VoiceSettings.self, from: Data(json.utf8))
+        let server = SpeechServer(baseURL: "https://voice.test", model: "say", voice: "a")
+        #expect(voice == VoiceSettings(autoSend: false, speech: .server(server)))
+    }
+
+    @Test func independentSpeechServersRoundTrip() throws {
+        try withStore { store in
+            let voice = VoiceSettings(
+                autoSend: false, speakReplies: false,
+                recognition: .server(SpeechServer(baseURL: "http://localhost/v1", model: "listen")),
+                speech: .server(SpeechServer(baseURL: "https://voice.test", model: "say", voice: "b"))
+            )
+            try store.save(DockSettings(voice: voice))
+            #expect(try store.load().voice == voice)
+        }
+    }
+
+    @Test func invalidServersCannotReplaceSavedSettings() throws {
+        try withStore { store in
+            for url in ["relative", "ftp://voice.test", "https:///path", "https://user:pass@voice.test"] {
+                let server = SpeechServer(baseURL: url, model: "listen")
+                #expect(throws: SettingsValidationError.invalidSpeechURL) {
+                    try store.save(DockSettings(voice: VoiceSettings(recognition: .server(server))))
+                }
+            }
+            let blank = SpeechServer(baseURL: "https://voice.test", model: " \n")
+            #expect(throws: SettingsValidationError.emptySpeechModel) {
+                try store.save(DockSettings(voice: VoiceSettings(speech: .server(blank))))
+            }
+            #expect(!FileManager.default.fileExists(atPath: paths.settingsFile.path))
+        }
+    }
+
     @Test func corruptedSettingsAreNotTreatedAsMissing() throws {
         try withStore { store in
             try store.save(DockSettings())

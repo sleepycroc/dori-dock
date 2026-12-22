@@ -16,16 +16,28 @@ public struct DockSettings: Codable, Equatable, Sendable {
     public var selectedProfileId: String?
     public var hotkey: HotkeySetting
     public var speechLocale: String
+    public var voice: VoiceSettings
 
     public init(
         profiles: [DoriProfile] = [],
         selectedProfileId: String? = nil,
         hotkey: HotkeySetting = HotkeySetting(),
-        speechLocale: String = "ko-KR"
+        speechLocale: String = "ko-KR",
+        voice: VoiceSettings = VoiceSettings()
     ) {
         self.profiles = profiles
         self.selectedProfileId = selectedProfileId
         self.hotkey = hotkey
         self.speechLocale = speechLocale
+        self.voice = voice
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        profiles = try values.decode([DoriProfile].self, forKey: .profiles)
+        selectedProfileId = try values.decodeIfPresent(String.self, forKey: .selectedProfileId)
+        hotkey = try values.decode(HotkeySetting.self, forKey: .hotkey)
+        speechLocale = try values.decode(String.self, forKey: .speechLocale)
+        voice = try values.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? VoiceSettings()
     }
 }

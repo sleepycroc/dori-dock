@@ -9,11 +9,16 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case sharedConfigPath(String)
     case sharedStateDirectory(String)
     case unreadableConfig(id: String, path: String, reason: String)
+    case invalidSpeechURL
+    case emptySpeechModel
 
     public var errorDescription: String? { description }
 
     public var description: String {
         switch self {
+        case .invalidSpeechURL:
+            "Enter an HTTP or HTTPS speech server URL with a host and no credentials, query or fragment."
+        case .emptySpeechModel: "Enter a model for the speech server."
         case .invalidId(let id):
             "Invalid profile ID '\(id)'. Use 1-40 lowercase letters, digits or hyphens, with no leading hyphen."
         case .duplicateId(let id): "Profile ID '\(id)' is already registered."
@@ -101,6 +106,9 @@ public struct SettingsStore: Sendable {
 
     /// Checks settings without parsing external Dori configs.
     public func validate(_ settings: DockSettings) throws {
+        for case .server(let server) in [settings.voice.recognition, settings.voice.speech] {
+            _ = try server.validatedURL()
+        }
         var ids = Set<String>()
         var configs = Set<String>()
         for profile in settings.profiles {

@@ -11,6 +11,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             PreferencesSection()
+            VoiceSection(settings: model.settings.voice)
             Section("Dori profiles") {
                 if model.profiles.isEmpty {
                     Text("Add a Dori profile to start a conversation.")
