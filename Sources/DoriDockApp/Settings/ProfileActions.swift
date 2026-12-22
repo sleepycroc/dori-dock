@@ -16,8 +16,15 @@ struct ProfileActions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Inbound: \(paths.inboundFile(profile.id).path)")
-                .foregroundStyle(.secondary)
+            Group {
+                switch profile.delivery {
+                case .inboundFile:
+                    Text("Inbound: \(paths.inboundFile(profile.id).path)")
+                case .omoThread(let thread, let mode):
+                    Text("Delivers with omo thread send to \(thread) (\(mode.title))")
+                }
+            }
+            .foregroundStyle(.secondary)
             HStack {
                 Button("Install hooks") { install() }
                 Button("Copy lead instructions") { copyInstructions() }

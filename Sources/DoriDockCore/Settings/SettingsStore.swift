@@ -9,6 +9,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case sharedConfigPath(String)
     case sharedStateDirectory(String)
     case unreadableConfig(id: String, path: String, reason: String)
+    case invalidOmoThread(String)
     case invalidSpeechURL
     case emptySpeechModel
 
@@ -29,6 +30,8 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
         case .sharedStateDirectory(let path): "Multiple profiles use the same state directory: \(path)."
         case .unreadableConfig(let id, let path, let reason):
             "Cannot read Dori config \(path) for profile '\(id)': \(reason)."
+        case .invalidOmoThread(let id):
+            "Enter the lead's omo thread for profile '\(id)': a value from omo thread list, without spaces."
         }
     }
 }
@@ -132,6 +135,15 @@ public struct SettingsStore: Sendable {
             }
             if let path = profile.stateDirOverride, !path.isEmpty, !locations.expand(path).hasPrefix("/") {
                 throw SettingsValidationError.relativePath(id: id, field: "state directory override")
+            }
+            switch profile.delivery {
+            case .inboundFile:
+                break
+            case .omoThread(let thread, _):
+                // A leading hyphen would reach omo as an option instead of the target.
+                guard !thread.isEmpty, !thread.hasPrefix("-"), !thread.contains(where: \.isWhitespace) else {
+                    throw SettingsValidationError.invalidOmoThread(id)
+                }
             }
         }
         if let selected = settings.selectedProfileId, !ids.contains(selected) {

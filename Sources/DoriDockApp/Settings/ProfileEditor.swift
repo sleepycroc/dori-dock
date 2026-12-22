@@ -33,6 +33,7 @@ struct ProfileEditor: View {
                         }
                     }
                     TextField("Lead session ID", text: $form.leadSession, prompt: Text("Optional"))
+                    delivery
                 }
             }
             .formStyle(.grouped)
@@ -46,7 +47,46 @@ struct ProfileEditor: View {
             }
             .padding()
         }
-        .frame(width: 540, height: 510)
+        .frame(width: 540, height: 620)
+    }
+
+    @ViewBuilder
+    private var delivery: some View {
+        Picker("Delivery", selection: $form.delivery) {
+            Text("Inbound file the lead watches").tag(ProfileForm.DeliveryChoice.inboundFile)
+            Text("omo thread send").tag(ProfileForm.DeliveryChoice.omoThread)
+        }
+        switch form.delivery {
+        case .inboundFile:
+            deliveryCaption("Works with any agent harness that can monitor a command.")
+        case .omoThread:
+            omoThreadRow
+            feedback(.omoThread)
+            sendModePicker
+            deliveryCaption("\(form.sendMode.summary). Switch it anytime next to the message field.")
+        }
+    }
+
+    private var omoThreadRow: some View {
+        HStack {
+            TextField("omo thread", text: $form.omoThread, prompt: Text("Thread value from omo thread list"))
+            OmoThreadPicker(selection: $form.omoThread)
+        }
+    }
+
+    private var sendModePicker: some View {
+        Picker("Send mode", selection: $form.sendMode) {
+            ForEach(LeadSendMode.allCases, id: \.self) { mode in
+                Label(mode.title, systemImage: mode.symbol).tag(mode)
+            }
+        }
+    }
+
+    private func deliveryCaption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var paths: some View {

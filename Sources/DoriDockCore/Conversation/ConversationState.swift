@@ -14,9 +14,10 @@ public struct ConversationState: Sendable {
     public mutating func reload(from store: SettingsStore) throws {
         let loaded = try store.load()
         try store.validate(loaded)
-        let previous = selectedProfile
+        let previous = selectedProfile?.id
         settings = loaded
-        if selectedProfile != previous { replaceThreads([]) }
+        // Editing the selected profile (for example its send mode) keeps its conversation open.
+        if selectedProfile?.id != previous { replaceThreads([]) }
     }
 
     public mutating func select(_ id: String, in store: SettingsStore) throws {

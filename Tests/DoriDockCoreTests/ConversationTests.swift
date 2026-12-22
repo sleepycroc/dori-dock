@@ -24,6 +24,12 @@ struct ConversationTests {
         state.selectThread("shared")
         try state.reload(from: store)
         #expect(state.selectedThreadId == "shared")
+        var renamed = first
+        renamed.name = "Renamed"
+        try store.save(DockSettings(profiles: [renamed, second]))
+        try state.reload(from: store)
+        #expect(state.selectedProfile == renamed)
+        #expect(state.selectedThreadId == "shared")
         #expect(throws: SettingsValidationError.unknownProfile("missing")) {
             try state.select("missing", in: store)
         }
@@ -36,7 +42,7 @@ struct ConversationTests {
         #expect(state.selectedThreadId == nil)
         try store.remove("two")
         try state.reload(from: store)
-        #expect(state.selectedProfile == first)
+        #expect(state.selectedProfile == renamed)
         #expect(state.threads.isEmpty)
     }
 
@@ -74,30 +80,22 @@ struct ConversationTests {
         #expect([named, unnamed].filter { $0.matches(" ") }.count == 2)
     }
 
-    @Test func onlyConfirmedTextIsDeliveredAndFailedSendsStayEditable() {
+    @Test func onlyReviewedTextIsSubmittedAndTheDraftStaysUntilCleared() {
         var draft = MessageDraft()
-        var deliveries: [String] = []
         draft.text = "original"
-        draft.confirm { text, _, _ in deliveries.append(text); return true }
-        #expect(deliveries.isEmpty)
+        #expect(draft.submission == nil)
         draft.review()
         draft.text = " \n "
-        draft.confirm { text, _, _ in deliveries.append(text); return true }
-        #expect(deliveries.isEmpty)
+        #expect(draft.submission == nil)
         draft.text = " edited "
-        draft.confirm { text, _, _ in deliveries.append(text); return false }
-        #expect(deliveries == ["edited"])
+        let submission = draft.submission
+        #expect(submission?.text == "edited")
+        #expect(submission?.source == .text)
+        #expect(submission?.rawInput == "original")
         #expect(draft.reviewing)
         #expect(draft.text == " edited ")
-        draft.text = "final"
-        draft.confirm { text, source, raw in
-            #expect(source == .text)
-            #expect(raw == "original")
-            deliveries.append(text)
-            return true
-        }
-        draft.confirm { text, _, _ in deliveries.append(text); return true }
-        #expect(deliveries == ["edited", "final"])
+        draft.cancel()
+        #expect(draft.submission == nil)
         #expect(!draft.reviewing)
         #expect(draft.text.isEmpty)
     }
@@ -115,9 +113,9 @@ struct ConversationTests {
         #expect(drafts["one", "shared"].source == .voice)
         #expect(drafts["one", "shared"].rawInput == "original")
         #expect(drafts["one", "shared"].text == "edited")
-        drafts["one", "shared"].confirm { _, _, _ in false }
+        #expect(drafts["one", "shared"].submission?.rawInput == "original")
         #expect(drafts["one", "shared"].text == "edited")
-        drafts["one", "shared"].confirm { _, _, _ in true }
+        drafts["one", "shared"].cancel()
         #expect(drafts["one", "shared"].text.isEmpty)
         #expect(!drafts["one", "shared"].reviewing)
         drafts["one", "other"].cancel()
@@ -132,18 +130,14 @@ struct ConversationTests {
         draft.capture("the build")
         #expect(draft.text == "Check the build")
         draft.text = "Check the tests"
-        var sent: [String] = []
-        draft.confirm { text, source, raw in
-            #expect(source == .voice)
-            #expect(raw == "Check the build")
-            sent.append(text)
-            return true
-        }
-        #expect(sent == ["Check the tests"])
+        let submission = draft.submission
+        #expect(submission?.text == "Check the tests")
+        #expect(submission?.source == .voice)
+        #expect(submission?.rawInput == "Check the build")
+        draft.cancel()
         draft.capture("discard")
         draft.cancel()
-        draft.confirm { text, _, _ in sent.append(text); return true }
-        #expect(sent == ["Check the tests"])
+        #expect(draft.submission == nil)
         #expect(draft.text.isEmpty)
         #expect(draft.source == .text)
         #expect(draft.rawInput == nil)

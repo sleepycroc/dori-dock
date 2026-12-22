@@ -117,6 +117,44 @@ struct CLITests {
         #expect(updated["private"] as? String == "keep")
     }
 
+    @Test func omoProfileSendsWithChosenModeReportsOmoFailuresAndDropsTheMonitor() throws {
+        defer { cleanUp() }
+        let profile = DoriProfile(
+            id: id, name: "Work", workingDirectory: home.path, configPath: config.path,
+            delivery: .omoThread(thread: "lead-1", mode: .steer)
+        )
+        try SettingsStore(paths: paths, locations: .init()).add(profile)
+        let omo = try FakeOmo()
+        defer { omo.remove() }
+        let cli = DockCLI(paths: paths, omo: omo.client)
+        let sent = cli.run(["send", "--dori", id, "--text", "hi", "--mode", "follow-up"])
+        try #require(sent.exitCode == 0)
+        let arguments = try #require(try omo.arguments())
+        #expect(arguments[5] == "follow_up")
+        #expect(arguments[8] == "lead-1")
+        #expect(arguments[9].hasPrefix("INBOUND dock \(id) \(sent.stdout) "))
+        #expect(cli.run(["send", "--dori", id, "--thread", sent.stdout, "--text", "more"]).exitCode == 0)
+        #expect(try omo.arguments()?[5] == "auto")
+
+        let rejecting = try FakeOmo(
+            exitStatus: 1, stdout: #"{"kind":"error","error":{"code":"not_found","message":"No visible thread"}}"#
+        )
+        defer { rejecting.remove() }
+        let failed = DockCLI(paths: paths, omo: rejecting.client).run(["send", "--dori", id, "--text", "again"])
+        #expect(failed.exitCode == 1)
+        #expect(failed.stdout.isEmpty)
+        #expect(failed.stderr == "dori-dock: omo thread send failed: No visible thread")
+        #expect(try ThreadStore(profileId: id, paths: paths).threads().count == 1)
+
+        let instructions = cli.run(["instructions", "--dori", id])
+        try #require(instructions.exitCode == 0)
+        #expect(!instructions.stdout.contains("tail -n 0 -F"))
+        #expect(instructions.stdout.contains("omo thread lead-1"))
+        for command in ["rename", "reply", "done"] {
+            #expect(instructions.stdout.contains("' \(command) --dori '\(id)' --thread <threadId>"))
+        }
+    }
+
     @Test func unlinkedLaneSkipsThreadCommandsWithoutCreatingProfileData() throws {
         defer { cleanUp() }
         let cli = try fixture()
@@ -137,6 +175,8 @@ struct CLITests {
             ["send", "--dori", id, "--text"], ["hooks", "--dori", id, "--dori", id],
             ["instructions", "--write", "--dori", id], ["done", "--thread", "t"],
             ["done", "--dori", id, "--thread", "slack:t"], ["rename", "--dori", id, "--thread", "t", "--title", " "],
+            ["send", "--dori", id, "--text", "go", "--mode", "now"], ["reply", "--dori", id, "--thread", "t", "--text", "x", "--mode", "steer"],
+            ["send", "--dori", id, "--text", "go", "--mode", "steer"],
         ] {
             let result = cli.run(args)
             #expect(result.exitCode == 64, "\(args)")

@@ -18,10 +18,14 @@ public struct CLIResult: Sendable {
 public struct DockCLI: Sendable {
     private let paths: DockPaths
     private let executable: URL?
+    private let omo: OmoClient
 
-    public init(paths: DockPaths = DockPaths(), executable: URL? = Bundle.main.executableURL) {
+    public init(
+        paths: DockPaths = DockPaths(), executable: URL? = Bundle.main.executableURL, omo: OmoClient = OmoClient()
+    ) {
         self.paths = paths
         self.executable = executable
+        self.omo = omo
     }
 
     /// Arguments exclude argv[0]. The caller writes each nonempty stream with a trailing newline.
@@ -40,10 +44,10 @@ public struct DockCLI: Sendable {
                 throw SettingsValidationError.unknownProfile(id)
             }
             func service() throws -> ThreadService {
-                try ThreadService(profile: profile, paths: paths)
+                try ThreadService(profile: profile, paths: paths, omo: omo)
             }
             switch command {
-            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _):
+            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _, _):
                 return CLIResult(exitCode: 0, stdout: "", stderr: "dori-dock: skipping lane with no thread")
             case let .reply(thread, text, key):
                 try service().reply(threadId: thread, text: text, laneKey: key)
@@ -51,8 +55,8 @@ public struct DockCLI: Sendable {
                 try service().done(threadId: thread, text: text, laneKey: key)
             case let .rename(thread, title):
                 try service().rename(threadId: thread, title: title)
-            case let .send(thread, text):
-                return .success(try service().send(text: text, source: .cli, threadId: thread))
+            case let .send(thread, text, mode):
+                return .success(try service().send(text: text, source: .cli, threadId: thread, mode: mode))
             case .hooks, .instructions:
                 guard let cliPath = executable?.absoluteURL.resolvingSymlinksInPath().path else {
                     return .failure("Cannot locate the running executable")
@@ -78,6 +82,8 @@ public struct DockCLI: Sendable {
             return .failure("Invalid thread reference '\(reference)'", code: 64)
         } catch ThreadServiceError.emptyText {
             return .failure("Message or title must not be empty", code: 64)
+        } catch ThreadServiceError.sendModeNeedsOmoThread {
+            return .failure("--mode needs a profile that delivers with omo thread send", code: 64)
         } catch {
             return .failure(runtimeMessage(error))
         }
@@ -86,6 +92,7 @@ public struct DockCLI: Sendable {
     private func runtimeMessage(_ error: Error) -> String {
         switch error {
         case let validation as SettingsValidationError: validation.description
+        case let omo as OmoError: omo.description
         case is DecodingError: "Cannot decode settings at \(paths.settingsFile.path)"
         case let location as ProfileLocationError: location.description
         case let store as ThreadStoreError:
