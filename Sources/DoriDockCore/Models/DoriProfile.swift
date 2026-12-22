@@ -21,7 +21,7 @@ public enum LeadSendMode: String, Codable, Sendable, CaseIterable {
 
 /// How dori-dock hands owner messages to the lead.
 public enum LeadDelivery: Codable, Hashable, Sendable {
-    /// Appends `INBOUND` lines to the profile's inbound file, which the lead watches with `tail -F`.
+    /// Appends `INBOUND` lines to the profile's inbound file, which the lead watches with `dori-dock inbound`.
     /// Works with any agent harness that can monitor a command.
     case inboundFile
     /// Delivers each `INBOUND` line into the lead's omo session with `omo thread send`.

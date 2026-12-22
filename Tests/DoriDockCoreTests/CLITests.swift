@@ -86,6 +86,23 @@ struct CLITests {
         #expect(lines[1].hasSuffix(" owner \"more\""))
     }
 
+    @Test func inboundOncePrintsOnlyNewLinesAndRemembersWhereItStopped() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let inbound = ["inbound", "--dori", id, "--once"]
+        let initial = cli.run(inbound)
+        #expect(initial.exitCode == 0)
+        #expect(initial.stdout.isEmpty)
+        #expect(cli.run(["send", "--dori", id, "--text", "a"]).exitCode == 0)
+        #expect(cli.run(["send", "--dori", id, "--text", "b"]).exitCode == 0)
+        let lines = cli.run(inbound).stdout.split(separator: "\n")
+        try #require(lines.count == 2)
+        #expect(lines.allSatisfy { $0.hasPrefix("INBOUND ") })
+        #expect(lines[0].hasSuffix(" owner \"a\""))
+        #expect(lines[1].hasSuffix(" owner \"b\""))
+        #expect(cli.run(inbound).stdout.isEmpty)
+    }
+
     @Test func hooksAndInstructionsResolveExecutableAndWriteBacksUpConfig() throws {
         defer { cleanUp() }
         let link = home.appendingPathComponent("alias")
@@ -105,7 +122,7 @@ struct CLITests {
         #expect(try Data(contentsOf: config) == original)
         let instructions = cli.run(["instructions", "--dori", id])
         #expect(instructions.stdout.contains("'\(path)' rename --dori '\(id)'"))
-        #expect(instructions.stdout.contains(paths.inboundFile(id).path))
+        #expect(instructions.stdout.contains("'\(path)' inbound --dori '\(id)'"))
 
         let installed = cli.run(args + ["--write"])
         try #require(installed.exitCode == 0)
@@ -149,6 +166,7 @@ struct CLITests {
         let instructions = cli.run(["instructions", "--dori", id])
         try #require(instructions.exitCode == 0)
         #expect(!instructions.stdout.contains("tail -n 0 -F"))
+        #expect(cli.run(["inbound", "--dori", id, "--once"]).exitCode == 64)
         #expect(instructions.stdout.contains("omo thread lead-1"))
         for command in ["rename", "reply", "done"] {
             #expect(instructions.stdout.contains("' \(command) --dori '\(id)' --thread <threadId>"))
@@ -177,6 +195,7 @@ struct CLITests {
             ["done", "--dori", id, "--thread", "slack:t"], ["rename", "--dori", id, "--thread", "t", "--title", " "],
             ["send", "--dori", id, "--text", "go", "--mode", "now"], ["reply", "--dori", id, "--thread", "t", "--text", "x", "--mode", "steer"],
             ["send", "--dori", id, "--text", "go", "--mode", "steer"],
+            ["inbound", "--dori", id, "--write"], ["reply", "--dori", id, "--thread", "t", "--text", "x", "--once"],
         ] {
             let result = cli.run(args)
             #expect(result.exitCode == 64, "\(args)")

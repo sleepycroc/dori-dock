@@ -62,7 +62,7 @@ struct ProfileActions: View {
             copyStatus = "Cannot copy instructions: the bundled dori-dock CLI is missing or not executable."
             return
         }
-        let text = LeadInstructions.generate(profile: profile, paths: paths, cliPath: cliPath)
+        let text = LeadInstructions.generate(profile: profile, cliPath: cliPath)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         copyStatus = pasteboard.setString(text, forType: .string)
