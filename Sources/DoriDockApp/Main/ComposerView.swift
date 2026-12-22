@@ -38,7 +38,7 @@ struct ComposerView: View {
     @Binding var draft: MessageDraft
     @State private var speech: SpeechRecognizer?
     @State private var sending = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     private var listening: Bool {
         if case .listening = speech?.session.state { return true }
@@ -50,12 +50,16 @@ struct ComposerView: View {
             hint
             HStack(alignment: .bottom, spacing: 8) {
                 micButton
-                TextField(placeholder, text: $draft.text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...(compact ? 4 : 8))
-                    .focused($focused)
-                    .disabled(listening || sending)
-                    .onSubmit(send)
+                ComposerTextView(text: $draft.text, focused: $focused, maxLines: compact ? 4 : 8,
+                                 enabled: !listening && !sending, onSubmit: send)
+                    .overlay(alignment: .topLeading) {
+                        if draft.text.isEmpty {
+                            Text(placeholder)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .padding(.vertical, 4)
                 if (listening || !draft.text.isEmpty) && !sending {
                     Button(action: discard) {

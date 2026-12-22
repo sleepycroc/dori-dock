@@ -13,6 +13,7 @@ struct ConversationView: View {
                 LazyVStack(spacing: compact ? 10 : 14) {
                     ForEach(messages) { message in
                         MessageRow(profile: profile, message: message, compact: compact)
+                            .equatable()
                             .id(message.id)
                     }
                 }
@@ -40,7 +41,8 @@ struct ConversationView: View {
     }
 }
 
-private struct MessageRow: View {
+/// Equatable so an unchanged message skips its body, which parses markdown and lays out long text.
+private struct MessageRow: View, Equatable {
     let profile: DoriProfile
     let message: DockMessage
     let compact: Bool
