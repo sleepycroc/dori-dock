@@ -11,6 +11,7 @@ enum Command {
     case send(thread: String?, text: String, mode: LeadSendMode?)
     case hooks(write: Bool)
     case instructions
+    case inbound(once: Bool)
 
     static let help = """
     dori-dock \(DoriDock.version)
@@ -22,6 +23,7 @@ enum Command {
       send --dori ID [--thread REF] --text T [--mode steer|follow-up]
       hooks --dori ID [--write]
       instructions --dori ID
+      inbound --dori ID [--once]
       --help
       --version
 
@@ -29,6 +31,7 @@ enum Command {
     --mode overrides the profile's send mode and needs omo thread delivery.
     --thread none skips an unlinked lane with a note on stderr and exits successfully.
     Hooks prints JSON unless --write is given, then prints the backup path if created.
+    Inbound prints each new INBOUND line from the inbound file and remembers where it stopped; --once prints what is new and exits.
     """
 
     static func parse(_ arguments: [String]) throws -> (profileId: String, command: Command) {
@@ -38,7 +41,7 @@ enum Command {
         while let flag = tokens.next() {
             guard options[flag] == nil else { throw UsageError(message: "Duplicate option \(flag)") }
             switch flag {
-            case "--write":
+            case "--write", "--once":
                 options[flag] = ""
             case "--dori", "--thread", "--text", "--key", "--title", "--mode":
                 // Hook text is one literal argv element, even when it looks like a flag.
@@ -93,6 +96,8 @@ enum Command {
             command = .hooks(write: options.removeValue(forKey: "--write") != nil)
         case "instructions":
             command = .instructions
+        case "inbound":
+            command = .inbound(once: options.removeValue(forKey: "--once") != nil)
         default:
             throw UsageError(message: "Unknown command \(name)")
         }

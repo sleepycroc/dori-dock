@@ -29,7 +29,8 @@ public struct DockCLI: Sendable {
     }
 
     /// Arguments exclude argv[0]. The caller writes each nonempty stream with a trailing newline.
-    public func run(_ arguments: [String]) -> CLIResult {
+    /// `inbound` without `--once` does not return until it fails; it passes each new line to `emit`.
+    public func run(_ arguments: [String], emit: (String) -> Void = { _ in }) -> CLIResult {
         switch arguments {
         case [], ["--help"], ["-h"], ["help"]: return .success(Command.help)
         case ["--version"]: return .success(DoriDock.version)
@@ -57,12 +58,22 @@ public struct DockCLI: Sendable {
                 try service().rename(threadId: thread, title: title)
             case let .send(thread, text, mode):
                 return .success(try service().send(text: text, source: .cli, threadId: thread, mode: mode))
+            case .inbound(let once):
+                if case .omoThread = profile.delivery {
+                    throw UsageError(message: "inbound needs a profile that delivers through its inbound file")
+                }
+                let follower = InboundFollower(paths: paths, profileId: profile.id)
+                if once { return .success(try follower.poll().joined(separator: "\n")) }
+                while true {
+                    try follower.poll().forEach(emit)
+                    Thread.sleep(forTimeInterval: 1)
+                }
             case .hooks, .instructions:
                 guard let cliPath = executable?.absoluteURL.resolvingSymlinksInPath().path else {
                     return .failure("Cannot locate the running executable")
                 }
                 guard case .hooks(let write) = command else {
-                    return .success(LeadInstructions.generate(profile: profile, paths: paths, cliPath: cliPath))
+                    return .success(LeadInstructions.generate(profile: profile, cliPath: cliPath))
                 }
                 let installer = HookInstaller(profile: profile, cliPath: cliPath)
                 if write {
@@ -111,6 +122,7 @@ public struct DockCLI: Sendable {
             case .openFailed(let code): "Cannot open the inbound log (errno \(code))"
             case .lockFailed(let code): "Cannot lock the inbound log (errno \(code))"
             }
+        case InboundFollowError.corruptOffset(let file): "Inbound offset file \(file.path) does not hold a byte offset"
         case HookInstallError.invalidConfig: "Dori config must be a JSON object"
         case HookInstallError.invalidHooks: "Dori config hooks must be a JSON object"
         case let file as CocoaError: file.localizedDescription

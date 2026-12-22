@@ -1,11 +1,10 @@
 import Foundation
 
 public enum LeadInstructions {
-    public static func generate(profile: DoriProfile, paths: DockPaths, cliPath: String) -> String {
+    public static func generate(profile: DoriProfile, cliPath: String) -> String {
         func quote(_ value: String) -> String {
             "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
-        let inbox = quote(paths.inboundFile(profile.id).path)
         let cli = quote(cliPath)
         let route = "--dori \(quote(profile.id)) --thread <threadId>"
         let session = profile.leadSession.map { " session \($0)" } ?? ""
@@ -14,7 +13,7 @@ public enum LeadInstructions {
         case .inboundFile:
             """
             \(lead), arm a monitor before the first send:
-            tail -n 0 -F \(inbox)
+            \(cli) inbound --dori \(quote(profile.id))
             Filter: ^INBOUND
             """
         case .omoThread(let thread, _, _):

@@ -48,13 +48,13 @@ struct HookInstallerTests {
         #expect(try Data(contentsOf: file) == Data(json.utf8))
     }
 
-    @Test func monitorAndCommandsQuoteProfileSpecificPaths() {
-        let paths = DockPaths(root: URL(fileURLWithPath: "/tmp/owner's dock"))
-        let instructions = LeadInstructions.generate(profile: profile, paths: paths, cliPath: cli)
+    @Test func monitorAndCommandsQuoteTheCLIPath() {
+        let instructions = LeadInstructions.generate(profile: profile, cliPath: "/tmp/owner's dock/dori-dock")
         let commands = instructions.components(separatedBy: "\n")
-        #expect(commands.contains("tail -n 0 -F '/tmp/owner'\\''s dock/work/inbound.log'"))
+        let cli = "'/tmp/owner'\\''s dock/dori-dock'"
+        #expect(commands.contains("\(cli) inbound --dori 'work'"))
         for command in ["reply", "done", "rename"] {
-            #expect(commands.contains { $0.hasPrefix("'\(cli)' \(command) --dori 'work' --thread <threadId> ") })
+            #expect(commands.contains { $0.hasPrefix("\(cli) \(command) --dori 'work' --thread <threadId> ") })
         }
     }
 }
