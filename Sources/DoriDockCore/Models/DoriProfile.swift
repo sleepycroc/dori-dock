@@ -10,6 +10,13 @@ public enum LeadSendMode: String, Codable, Sendable, CaseIterable {
     case steer
     /// Waits behind the running turn and starts once that turn ends.
     case followUp = "follow-up"
+
+    public var other: LeadSendMode {
+        switch self {
+        case .steer: .followUp
+        case .followUp: .steer
+        }
+    }
 }
 
 /// How dori-dock hands owner messages to the lead.
@@ -45,6 +52,17 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
             try values.encode(Kind.omoThread, forKey: .type)
             try values.encode(thread, forKey: .thread)
             try values.encode(mode, forKey: .mode)
+        }
+    }
+
+    /// The mode for one message: the owner's choice for it, else the profile's mode, flipped by the
+    /// alternate send shortcut. The inbound file has no modes.
+    public func sendMode(choice: LeadSendMode?, alternate: Bool) -> LeadSendMode? {
+        switch self {
+        case .inboundFile:
+            nil
+        case .omoThread(_, let mode):
+            alternate ? (choice ?? mode).other : choice ?? mode
         }
     }
 

@@ -51,7 +51,8 @@ struct ComposerView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 micButton
                 ComposerTextView(text: $draft.text, focused: $focused, maxLines: compact ? 4 : 8,
-                                 enabled: !listening && !sending, onSubmit: send)
+                                 enabled: !listening && !sending, onSubmit: { send(alternate: false) },
+                                 onAlternateSubmit: { send(alternate: true) })
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
                             Text(placeholder)
@@ -130,7 +131,7 @@ struct ComposerView: View {
     @ViewBuilder
     private var sendModeControl: some View {
         if case .omoThread(_, let mode) = profile.delivery {
-            SendModeMenu(mode: mode)
+            SendModeMenu(defaultMode: mode, choice: $draft.mode)
                 .disabled(sending)
         }
     }
@@ -144,26 +145,33 @@ struct ComposerView: View {
                 .help("Sending…")
                 .accessibilityLabel("Sending")
         } else {
-            Button(action: send) {
+            Button { send(alternate: false) } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
                     .frame(width: 22, height: 24)
             }
             .disabled(!canSend)
-            .help("Send (Return)")
+            .help(sendHelp)
             .accessibilityLabel("Send")
         }
     }
 
-    private func send() {
+    private var sendHelp: String {
+        guard let mode = profile.delivery.sendMode(choice: draft.mode, alternate: false) else { return "Send (Return)" }
+        return "Send as \(mode.title) (Return). Command-Return sends as \(mode.other.title)."
+    }
+
+    private func send(alternate: Bool) {
         guard canSend, model.canSend(to: profile, threadId: threadId) else { return }
         draft.review()
         guard let submission = draft.submission else { return }
+        let mode = profile.delivery.sendMode(choice: draft.mode, alternate: alternate)
         sending = true
         Task {
             let sent = await model.send(
-                text: submission.text, source: submission.source, rawInput: submission.rawInput, threadId: threadId
+                text: submission.text, source: submission.source, rawInput: submission.rawInput,
+                threadId: threadId, mode: mode
             )
             sending = false
             if sent != nil { draft.cancel() }

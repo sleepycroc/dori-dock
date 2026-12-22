@@ -193,7 +193,9 @@ final class AppModel {
 
     /// Delivery can wait on omo, so it runs off the main thread.
     @discardableResult
-    func send(text: String, source: InputSource, rawInput: String? = nil, threadId: String? = nil) async -> String? {
+    func send(
+        text: String, source: InputSource, rawInput: String? = nil, threadId: String? = nil, mode: LeadSendMode? = nil
+    ) async -> String? {
         guard let profile = selectedProfile else {
             sendError = "Register a Dori in Settings before sending."
             return nil
@@ -201,7 +203,7 @@ final class AppModel {
         do {
             let service = try service(for: profile)
             let id = try await Task.detached {
-                try service.send(text: text, source: source, threadId: threadId, rawInput: rawInput)
+                try service.send(text: text, source: source, threadId: threadId, rawInput: rawInput, mode: mode)
             }.value
             sendError = nil
             guard selectedProfile?.id == profile.id else { return id }

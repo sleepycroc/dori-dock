@@ -24,19 +24,26 @@ extension LeadSendMode {
     }
 }
 
-/// The composer's send mode switch; the choice is saved with the selected Dori.
+/// Chooses the send mode of the message being written; the profile's mode stays the default.
 struct SendModeMenu: View {
-    let mode: LeadSendMode
+    let defaultMode: LeadSendMode
+    @Binding var choice: LeadSendMode?
     @Environment(AppModel.self) private var model
+
+    private var mode: LeadSendMode { choice ?? defaultMode }
+    private var overridden: Bool { mode != defaultMode }
 
     var body: some View {
         Menu {
-            Picker("Send mode", selection: selection) {
+            Picker("This message", selection: selection) {
                 ForEach(LeadSendMode.allCases, id: \.self) { option in
                     menuOption(option).tag(option)
                 }
             }
             .pickerStyle(.inline)
+            Divider()
+            Button("Use \(mode.title) by default", action: makeDefault)
+                .disabled(!overridden)
         } label: {
             menuLabel
         }
@@ -44,12 +51,18 @@ struct SendModeMenu: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Send mode: \(mode.title). \(mode.summary).")
-        .accessibilityLabel("Send mode: \(mode.title)")
+        .help("This message: \(mode.title). \(mode.summary). Command-Return sends as \(mode.other.title).")
+        .accessibilityLabel("Send mode for this message: \(mode.title)")
     }
 
     private var selection: Binding<LeadSendMode> {
-        Binding(get: { mode }, set: { model.setSendMode($0) })
+        Binding(get: { mode }, set: { choice = $0 == defaultMode ? nil : $0 })
+    }
+
+    private func makeDefault() {
+        let chosen = mode
+        choice = nil
+        model.setSendMode(chosen)
     }
 
     private func menuOption(_ option: LeadSendMode) -> some View {
@@ -63,7 +76,7 @@ struct SendModeMenu: View {
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .semibold))
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(overridden ? Color.accentColor : Color.secondary)
         .frame(minWidth: 26, minHeight: 24)
         .contentShape(Rectangle())
     }

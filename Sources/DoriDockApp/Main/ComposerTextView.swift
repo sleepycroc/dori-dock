@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// A vertically growing SwiftUI text field lays out its whole text on every keystroke and stalls
@@ -9,6 +10,7 @@ struct ComposerTextView: NSViewRepresentable {
     let maxLines: Int
     let enabled: Bool
     let onSubmit: () -> Void
+    let onAlternateSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -20,6 +22,9 @@ struct ComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
             coordinator?.focusChanged(focused)
+        }
+        textView.onCommandReturn = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onAlternateSubmit()
         }
         textView.string = text
         context.coordinator.lastText = text
@@ -173,7 +178,20 @@ final class ComposerScrollView: NSScrollView {
 
 final class ComposerNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
+    var onCommandReturn: (() -> Void)?
     private var pendingFocus = false
+
+    /// Command-Return arrives as a key equivalent, before the text system sees it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let returnKeys: Set<UInt16> = [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)]
+        guard returnKeys.contains(event.keyCode),
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+              window?.firstResponder === self, isEditable, !hasMarkedText() else {
+            return super.performKeyEquivalent(with: event)
+        }
+        onCommandReturn?()
+        return true
+    }
 
     func requestFocus() {
         if let window {

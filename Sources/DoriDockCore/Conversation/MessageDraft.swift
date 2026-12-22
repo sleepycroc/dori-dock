@@ -15,7 +15,7 @@ public struct ConversationDrafts: Sendable {
         get { entries[Target(profileId: profileId, threadId: threadId)] ?? MessageDraft() }
         set {
             let target = Target(profileId: profileId, threadId: threadId)
-            entries[target] = newValue.text.isEmpty && !newValue.reviewing ? nil : newValue
+            entries[target] = newValue.text.isEmpty && !newValue.reviewing && newValue.mode == nil ? nil : newValue
         }
     }
 }
@@ -28,6 +28,8 @@ public struct MessageDraft: Sendable {
     }
 
     public var text = ""
+    /// The send mode chosen for this message only; nil uses the profile's mode.
+    public var mode: LeadSendMode?
     public private(set) var source: InputSource = .text
     public private(set) var rawInput: String?
 
