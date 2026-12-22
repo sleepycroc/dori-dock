@@ -40,7 +40,7 @@ mkdir -p ~/.local/bin
 ln -s /Applications/dori-dock.app/Contents/Resources/bin/dori-dock ~/.local/bin/dori-dock
 ```
 
-Open dori-dock. macOS asks for microphone and speech recognition access the first time you dictate.
+The first time you dictate, macOS asks for microphone access. Only system dictation also needs speech recognition access.
 
 ## Register a Dori
 
@@ -78,9 +78,26 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 
 - **Floating panel.** A small pill shows the current Dori, its latest answer, how many jobs are running, and a green mark when one finished. It stays above other windows and does not activate dori-dock.
 - **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return to send (Option-Return adds a line), or use the microphone. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
-- **Talk.** Press Option-Space to start listening and again to stop; the panel shows live captions. Nothing is sent until you press **Send**; **Cancel** discards it. Speaking from the pill starts a new thread; speaking while the panel chat is open continues the thread shown there. Say "details" to open that thread in the main window.
+- **Talk.** Press Option-Space for a hands-free conversation, or turn off automatic sending to review each dictation first. Starting from the pill creates a new thread; starting from an open panel chat continues that thread. Say "details" to open the thread in the main window.
 - **Main window.** Switch Dori from the menu at the top of the sidebar, search threads, and pick one from **In progress** or **Done**. The conversation shows your messages, Dori's replies, lane reports and evidence links. Type or dictate at the bottom and press Return to send; dictated text waits in the field so you can check or edit it first. Command-N starts a new thread.
-- **Speech language.** Korean (`ko-KR`) by default; change it under **Settings > Preferences** and click **Save locale**.
+- **Speech language.** The default is Korean (`ko-KR`). Change **Speech locale** under **Settings > Preferences** and click **Save locale**. Server recognition receives the language code; server output uses the configured model and voice.
+
+## Voice conversation
+
+With **Settings > Voice > Send automatically when I stop talking** on, press Option-Space and speak. After a short pause, you have 1.5 seconds to undo before the panel sends your words. It shows **Thinking** while Dori works, reads the reply aloud if **Read replies aloud** is on, then listens again on the same thread.
+
+Press Option-Space to interrupt speech or add a follow-up. To end the conversation, press Esc, click **End**, say "stop" or "그만", or stay silent when the panel listens.
+
+With automatic sending off, Option-Space starts dictation. Pause or press Option-Space again to finish, then review the text. **Send** submits it and **Cancel** discards it.
+
+## Speech engines
+
+**Speech recognition** and **Speech output** both default to **System**. In **Settings > Voice**, choose **Server** independently for either one. Use any local or hosted server that implements the corresponding endpoint:
+
+- `POST <base>/audio/transcriptions` accepts a multipart WAV recording and returns JSON with a `text` field. Unlike system dictation, server dictation shows the transcript only after recording ends.
+- `POST <base>/audio/speech` accepts JSON with one sentence at a time and returns WAV audio.
+
+Enter the **Base URL** (for example, `http://127.0.0.1:8000/v1`, without the endpoint), **Model**, and optionally **Voice** for output. Use HTTPS for hosted servers. Use plain HTTP only for local addresses such as `localhost`, `127.0.0.1` or a `.local` host. If needed, enter an **API key** and click **Save**. Keys are stored separately in the Keychain, not in the settings file.
 
 ## Command reference
 
@@ -99,9 +116,9 @@ dori-dock --version
 
 ## Privacy
 
-dori-dock sends no telemetry and has no network code of its own. Everything it stores stays in `~/.dori-dock` (or `DORI_DOCK_HOME`).
+dori-dock sends no telemetry and contacts no server directly unless you configure a speech server. Server recognition sends recorded audio to the recognition server. Server output sends reply text to the speech server. Threads and messages stay in `~/.dori-dock` (or `DORI_DOCK_HOME`).
 
-Dictation uses Apple's Speech framework. It runs on device when your Mac has an on-device model for the chosen language; otherwise Apple's speech recognition servers process the audio, under Apple's privacy terms.
+System dictation runs on device when your Mac has a model for the chosen language. Otherwise the system may process audio remotely under its own privacy terms.
 
 Dori itself has its own anonymous usage telemetry. To turn it off, set `DORI_TELEMETRY=0` (or `DO_NOT_TRACK=1`) in the environment your Dori sessions run in.
 

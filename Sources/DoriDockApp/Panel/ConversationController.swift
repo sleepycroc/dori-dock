@@ -62,7 +62,12 @@ final class ConversationController {
     func playbackChanged() {
         switch state {
         case .speaking(_, let id):
-            if speaker.speakingId != id { handle(.hotkey) }
+            guard speaker.speakingId != id else { return }
+            if let error = speaker.lastError {
+                handle(.failed(error))
+            } else {
+                handle(.hotkey)
+            }
         case .listening:
             speaker.stop()
         case .off, .ended, .waiting, .confirming:
@@ -106,7 +111,8 @@ final class ConversationController {
         case .startListening:
             window?.cancel()
             speaker.stop()
-            let input = SpeechRecognizer(locale: Locale(identifier: model.settings.speechLocale))
+            let input = SpeechRecognizer(locale: Locale(identifier: model.settings.speechLocale),
+                                         engine: model.settings.voice.recognition)
             recognizer = input
             Task { [weak self] in
                 guard self?.recognizer === input else { return }
@@ -142,7 +148,8 @@ final class ConversationController {
             speaker.onFinish = { [weak self] id in
                 self?.handle(.speechFinished(messageId: id))
             }
-            speaker.speak(sentences, locale: model.settings.speechLocale, id: message.id)
+            speaker.speak(sentences, locale: model.settings.speechLocale, id: message.id,
+                          engine: model.settings.voice.speech)
         case .stopSpeaking:
             speaker.stop()
         case .openThread(let id):

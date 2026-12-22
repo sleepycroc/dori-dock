@@ -59,6 +59,7 @@ struct PanelTests {
         #expect(Failure.audioInputUnavailable.panelMessage.contains("Sound"))
         #expect(Failure.recognizerUnavailable.panelMessage.contains("language"))
         #expect(Failure.recognitionFailed.panelMessage.contains("hotkey"))
+        #expect(Failure.serverFailed("Unknown model").panelMessage.contains("Unknown model"))
     }
 
     @Test func previewUsesOnlyLatestDoriReplyInMostRecentThread() {

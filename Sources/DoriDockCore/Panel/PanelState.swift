@@ -9,6 +9,8 @@ extension ListeningSession.Failure {
             "Speech recognition is unavailable. Check your dictation language or try again later."
         case .recognitionFailed:
             "Speech recognition stopped unexpectedly. Press the hotkey to try again."
+        case .serverFailed(let reason):
+            "Transcription failed: \(reason)"
         case .audioInputUnavailable:
             "No microphone is available. Check your input device in System Settings > Sound."
         }

@@ -163,7 +163,8 @@ private struct ReplySpeechButton: View {
         if speaking {
             speaker.stop()
         } else {
-            speaker.speak(SpokenText.sentences(message.text), locale: model.settings.speechLocale, id: message.id)
+            speaker.speak(SpokenText.sentences(message.text), locale: model.settings.speechLocale,
+                          id: message.id, engine: model.settings.voice.speech)
         }
     }
 }

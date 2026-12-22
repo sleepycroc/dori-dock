@@ -134,7 +134,8 @@ final class PanelController {
         }
         guard let profile = model.selectedProfile else { return }
         capture = PanelCapture(profile: profile, panel: model.panelState, replyTo: replyTo)
-        let recognizer = SpeechRecognizer(locale: Locale(identifier: model.settings.speechLocale))
+        let recognizer = SpeechRecognizer(locale: Locale(identifier: model.settings.speechLocale),
+                                          engine: model.settings.voice.recognition)
         speech = recognizer
         resize()
         Task { [weak self] in

@@ -144,7 +144,7 @@ struct ComposerView: View {
         if listening {
             speech?.stop()
         } else {
-            let recognizer = SpeechRecognizer(locale: Locale(identifier: locale))
+            let recognizer = SpeechRecognizer(locale: Locale(identifier: locale), engine: model.settings.voice.recognition)
             speech = recognizer
             Task { await recognizer.start() }
         }

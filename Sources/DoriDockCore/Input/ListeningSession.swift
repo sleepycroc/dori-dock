@@ -5,6 +5,7 @@ public struct ListeningSession: Sendable {
         case permissionDenied
         case recognizerUnavailable
         case recognitionFailed
+        case serverFailed(String)
         case audioInputUnavailable
     }
 
