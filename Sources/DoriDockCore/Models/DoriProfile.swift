@@ -25,9 +25,11 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
     /// Works with any agent harness that can monitor a command.
     case inboundFile
     /// Delivers each `INBOUND` line into the lead's omo session with `omo thread send`.
-    case omoThread(thread: String, mode: LeadSendMode)
+    /// `environment` is added to the omo command's environment, for a lead that runs under another
+    /// omo account than the one dori-dock's environment selects.
+    case omoThread(thread: String, mode: LeadSendMode, environment: [String: String] = [:])
 
-    private enum CodingKeys: CodingKey { case type, thread, mode }
+    private enum CodingKeys: CodingKey { case type, thread, mode, environment }
     private enum Kind: String, Codable { case inboundFile, omoThread }
 
     public init(from decoder: Decoder) throws {
@@ -38,7 +40,8 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
         case .omoThread:
             self = .omoThread(
                 thread: try values.decode(String.self, forKey: .thread),
-                mode: try values.decodeIfPresent(LeadSendMode.self, forKey: .mode) ?? .steer
+                mode: try values.decodeIfPresent(LeadSendMode.self, forKey: .mode) ?? .steer,
+                environment: try values.decodeIfPresent([String: String].self, forKey: .environment) ?? [:]
             )
         }
     }
@@ -48,10 +51,11 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
         switch self {
         case .inboundFile:
             try values.encode(Kind.inboundFile, forKey: .type)
-        case .omoThread(let thread, let mode):
+        case .omoThread(let thread, let mode, let environment):
             try values.encode(Kind.omoThread, forKey: .type)
             try values.encode(thread, forKey: .thread)
             try values.encode(mode, forKey: .mode)
+            if !environment.isEmpty { try values.encode(environment, forKey: .environment) }
         }
     }
 
@@ -61,7 +65,7 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
         switch self {
         case .inboundFile:
             nil
-        case .omoThread(_, let mode):
+        case .omoThread(_, let mode, _):
             alternate ? (choice ?? mode).other : choice ?? mode
         }
     }
@@ -69,7 +73,7 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
     public func with(mode: LeadSendMode) -> LeadDelivery {
         switch self {
         case .inboundFile: .inboundFile
-        case .omoThread(let thread, _): .omoThread(thread: thread, mode: mode)
+        case .omoThread(let thread, _, let environment): .omoThread(thread: thread, mode: mode, environment: environment)
         }
     }
 }

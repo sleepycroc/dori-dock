@@ -10,6 +10,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case sharedStateDirectory(String)
     case unreadableConfig(id: String, path: String, reason: String)
     case invalidOmoThread(String)
+    case invalidOmoEnvironment(String)
     case invalidSpeechURL
     case emptySpeechModel
 
@@ -32,6 +33,9 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
             "Cannot read Dori config \(path) for profile '\(id)': \(reason)."
         case .invalidOmoThread(let id):
             "Enter the lead's omo thread for profile '\(id)': a value from omo thread list, without spaces."
+        case .invalidOmoEnvironment(let id):
+            "Enter the omo environment for profile '\(id)' as KEY=value pairs separated by spaces, "
+                + "for example OMO_GPT_ACCOUNT=personal."
         }
     }
 }
@@ -139,10 +143,16 @@ public struct SettingsStore: Sendable {
             switch profile.delivery {
             case .inboundFile:
                 break
-            case .omoThread(let thread, _):
+            case .omoThread(let thread, _, let environment):
                 // A leading hyphen would reach omo as an option instead of the target.
                 guard !thread.isEmpty, !thread.hasPrefix("-"), !thread.contains(where: \.isWhitespace) else {
                     throw SettingsValidationError.invalidOmoThread(id)
+                }
+                for (key, value) in environment {
+                    guard key.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil, !value.isEmpty,
+                          !value.contains(where: \.isNewline) else {
+                        throw SettingsValidationError.invalidOmoEnvironment(id)
+                    }
                 }
             }
         }

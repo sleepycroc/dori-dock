@@ -17,7 +17,7 @@ public enum LeadInstructions {
             tail -n 0 -F \(inbox)
             Filter: ^INBOUND
             """
-        case .omoThread(let thread, _):
+        case .omoThread(let thread, _, _):
             """
             \(lead), dori-dock delivers each owner message straight into this session (omo thread \(thread))
             with omo thread send, as one line starting with INBOUND. Do not arm a monitor for it.

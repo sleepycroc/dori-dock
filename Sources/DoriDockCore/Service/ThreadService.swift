@@ -80,8 +80,11 @@ public struct ThreadService: Sendable {
         case .inboundFile:
             guard mode == nil else { throw ThreadServiceError.sendModeNeedsOmoThread }
             try writer.append(line)
-        case .omoThread(let target, let profileMode):
-            try omo.send(line.encoded(), to: target, mode: mode ?? profileMode, idempotencyKey: message.id)
+        case .omoThread(let target, let profileMode, let environment):
+            try omo.send(
+                line.encoded(), to: target, mode: mode ?? profileMode, idempotencyKey: message.id,
+                environment: environment
+            )
         }
         if threadId == nil { try store.createThread(thread) }
         try store.appendMessage(message)

@@ -130,7 +130,7 @@ struct ComposerView: View {
 
     @ViewBuilder
     private var sendModeControl: some View {
-        if case .omoThread(_, let mode) = profile.delivery {
+        if case .omoThread(_, let mode, _) = profile.delivery {
             SendModeMenu(defaultMode: mode, choice: $draft.mode)
                 .disabled(sending)
         }

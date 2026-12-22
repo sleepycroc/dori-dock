@@ -6,10 +6,12 @@ struct OmoDeliveryTests {
     private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var paths: DockPaths { DockPaths(root: home) }
 
-    private func omoService(_ omo: FakeOmo, mode: LeadSendMode = .steer) throws -> ThreadService {
+    private func omoService(
+        _ omo: FakeOmo, mode: LeadSendMode = .steer, environment: [String: String] = [:]
+    ) throws -> ThreadService {
         let profile = DoriProfile(
             id: "work", name: "Work", workingDirectory: "~", stateDirOverride: "~/state",
-            delivery: .omoThread(thread: "lead-thread", mode: mode)
+            delivery: .omoThread(thread: "lead-thread", mode: mode, environment: environment)
         )
         return try ThreadService(
             profile: profile, paths: paths, locations: ProfileLocations(homeDirectory: home.path),
@@ -43,6 +45,14 @@ struct OmoDeliveryTests {
         try app.send(text: "now", source: .voice, threadId: "dock:\(id)", mode: .steer)
         #expect(try omo.arguments()?[5] == "auto")
         #expect(try app.store.messages(threadId: id).map(\.text) == ["build \"all\"", "now"])
+    }
+
+    @Test func profileEnvironmentGoesWithEachSend() throws {
+        defer { cleanUp() }
+        let omo = try FakeOmo()
+        defer { omo.remove() }
+        try omoService(omo, environment: ["OMO_GPT_ACCOUNT": "dock-test"]).send(text: "hi", source: .text)
+        #expect(omo.environment()?.contains("OMO_GPT_ACCOUNT=dock-test") == true)
     }
 
     @Test func rejectedOmoDeliveryStoresNothing() throws {

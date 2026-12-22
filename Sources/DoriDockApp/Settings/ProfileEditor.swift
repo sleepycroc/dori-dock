@@ -62,6 +62,9 @@ struct ProfileEditor: View {
         case .omoThread:
             omoThreadRow
             feedback(.omoThread)
+            TextField("omo environment", text: $form.omoEnvironment, prompt: Text("Optional, e.g. OMO_GPT_ACCOUNT=personal"))
+            feedback(.omoEnvironment)
+            deliveryCaption("Variables for the omo command, for a lead on another omo account.")
             sendModePicker
             deliveryCaption("\(form.sendMode.summary). Switch it anytime next to the message field.")
         }
@@ -70,7 +73,7 @@ struct ProfileEditor: View {
     private var omoThreadRow: some View {
         HStack {
             TextField("omo thread", text: $form.omoThread, prompt: Text("Thread value from omo thread list"))
-            OmoThreadPicker(selection: $form.omoThread)
+            OmoThreadPicker(selection: $form.omoThread, environment: form.parsedEnvironment)
         }
     }
 
