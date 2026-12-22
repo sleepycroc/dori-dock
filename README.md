@@ -60,7 +60,7 @@ Open **Settings** (Command-Comma), click **Add profile…**, and add one profile
 | Lead session ID | The lead's herdr pane or hc terminal id, shown in the lead instructions. |
 | Delivery | **Inbound file the lead watches** (default, works with any agent harness that can monitor a command) or **omo thread send** (delivers straight into an omo lead session). |
 | omo thread | Shown for **omo thread send**. The lead's thread value from `omo thread list`; click **Choose…** to pick from omo's threads. |
-| Send mode | Shown for **omo thread send**. **Steer** reaches Dori now, even in the middle of a task (into the running turn, or as a new turn when idle). **Follow-up** waits until Dori finishes its current task, then starts. |
+| Send mode | Shown for **omo thread send**. The default mode for each message. **Steer** reaches Dori now, even in the middle of a task (into the running turn, or as a new turn when idle). **Follow-up** waits until Dori finishes its current task, then starts. |
 
 The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot start with a hyphen. Paths must be absolute (`~` is allowed). Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.
 
@@ -83,10 +83,10 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 ## Use
 
 - **Floating panel.** A small pill shows the current Dori, its latest answer, how many jobs are running, and a green mark when one finished. It stays above other windows and does not activate dori-dock.
-- **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return to send (Option-Return adds a line), or use the microphone. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
+- **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return to send (Option-Return adds a line), or use the microphone; for omo profiles, Command-Return sends with the other send mode. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
 - **Talk.** Press Option-Space for a hands-free conversation, or turn off automatic sending to review each dictation first. Starting from the pill creates a new thread; starting from an open panel chat continues that thread. Say "details" to open the thread in the main window.
 - **Main window.** Switch Dori from the menu at the top of the sidebar, search threads, and pick one from **In progress** or **Done**. The conversation shows your messages, Dori's replies, lane reports and evidence links. Type or dictate at the bottom and press Return to send; dictated text waits in the field so you can check or edit it first. Command-N starts a new thread.
-- **Send mode.** For profiles using **omo thread send**, a small menu next to the message field in both the main window and the panel chat switches between **Steer** and **Follow-up**. The choice is saved with the profile and also applies to voice messages.
+- **Send mode.** For profiles using **omo thread send**, a small menu next to the message field in both the main window and the panel chat lets you pick **Steer** or **Follow-up** for the current message only, then resets to your profile's default after sending (the icon is highlighted while overridden, and the menu also lets you save the chosen mode as the new default). Press Return to send with the chosen mode, or Command-Return to send once with the other mode. Voice messages use the profile's default. Inbound-file profiles have no send mode, so the menu is hidden and Command-Return sends like Return.
 - **Speech language.** The default is Korean (`ko-KR`). Change **Speech locale** under **Settings > Preferences** and click **Save locale**. Server recognition receives the language code; server output uses the configured model and voice.
 
 ## Voice conversation

@@ -63,6 +63,19 @@ struct OmoDeliveryTests {
         #expect(try app.store.thread(id: "existing")?.status == .waiting)
     }
 
+    @Test func messageModeUsesTheChoiceThenTheProfileAndTheShortcutFlipsIt() {
+        let omo = LeadDelivery.omoThread(thread: "lead", mode: .steer)
+        #expect(omo.sendMode(choice: nil, alternate: false) == .steer)
+        #expect(omo.sendMode(choice: nil, alternate: true) == .followUp)
+        #expect(omo.sendMode(choice: .followUp, alternate: false) == .followUp)
+        #expect(omo.sendMode(choice: .followUp, alternate: true) == .steer)
+        for choice in [nil, LeadSendMode.steer, .followUp] {
+            for alternate in [false, true] {
+                #expect(LeadDelivery.inboundFile.sendMode(choice: choice, alternate: alternate) == nil)
+            }
+        }
+    }
+
     @Test func sendModeNeedsOmoDelivery() throws {
         defer { cleanUp() }
         let app = try inboundService()
