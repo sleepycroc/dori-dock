@@ -4,7 +4,8 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
-    private lazy var panel = PanelController(model: model)
+    let speaker = ReplySpeaker()
+    private lazy var panel = PanelController(model: model, speaker: speaker)
     private let hotkeys = HotkeyCenter()
 
     func applicationDidFinishLaunching(_ notification: Notification) {

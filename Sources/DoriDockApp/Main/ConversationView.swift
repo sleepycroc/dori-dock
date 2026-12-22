@@ -95,6 +95,7 @@ private struct MessageRow: View {
                 HStack(spacing: 6) {
                     Text(profile.name).font(.caption.weight(.semibold))
                     time
+                    ReplySpeechButton(message: message)
                 }
                 content
                     .textSelection(.enabled)
@@ -138,6 +139,32 @@ private struct MessageRow: View {
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
+    }
+}
+
+private struct ReplySpeechButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(ReplySpeaker.self) private var speaker
+    let message: DockMessage
+
+    private var speaking: Bool { speaker.speakingId == message.id }
+
+    var body: some View {
+        let title = speaking ? "Stop reading" : "Read reply aloud"
+        Button(title, systemImage: speaking ? "stop.fill" : "speaker.wave.2", action: toggle)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help(title)
+    }
+
+    private func toggle() {
+        if speaking {
+            speaker.stop()
+        } else {
+            speaker.speak(SpokenText.sentences(message.text), locale: model.settings.speechLocale, id: message.id)
+        }
     }
 }
 

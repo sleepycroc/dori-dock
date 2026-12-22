@@ -8,6 +8,7 @@ struct DoriDockApp: App {
         MainWindowScene(model: appDelegate.model) {
             MainWindowView()
                 .environment(appDelegate.model)
+                .environment(appDelegate.speaker)
         }
         Settings {
             SettingsView()
