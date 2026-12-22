@@ -11,7 +11,7 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
 
 - **Sending.** Each profile chooses one of two deliveries:
   - **Inbound file the lead watches** (default): dori-dock appends one `INBOUND` line to `~/.dori-dock/<id>/inbound.log`, and the lead watches it with `tail -n 0 -F` filtered on `^INBOUND`. Works with any agent harness that can monitor a command.
-  - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock looks for `omo` on `PATH`, then in `~/.local/bin`. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
+  - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock looks for `omo` on `PATH`, then in `~/.local/bin`. A profile can also pass extra environment variables to `omo` when the lead runs on another omo account. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
 - **Receiving.** Dori calls the `dori-dock` command to reply, rename a thread or mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
 - **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
 - **Storage.** Threads and messages live in one SQLite file per Dori under `~/.dori-dock`. Set `DORI_DOCK_HOME` to keep them somewhere else.
@@ -60,6 +60,7 @@ Open **Settings** (Command-Comma), click **Add profile…**, and add one profile
 | Lead session ID | The lead's herdr pane or hc terminal id, shown in the lead instructions. |
 | Delivery | **Inbound file the lead watches** (default, works with any agent harness that can monitor a command) or **omo thread send** (delivers straight into an omo lead session). |
 | omo thread | Shown for **omo thread send**. The lead's thread value from `omo thread list`; click **Choose…** to pick from omo's threads. |
+| omo environment | Shown for **omo thread send** (optional). Space-separated `KEY=value` pairs (for example `OMO_GPT_ACCOUNT=personal`) passed to `omo` when sending and when **Choose…** lists threads, for a lead running under a different omo account; leave empty to pass no extra variables. |
 | Send mode | Shown for **omo thread send**. The default mode for each message. **Steer** reaches Dori now, even in the middle of a task (into the running turn, or as a new turn when idle). **Follow-up** waits until Dori finishes its current task, then starts. |
 
 The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot start with a hyphen. Paths must be absolute (`~` is allowed). Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.

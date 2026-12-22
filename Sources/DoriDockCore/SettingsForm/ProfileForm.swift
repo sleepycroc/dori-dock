@@ -2,7 +2,7 @@ import Foundation
 
 public struct ProfileForm: Sendable, Equatable {
     public enum Field: Sendable {
-        case id, name, workingDirectory, configPath, stateDirOverride, omoThread
+        case id, name, workingDirectory, configPath, stateDirOverride, omoThread, omoEnvironment
     }
 
     public enum DeliveryChoice: Sendable, CaseIterable {
@@ -19,6 +19,8 @@ public struct ProfileForm: Sendable, Equatable {
     public var delivery: DeliveryChoice
     public var omoThread: String
     public var sendMode: LeadSendMode
+    /// KEY=value pairs separated by whitespace.
+    public var omoEnvironment: String
 
     public init(_ profile: DoriProfile? = nil) {
         id = profile?.id ?? ""
@@ -33,10 +35,12 @@ public struct ProfileForm: Sendable, Equatable {
             delivery = .inboundFile
             omoThread = ""
             sendMode = .steer
-        case .omoThread(let thread, let mode):
+            omoEnvironment = ""
+        case .omoThread(let thread, let mode, let environment):
             delivery = .omoThread
             omoThread = thread
             sendMode = mode
+            omoEnvironment = environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         }
     }
 
@@ -44,7 +48,11 @@ public struct ProfileForm: Sendable, Equatable {
         let session = leadSession.trimmingCharacters(in: .whitespacesAndNewlines)
         let lead: LeadDelivery = switch delivery {
         case .inboundFile: .inboundFile
-        case .omoThread: .omoThread(thread: omoThread.trimmingCharacters(in: .whitespacesAndNewlines), mode: sendMode)
+        case .omoThread:
+            .omoThread(
+                thread: omoThread.trimmingCharacters(in: .whitespacesAndNewlines), mode: sendMode,
+                environment: parsedEnvironment
+            )
         }
         return DoriProfile(
             id: id, name: name, workingDirectory: workingDirectory,
@@ -52,6 +60,16 @@ public struct ProfileForm: Sendable, Equatable {
             stateDirOverride: stateDirOverride.isEmpty ? nil : stateDirOverride,
             runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead
         )
+    }
+
+    /// A pair without `=` keeps an empty value, which settings validation rejects.
+    public var parsedEnvironment: [String: String] {
+        var pairs: [String: String] = [:]
+        for token in omoEnvironment.split(whereSeparator: \.isWhitespace) {
+            let parts = token.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            pairs[String(parts[0])] = parts.count > 1 ? String(parts[1]) : ""
+        }
+        return pairs
     }
 }
 
@@ -64,6 +82,7 @@ extension SettingsValidationError {
         case .sharedConfigPath, .unreadableConfig: .configPath
         case .sharedStateDirectory: .stateDirOverride
         case .invalidOmoThread: .omoThread
+        case .invalidOmoEnvironment: .omoEnvironment
         case .relativePath(_, let field):
             switch field {
             case "working directory": .workingDirectory

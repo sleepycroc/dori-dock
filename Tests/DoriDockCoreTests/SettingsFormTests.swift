@@ -33,6 +33,33 @@ struct SettingsFormTests {
         #expect(SettingsValidationError.invalidOmoThread("work").formField == .omoThread)
     }
 
+    @Test func omoEnvironmentParsesSavesAndRejectsMalformedPairs() throws {
+        let profile = DoriProfile(
+            id: "work", name: "Work", workingDirectory: "~",
+            delivery: .omoThread(thread: "lead", mode: .steer, environment: ["B": "2", "OMO_GPT_ACCOUNT": "personal"])
+        )
+        var form = ProfileForm(profile)
+        #expect(form.omoEnvironment == "B=2 OMO_GPT_ACCOUNT=personal")
+        #expect(form.profile == profile)
+        form.omoEnvironment = "  OMO_GPT_ACCOUNT=personal\n URL=a=b "
+        #expect(form.parsedEnvironment == ["OMO_GPT_ACCOUNT": "personal", "URL": "a=b"])
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SettingsStore(paths: DockPaths(root: root), locations: ProfileLocations(homeDirectory: root.path))
+        try store.save(DockSettings(profiles: [form.profile]))
+        #expect(try store.load().profiles == [form.profile])
+        for text in ["FLAG", "=x", "1A=x", "A-B=x"] {
+            form.omoEnvironment = text
+            #expect(throws: SettingsValidationError.invalidOmoEnvironment("work")) {
+                try store.save(DockSettings(profiles: [form.profile]))
+            }
+        }
+        #expect(SettingsValidationError.invalidOmoEnvironment("work").formField == .omoEnvironment)
+        form.omoEnvironment = " "
+        #expect(form.profile.delivery == .omoThread(thread: "lead", mode: .steer))
+    }
+
     @Test func storeFailuresIdentifyTheFieldWithoutChangingSavedProfiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

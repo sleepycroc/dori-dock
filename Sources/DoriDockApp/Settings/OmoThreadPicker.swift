@@ -3,6 +3,8 @@ import SwiftUI
 
 struct OmoThreadPicker: View {
     @Binding var selection: String
+    /// The profile's omo environment, so the list shows the account the lead runs under.
+    let environment: [String: String]
     @State private var showing = false
     @State private var threads: [OmoThread] = []
     @State private var loading = false
@@ -181,7 +183,8 @@ struct OmoThreadPicker: View {
         errorMessage = ""
         Task {
             do {
-                threads = try await Task.detached { try OmoClient().threads() }.value
+                let environment = environment
+                threads = try await Task.detached { try OmoClient().threads(environment: environment) }.value
             } catch {
                 threads = []
                 errorMessage = String(describing: error)

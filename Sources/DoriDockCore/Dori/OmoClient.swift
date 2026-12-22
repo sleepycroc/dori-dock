@@ -51,7 +51,11 @@ public struct OmoClient: Sendable {
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
-    public func send(_ text: String, to thread: String, mode: LeadSendMode, idempotencyKey: String) throws {
+    /// `environment` is added to the environment omo runs with.
+    public func send(
+        _ text: String, to thread: String, mode: LeadSendMode, idempotencyKey: String,
+        environment: [String: String] = [:]
+    ) throws {
         // omo's own steer mode needs the id of the running turn; auto steers that turn, or starts one when idle.
         let omoMode = switch mode {
         case .steer: "auto"
@@ -60,20 +64,20 @@ public struct OmoClient: Sendable {
         _ = try run(
             ["thread", "send", "--all-scope", "--json", "--mode", omoMode,
              "--idempotency-key", idempotencyKey, thread, text],
-            command: "send"
+            command: "send", environment: environment
         )
     }
 
-    public func threads() throws -> [OmoThread] {
+    public func threads(environment: [String: String] = [:]) throws -> [OmoThread] {
         struct List: Decodable { let threads: [OmoThread] }
-        let output = try run(["thread", "list", "--all-scope", "--json"], command: "list")
+        let output = try run(["thread", "list", "--all-scope", "--json"], command: "list", environment: environment)
         guard let list = try? JSONDecoder().decode(List.self, from: output) else {
             throw OmoError.unreadableThreadList
         }
         return list.threads
     }
 
-    private func run(_ arguments: [String], command: String) throws -> Data {
+    private func run(_ arguments: [String], command: String, environment: [String: String]) throws -> Data {
         guard let executable else { throw OmoError.executableNotFound }
         // Files instead of pipes: a full pipe would block omo before it exits.
         let folder = FileManager.default.temporaryDirectory
@@ -93,6 +97,7 @@ public struct OmoClient: Sendable {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = outputHandle
         process.standardError = errorHandle

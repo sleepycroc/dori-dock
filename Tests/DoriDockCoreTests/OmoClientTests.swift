@@ -16,6 +16,7 @@ struct FakeOmo {
         #!/bin/sh
         here="$(dirname "$0")"
         printf '%s\\0' "$@" > "$here/argv"
+        env > "$here/env"
         cat "$here/stdout"
         cat "$here/stderr" >&2
         exit \(exitStatus)
@@ -31,6 +32,12 @@ struct FakeOmo {
         }
         return String(decoding: data, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
             .dropLast().map(String.init)
+    }
+
+    /// The `NAME=value` lines omo ran with, or nil when omo never ran.
+    func environment() -> [String]? {
+        FileManager.default.contents(atPath: folder.appendingPathComponent("env").path)
+            .map { String(decoding: $0, as: UTF8.self).split(separator: "\n").map(String.init) }
     }
 
     func remove() {
@@ -51,6 +58,16 @@ struct OmoClientTests {
         #expect(try omo.arguments() == [
             "thread", "send", "--all-scope", "--json", "--mode", omoMode, "--idempotency-key", "m1", "lead-1", text,
         ])
+    }
+
+    @Test func profileEnvironmentReachesOmoForSendAndList() throws {
+        let omo = try FakeOmo(stdout: #"{"kind":"ok","threads":[]}"#)
+        defer { omo.remove() }
+        try omo.client.send("x", to: "lead", mode: .steer, idempotencyKey: "k", environment: ["OMO_GPT_ACCOUNT": "dock-test"])
+        #expect(omo.environment()?.contains("OMO_GPT_ACCOUNT=dock-test") == true)
+        #expect(omo.environment()?.contains { $0.hasPrefix("HOME=") } == true)
+        _ = try omo.client.threads(environment: ["DOCK_TEST_ACCOUNT": "list"])
+        #expect(omo.environment()?.contains("DOCK_TEST_ACCOUNT=list") == true)
     }
 
     @Test func failuresCarryOmosMessageOrItsLastErrorLine() throws {
