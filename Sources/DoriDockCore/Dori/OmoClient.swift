@@ -38,14 +38,15 @@ public struct OmoClient: Sendable {
         self.executable = executable
     }
 
-    /// Finds `omo` on PATH, then in `~/.local/bin`, where omo installs it;
-    /// an app opened from the Finder gets a PATH without that folder.
+    /// Finds `~/.local/bin/omo`, where omo installs its launcher, then `omo` on PATH.
+    /// The launcher applies per-account environment such as `OMO_GPT_ACCOUNT`, and inside an
+    /// omo session PATH can start with omo's internal folders, whose `omo` ignores it.
     public init(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         homeDirectory: String = NSHomeDirectory()
     ) {
-        let folders = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-            + [(homeDirectory as NSString).appendingPathComponent(".local/bin")]
+        let folders = [(homeDirectory as NSString).appendingPathComponent(".local/bin")]
+            + (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         executable = folders.lazy
             .map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("omo") }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }

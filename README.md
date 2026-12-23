@@ -11,7 +11,7 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
 
 - **Sending.** Each profile chooses one of two deliveries:
   - **Inbound file the lead watches** (default): dori-dock appends one `INBOUND` line to `~/.dori-dock/<id>/inbound.log`, and the lead watches it by running `dori-dock inbound --dori <id>` as a monitor filtered on `^INBOUND`, which also prints messages written while the monitor was not running. Works with any agent harness that can monitor a command.
-  - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock looks for `omo` on `PATH`, then in `~/.local/bin`. A profile can also pass extra environment variables to `omo` when the lead runs on another omo account. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
+  - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock runs `~/.local/bin/omo` when it is there, and otherwise the first `omo` on `PATH`. A profile can also pass extra environment variables to `omo` when the lead runs on another omo account. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
 - **Receiving.** Dori calls the `dori-dock` command to reply, rename a thread or mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
 - **History.** Each `INBOUND` line carries only the newest message. After a restart or a compaction, the lead runs `dori-dock history` to read the earlier messages of a thread before it answers.
 - **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
@@ -24,7 +24,7 @@ Each thread is `dock:<threadId>` on the Dori side. A follow-up goes to the same 
 - macOS 14 or later
 - Xcode 16 or later (Swift 6), to build from source
 - Dori in Dori mode, installed through its official install script, with a lead session running on herdr or hc
-- `omo` on `PATH` or in `~/.local/bin`, only if you use `omo thread send` delivery
+- `omo` at `~/.local/bin/omo` (checked first) or on `PATH`, only if you use `omo thread send` delivery
 
 ## Install
 

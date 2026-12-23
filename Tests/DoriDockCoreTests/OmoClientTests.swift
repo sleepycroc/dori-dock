@@ -4,11 +4,13 @@ import Testing
 
 /// An `omo` executable stand-in that records its arguments and answers with fixed output and exit status.
 struct FakeOmo {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let folder: URL
     var executable: URL { folder.appendingPathComponent("omo") }
     var client: OmoClient { OmoClient(executable: executable) }
 
-    init(exitStatus: Int32 = 0, stdout: String = #"{"kind":"ok"}"#, stderr: String = "") throws {
+    init(exitStatus: Int32 = 0, stdout: String = #"{"kind":"ok"}"#, stderr: String = "", subfolder: String = "") throws {
+        folder = root.appendingPathComponent(subfolder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(stdout.utf8).write(to: folder.appendingPathComponent("stdout"))
         try Data(stderr.utf8).write(to: folder.appendingPathComponent("stderr"))
@@ -41,7 +43,7 @@ struct FakeOmo {
     }
 
     func remove() {
-        do { try FileManager.default.removeItem(at: folder) }
+        do { try FileManager.default.removeItem(at: root) }
         catch { Issue.record(error) }
     }
 }
@@ -100,23 +102,42 @@ struct OmoClientTests {
         #expect(throws: OmoError.unreadableThreadList) { try garbled.client.threads() }
     }
 
-    @Test func omoIsFoundOnPathThenInLocalBin() throws {
+    @Test func homeLauncherWinsOverOmoOnPath() throws {
         let onPath = try FakeOmo()
         defer { onPath.remove() }
-        let home = try FakeOmo()
+        let home = try FakeOmo(subfolder: ".local/bin")
         defer { home.remove() }
-        let localBin = home.folder.appendingPathComponent(".local/bin", isDirectory: true)
-        try FileManager.default.createDirectory(at: localBin, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: home.executable, to: localBin.appendingPathComponent("omo"))
 
-        try OmoClient(environment: ["PATH": "/nonexistent:\(onPath.folder.path)"], homeDirectory: home.folder.path)
+        try OmoClient(environment: ["PATH": onPath.folder.path], homeDirectory: home.root.path)
             .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
-        #expect(try onPath.arguments() != nil)
+        #expect(try home.arguments()?.last == "x")
+        #expect(home.environment() != nil)
+        #expect(try onPath.arguments() == nil)
+        #expect(onPath.environment() == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func omoOnPathRunsWithoutAnExecutableHomeLauncher(homeHasPlainFile: Bool) throws {
+        let onPath = try FakeOmo()
+        defer { onPath.remove() }
+        let home = try FakeOmo(subfolder: ".local/bin")
+        defer { home.remove() }
+        if homeHasPlainFile {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: home.executable.path)
+        } else {
+            try FileManager.default.removeItem(at: home.executable)
+        }
+
+        try OmoClient(environment: ["PATH": "/nonexistent:\(onPath.folder.path)"], homeDirectory: home.root.path)
+            .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+        #expect(try onPath.arguments()?.last == "x")
         #expect(try home.arguments() == nil)
-        try OmoClient(environment: [:], homeDirectory: home.folder.path).send("x", to: "lead", mode: .steer, idempotencyKey: "k")
-        #expect(FileManager.default.fileExists(atPath: localBin.appendingPathComponent("argv").path))
+    }
+
+    @Test func sendWithoutAnyOmoReportsItMissing() {
         #expect(throws: OmoError.executableNotFound) {
-            try OmoClient(environment: [:], homeDirectory: "/nonexistent").threads()
+            try OmoClient(environment: ["PATH": "/nonexistent"], homeDirectory: "/nonexistent")
+                .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
         }
     }
 }
