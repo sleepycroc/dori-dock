@@ -48,7 +48,8 @@ public struct DockCLI: Sendable {
                 try ThreadService(profile: profile, paths: paths, omo: omo)
             }
             switch command {
-            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _, _):
+            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _, _),
+                 .history("none", _):
                 return CLIResult(exitCode: 0, stdout: "", stderr: "dori-dock: skipping lane with no thread")
             case let .reply(thread, text, key):
                 try service().reply(threadId: thread, text: text, laneKey: key)
@@ -58,6 +59,9 @@ public struct DockCLI: Sendable {
                 try service().rename(threadId: thread, title: title)
             case let .send(thread, text, mode):
                 return .success(try service().send(text: text, source: .cli, threadId: thread, mode: mode))
+            case let .history(thread, limit):
+                let messages = try service().history(threadId: thread, limit: limit)
+                return .success(try messages.map(historyLine).joined(separator: "\n"))
             case .inbound(let once):
                 if case .omoThread = profile.delivery {
                     throw UsageError(message: "inbound needs a profile that delivers through its inbound file")
@@ -98,6 +102,14 @@ public struct DockCLI: Sendable {
         } catch {
             return .failure(runtimeMessage(error))
         }
+    }
+
+    private func historyLine(_ message: DockMessage) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let json = String(decoding: try encoder.encode(message.text), as: UTF8.self)
+        let suffix = message.laneKey.map { " lane=\($0)" } ?? ""
+        return "\(message.createdAt.ISO8601Format()) \(message.role.rawValue) \(json)\(suffix)"
     }
 
     private func runtimeMessage(_ error: Error) -> String {

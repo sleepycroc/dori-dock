@@ -53,6 +53,7 @@ struct HookInstallerTests {
         let commands = instructions.components(separatedBy: "\n")
         let cli = "'/tmp/owner'\\''s dock/dori-dock'"
         #expect(commands.contains("\(cli) inbound --dori 'work'"))
+        #expect(commands.contains("\(cli) history --dori 'work' --thread <threadId>"))
         for command in ["reply", "done", "rename"] {
             #expect(commands.contains { $0.hasPrefix("\(cli) \(command) --dori 'work' --thread <threadId> ") })
         }

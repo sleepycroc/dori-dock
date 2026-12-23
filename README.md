@@ -13,6 +13,7 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
   - **Inbound file the lead watches** (default): dori-dock appends one `INBOUND` line to `~/.dori-dock/<id>/inbound.log`, and the lead watches it by running `dori-dock inbound --dori <id>` as a monitor filtered on `^INBOUND`, which also prints messages written while the monitor was not running. Works with any agent harness that can monitor a command.
   - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock looks for `omo` on `PATH`, then in `~/.local/bin`. A profile can also pass extra environment variables to `omo` when the lead runs on another omo account. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
 - **Receiving.** Dori calls the `dori-dock` command to reply, rename a thread or mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
+- **History.** Each `INBOUND` line carries only the newest message. After a restart or a compaction, the lead runs `dori-dock history` to read the earlier messages of a thread before it answers.
 - **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
 - **Storage.** Threads and messages live in one SQLite file per Dori under `~/.dori-dock`. Set `DORI_DOCK_HOME` to keep them somewhere else.
 
@@ -114,6 +115,7 @@ dori-dock reply --dori ID --thread REF --text T [--key K]
 dori-dock done --dori ID --thread REF [--text T] [--key K]
 dori-dock rename --dori ID --thread REF --title T
 dori-dock send --dori ID [--thread REF] --text T [--mode steer|follow-up]
+dori-dock history --dori ID --thread REF [--limit N]
 dori-dock hooks --dori ID [--write]
 dori-dock instructions --dori ID
 dori-dock inbound --dori ID [--once]
@@ -121,7 +123,7 @@ dori-dock --help
 dori-dock --version
 ```
 
-`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--mode` overrides the profile's send mode and only works for profiles that use `omo thread send` (otherwise it exits with code 64). `--thread none` (a lane with no thread) is skipped with a note and exits 0. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
+`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--mode` overrides the profile's send mode and only works for profiles that use `omo thread send` (otherwise it exits with code 64). `--thread none` (a lane with no thread) is skipped with a note and exits 0. `history` prints the latest `N` messages of a thread (default 50), oldest first, one per line as `<ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]`; it is read-only and works with both deliveries. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
 
 ## Privacy
 

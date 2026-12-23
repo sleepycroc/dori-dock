@@ -145,6 +145,13 @@ public struct ThreadService: Sendable {
         ))
     }
 
+    /// The latest messages, oldest first. Reading them does not mark the thread seen.
+    public func history(threadId: String, limit: Int) throws -> [DockMessage] {
+        let id = try bareId(threadId)
+        guard try store.thread(id: id) != nil else { throw ThreadStoreError.missingThread(id) }
+        return try store.messages(threadId: id).suffix(limit)
+    }
+
     public func markSeen(threadId: String) throws {
         try store.markSeen(id: bareId(threadId), at: now())
     }

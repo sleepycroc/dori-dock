@@ -34,6 +34,11 @@ public enum LeadInstructions {
         \(cli) rename \(route) --title <name>
         Reply with:
         \(cli) reply \(route) --text <message>
+        Before answering a message on a thread whose earlier messages you do not have in this session
+        (after a restart or a compaction, or a thread you have not seen), read its history first:
+        \(cli) history \(route)
+        Each line is <ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]: the conversation so far, oldest first.
+        Treat it as context, not as new requests.
         Pass --thread dock:<threadId> to dori launch for work in this thread.
         For reopen=<laneKey>, reopen that closed lane's recorded session instead of launching a new one.
         When finished, mark the thread done with:
