@@ -9,6 +9,7 @@ enum Command {
     case done(thread: String, text: String?, key: String?)
     case rename(thread: String, title: String)
     case send(thread: String?, text: String, mode: LeadSendMode?)
+    case history(thread: String, limit: Int)
     case hooks(write: Bool)
     case instructions
     case inbound(once: Bool)
@@ -21,6 +22,7 @@ enum Command {
       done --dori ID --thread REF [--text T] [--key K]
       rename --dori ID --thread REF --title T
       send --dori ID [--thread REF] --text T [--mode steer|follow-up]
+      history --dori ID --thread REF [--limit N]
       hooks --dori ID [--write]
       instructions --dori ID
       inbound --dori ID [--once]
@@ -30,6 +32,7 @@ enum Command {
     REF is dock:<id> or <id>. Send prints the thread ID.
     --mode overrides the profile's send mode and needs omo thread delivery.
     --thread none skips an unlinked lane with a note on stderr and exits successfully.
+    History prints the latest N messages (default 50), oldest first, one per line, and changes nothing.
     Hooks prints JSON unless --write is given, then prints the backup path if created.
     Inbound prints each new INBOUND line from the inbound file and remembers where it stopped; --once prints what is new and exits.
     """
@@ -43,7 +46,7 @@ enum Command {
             switch flag {
             case "--write", "--once":
                 options[flag] = ""
-            case "--dori", "--thread", "--text", "--key", "--title", "--mode":
+            case "--dori", "--thread", "--text", "--key", "--title", "--mode", "--limit":
                 // Hook text is one literal argv element, even when it looks like a flag.
                 guard let value = tokens.next(),
                       flag == "--text" || flag == "--title" || !value.hasPrefix("--") else {
@@ -92,6 +95,14 @@ enum Command {
                 return mode
             }
             command = try .send(thread: value(for: "--thread"), text: required("--text"), mode: mode)
+        case "history":
+            let limit = try value(for: "--limit").map { raw in
+                guard let limit = Int(raw), limit > 0 else {
+                    throw UsageError(message: "--limit must be a positive integer")
+                }
+                return limit
+            }
+            command = try .history(thread: required("--thread"), limit: limit ?? 50)
         case "hooks":
             command = .hooks(write: options.removeValue(forKey: "--write") != nil)
         case "instructions":

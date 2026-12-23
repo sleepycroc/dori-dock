@@ -103,6 +103,50 @@ struct CLITests {
         #expect(cli.run(inbound).stdout.isEmpty)
     }
 
+    @Test func historyPrintsLatestMessagesOldestFirstWithoutChangingTheThread() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let store = try ThreadStore(profileId: id, paths: paths)
+        let start = Date(timeIntervalSince1970: 0)
+        try store.createThread(DockThread(id: "t", createdAt: start, updatedAt: start))
+        let history = ["history", "--dori", id, "--thread"]
+        let empty = cli.run(history + ["t"])
+        #expect(empty.exitCode == 0)
+        #expect(empty.stdout.isEmpty)
+
+        let messages: [(second: Double, role: MessageRole, text: String, lane: String?)] = [
+            (3, .lane, "Built", "job"),
+            (1, .owner, "say \"hi\"\nC:\\dir a/b", nil),
+            (2, .dori, "Done", nil),
+        ]
+        for message in messages {
+            try store.appendMessage(DockMessage(
+                id: "m\(message.second)", threadId: "t", role: message.role, text: message.text, source: .cli,
+                createdAt: Date(timeIntervalSince1970: message.second), laneKey: message.lane
+            ))
+        }
+        try store.markSeen(id: "t", at: start)
+        let thread = try store.thread(id: "t")
+        let stored = try store.messages(threadId: "t")
+
+        let lines = [
+            #"1970-01-01T00:00:01Z owner "say \"hi\"\nC:\\dir a/b""#,
+            #"1970-01-01T00:00:02Z dori "Done""#,
+            #"1970-01-01T00:00:03Z lane "Built" lane=job"#,
+        ]
+        let all = cli.run(history + ["dock:t"])
+        #expect(all.exitCode == 0)
+        #expect(all.stdout == lines.joined(separator: "\n"))
+        #expect(cli.run(history + ["t", "--limit", "2"]).stdout == lines.suffix(2).joined(separator: "\n"))
+        #expect(try store.thread(id: "t") == thread)
+        #expect(try store.messages(threadId: "t") == stored)
+
+        let missing = cli.run(history + ["dock:absent"])
+        #expect(missing.exitCode == 1)
+        #expect(missing.stdout.isEmpty)
+        #expect(missing.stderr == "dori-dock: Thread 'absent' does not exist")
+    }
+
     @Test func hooksAndInstructionsResolveExecutableAndWriteBacksUpConfig() throws {
         defer { cleanUp() }
         let link = home.appendingPathComponent("alias")
@@ -152,6 +196,10 @@ struct CLITests {
         #expect(arguments[9].hasPrefix("INBOUND dock \(id) \(sent.stdout) "))
         #expect(cli.run(["send", "--dori", id, "--thread", sent.stdout, "--text", "more"]).exitCode == 0)
         #expect(try omo.arguments()?[5] == "auto")
+        let lastCall = try omo.arguments()
+        let history = cli.run(["history", "--dori", id, "--thread", sent.stdout])
+        #expect(history.stdout.split(separator: "\n").count == 2)
+        #expect(try omo.arguments() == lastCall)
 
         let rejecting = try FakeOmo(
             exitStatus: 1, stdout: #"{"kind":"error","error":{"code":"not_found","message":"No visible thread"}}"#
@@ -195,6 +243,10 @@ struct CLITests {
             ["done", "--dori", id, "--thread", "slack:t"], ["rename", "--dori", id, "--thread", "t", "--title", " "],
             ["send", "--dori", id, "--text", "go", "--mode", "now"], ["reply", "--dori", id, "--thread", "t", "--text", "x", "--mode", "steer"],
             ["send", "--dori", id, "--text", "go", "--mode", "steer"],
+            ["history", "--dori", id], ["history", "--dori", id, "--thread", "slack:t"],
+            ["history", "--dori", id, "--thread", "t", "--limit", "0"],
+            ["history", "--dori", id, "--thread", "t", "--limit", "-1"],
+            ["history", "--dori", id, "--thread", "t", "--limit", "abc"],
             ["inbound", "--dori", id, "--write"], ["reply", "--dori", id, "--thread", "t", "--text", "x", "--once"],
         ] {
             let result = cli.run(args)
