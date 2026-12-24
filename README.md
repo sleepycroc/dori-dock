@@ -125,6 +125,23 @@ dori-dock --version
 
 `REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--mode` overrides the profile's send mode and only works for profiles that use `omo thread send` (otherwise it exits with code 64). `--thread none` (a lane with no thread) is skipped with a note and exits 0. `history` prints the latest `N` messages of a thread (default 50), oldest first, one per line as `<ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]`; it is read-only and works with both deliveries. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
 
+## Agent skills
+
+This repository ships two agent skills under `skills/` for running work through a Dori on omo:
+
+- `wis`: records the user's decisions for a piece of work in `.dori/wis/<slug>.md`.
+- `wym`: runs the work end to end through omo's skills, reviewed and merged, asking the user only through Dori's report path.
+
+They require omo with its bundled skills and a Dori in Dori mode. Until the app installs them automatically, link them from the repository root:
+
+```sh
+mkdir -p ~/.agents/skills
+ln -s "$PWD/skills/wis" ~/.agents/skills/wis
+ln -s "$PWD/skills/wym" ~/.agents/skills/wym
+```
+
+Start with `wis` to record decisions, then run `wym` to execute the work. `wym` also works without a wis document.
+
 ## Privacy
 
 dori-dock sends no telemetry and contacts no server directly unless you configure a speech server. Server recognition sends recorded audio to the recognition server. Server output sends reply text to the speech server. When you use `omo thread send`, dori-dock runs the local `omo` command, which talks to the local omo daemon; no new network service is contacted. Threads and messages stay in `~/.dori-dock` (or `DORI_DOCK_HOME`).
