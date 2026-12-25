@@ -26,5 +26,9 @@ let package = Package(
             name: "DoriDockCoreTests",
             dependencies: ["DoriDockCore"]
         ),
+        .testTarget(
+            name: "DoriDockAppTests",
+            dependencies: ["DoriDockApp", "DoriDockCore"]
+        ),
     ]
 )
