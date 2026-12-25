@@ -24,10 +24,10 @@ public struct InboundLine: Sendable {
 
     private var skill: Substring? {
         let words = skillText.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "_" }
-        return words.last { $0 == "wis" || $0 == "wym" }
+        return [words.last, words.first].compactMap { $0 }.first { $0 == "wis" || $0 == "wym" }
     }
 
-    /// After the JSON string, reopen= precedes skill=, and the last standalone skill word wins.
+    /// After the JSON string, reopen= precedes skill=, and only the first or last word can name a skill; the last one wins.
     public func encoded() throws -> String {
         guard message.role == .owner else { throw InboundError.invalidOwnerMessage }
         let reopen = lane?.laneStatus == "closed" ? lane?.laneKey : nil
