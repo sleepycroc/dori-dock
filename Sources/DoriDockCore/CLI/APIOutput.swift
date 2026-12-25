@@ -1,0 +1,123 @@
+import Foundation
+
+enum APIOutput {
+    static func line(_ fields: [String: Any]) throws -> String {
+        var object = fields
+        object["api"] = 1
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func failure(_ error: Error, fallback: String) -> CLIResult {
+        let code: String
+        var message = fallback
+        switch error {
+        case let usage as UsageError:
+            code = "usage"
+            message = usage.message
+        case ThreadServiceError.invalidThread(let ref):
+            code = "usage"
+            message = "Invalid thread reference '\(ref)'"
+        case SettingsValidationError.unknownProfile, ThreadStoreError.missingThread:
+            code = "not_found"
+        case is InboundError, is OmoError:
+            code = "delivery"
+        default: code = "internal"
+        }
+        let output: String
+        do { output = try line(["error": ["code": code, "message": message]]) }
+        catch { output = #"{"api":1,"error":{"code":"internal","message":"Cannot encode error"}}"# }
+        return CLIResult(exitCode: code == "usage" ? 64 : 1, stdout: "", stderr: output)
+    }
+
+    private static func timestamp(_ date: Date) -> String {
+        date.ISO8601Format(.init(includingFractionalSeconds: true))
+    }
+
+    static func thread(_ thread: DockThread) -> [String: Any] {
+        [
+            "id": thread.id, "title": thread.title as Any, "displayTitle": thread.displayTitle,
+            "status": thread.status.rawValue, "createdAt": timestamp(thread.createdAt),
+            "updatedAt": timestamp(thread.updatedAt), "finishedAt": thread.finishedAt.map(timestamp) as Any,
+            "lastSeenAt": thread.lastSeenAt.map(timestamp) as Any, "laneKey": thread.lane?.laneKey as Any,
+            "laneStatus": thread.lane?.laneStatus as Any, "unseenDone": thread.hasUnseenFinish,
+        ]
+    }
+
+    struct Copies {
+        private let indexed: Set<Data>
+        private let maxSpaces: Int
+        private static let closers = ")]>\"'`.,;:!?"
+        private let maxClosingSuffix: Int
+
+        init(paths: DockPaths, profileId: String) throws {
+            let prefix = paths.attachmentsDirectory(profileId).absoluteURL.path + "/"
+            let copies = try AttachmentStore(paths: paths, profileId: profileId).indexedPaths()
+                .filter { $0.hasPrefix(prefix) }
+            indexed = Set(copies.map { Data($0.utf8) })
+            maxSpaces = copies.lazy.map { $0.filter(\.isWhitespace).count }.max() ?? 0
+            maxClosingSuffix = copies.lazy.map { $0.reversed().prefix(while: Self.closers.contains).count }.max() ?? 0
+        }
+
+        private func matches(in text: String) -> [(range: Range<String.Index>, path: String)] {
+            guard !indexed.isEmpty else { return [] }
+            let words = text.split(whereSeparator: \.isWhitespace)
+            var result: [(Range<String.Index>, String)] = []
+            var next = 0
+            for i in words.indices where i >= next {
+                let first = words[i].drop { "([<\"'`".contains($0) }
+                let url = first.hasPrefix("file://")
+                guard url || first.first == "/" else { continue }
+                // Every additional word needs at least one whitespace character in the indexed path.
+                spans: for j in (i...min(i + maxSpaces, words.count - 1)).reversed() {
+                    var core = text[first.startIndex..<words[j].endIndex]
+                    while let last = core.last, Self.closers.contains(last) { core.removeLast() }
+                    // Strip greedily, but a closer can belong to the indexed name itself (e.g. "plan (1)").
+                    let suffix = text[core.endIndex..<words[j].endIndex].prefix(maxClosingSuffix)
+                    for end in Array(suffix.indices) + [suffix.endIndex] {
+                        let token = text[first.startIndex..<end]
+                        let path = url ? String(token.dropFirst("file://".count)).removingPercentEncoding : String(token)
+                        guard let path, indexed.contains(Data(path.utf8)) else { continue }
+                        result.append((first.startIndex..<end, path))
+                        next = j + 1
+                        break spans
+                    }
+                }
+            }
+            return result
+        }
+
+        func segments(in text: String) -> [[String: Any]] {
+            var result: [[String: Any]] = []
+            func appendUnmanaged(_ remainder: Substring) {
+                guard !remainder.isEmpty else { return }
+                let parts = MessageFiles.segments(in: String(remainder), home: NSHomeDirectory()) { path in
+                    !indexed.contains(Data(path.utf8)) && MessageFiles.isRegularFile(path)
+                }
+                for part in parts {
+                    switch part {
+                    case .text(let value): result.append(["type": "text", "text": value])
+                    case .file(let file):
+                        result.append(["type": "file", "path": file.path, "exists": true])
+                    }
+                }
+            }
+            var start = text.startIndex
+            for (range, path) in matches(in: text) {
+                appendUnmanaged(text[start..<range.lowerBound])
+                result.append(["type": "file", "path": path, "exists": FileManager.default.fileExists(atPath: path)])
+                start = range.upperBound
+            }
+            appendUnmanaged(text[start...])
+            return result
+        }
+    }
+
+    static func message(_ message: DockMessage, copies: Copies) -> [String: Any] {
+        return [
+            "id": message.id, "role": message.role.rawValue, "text": message.text,
+            "source": message.source.rawValue, "createdAt": timestamp(message.createdAt),
+            "laneKey": message.laneKey as Any, "evidence": message.evidence, "segments": copies.segments(in: message.text),
+        ]
+    }
+}

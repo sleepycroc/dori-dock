@@ -51,14 +51,40 @@ public struct InboundWriter: Sendable {
     }
 
     public func append(_ line: InboundLine) throws {
+        try append(line, beforeWrite: nil)
+    }
+
+    func append(_ line: InboundLine, beforeWrite: ((UInt64, Data) throws -> Void)?) throws {
         let bytes = try Data((line.encoded() + "\n").utf8)
-        let file = paths.inboundFile(line.doriId)
+        try withLog(line.doriId, mode: O_WRONLY) { handle in
+            try beforeWrite?(handle.seekToEnd(), bytes)
+            try handle.write(contentsOf: bytes)
+        }
+    }
+
+    func recover(_ append: SendJournal.Append, profileId: String, move: (UInt64) throws -> Void) throws {
+        try withLog(profileId, mode: O_RDWR) { handle in
+            try handle.seek(toOffset: append.offset)
+            let previous = try handle.read(upToCount: append.bytes.count) ?? Data()
+            if previous == append.bytes { return }
+            if append.bytes.starts(with: previous) {
+                try handle.write(contentsOf: append.bytes.dropFirst(previous.count))
+            } else {
+                // Another writer used the original offset before recovery acquired the log.
+                try move(handle.seekToEnd())
+                try handle.write(contentsOf: append.bytes)
+            }
+        }
+    }
+
+    private func withLog(_ id: String, mode: Int32, body: (FileHandle) throws -> Void) throws {
+        let file = paths.inboundFile(id)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        let fd = open(file.path, mode | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw InboundError.openFailed(errno) }
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw InboundError.lockFailed(errno) }
         defer { flock(fd, LOCK_UN) }
-        try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: bytes)
+        try body(FileHandle(fileDescriptor: fd, closeOnDealloc: false))
     }
 }
