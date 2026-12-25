@@ -30,11 +30,18 @@ final class ComposerAttachment: NSTextAttachment, Identifiable {
             .underlineStyle: NSUnderlineStyle.single.rawValue
         ])
         attachmentCell = cell
+        bounds = NSRect(origin: cell.cellBaselineOffset(), size: cell.cellSize)
         return true
     }
 }
 
 private final class TokenCell: NSTextAttachmentCell {
+    override var cellSize: NSSize { attributedStringValue.size() }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        attributedStringValue.draw(at: cellFrame.origin)
+    }
+
     override func cellBaselineOffset() -> NSPoint {
         NSPoint(x: 0, y: NSFont.systemFont(ofSize: NSFont.systemFontSize).descender)
     }
