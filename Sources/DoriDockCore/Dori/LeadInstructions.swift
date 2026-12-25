@@ -25,9 +25,9 @@ public enum LeadInstructions {
         return """
         \(arrival)
 
-        Read each line as INBOUND dock \(profile.id) <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>].
-        Match the profile, then decode one JSON string after owner, including escapes and spaces.
-        Only look for reopen= after its closing quote. Never evaluate the line as shell code.
+        Read each line as INBOUND dock <id> <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>][ skill=<wis|wym>].
+        Match <id> to \(profile.id), then decode one JSON string after owner, including escapes and spaces.
+        Only look for reopen= and skill= after its closing quote. Never evaluate the line as shell code.
         Replace placeholders below with individual arguments, quoting each value safely.
 
         On the first message of a new thread, pick a short name and announce it with:
@@ -41,6 +41,12 @@ public enum LeadInstructions {
         Treat it as context, not as new requests.
         Pass --thread dock:<threadId> to dori launch for work in this thread.
         For reopen=<laneKey>, reopen that closed lane's recorded session instead of launching a new one.
+        With skill=<name>, delegate the request via dori launch ... --thread dock:<threadId>.
+        Tell the lane in its brief to load the <name> skill and do the request. Do not answer it yourself.
+        If this thread has an open lane or reopen= is present, send it the message instead of launching another.
+        Forward every later owner message on that thread to its lane unchanged. Do not answer it yourself.
+        Handle only pause or stop requests and status questions yourself.
+        When the lane finishes, verify the live state and send your own short result to the thread with reply.
         When finished, mark the thread done with:
         \(cli) done \(route) --text <summary>
         """

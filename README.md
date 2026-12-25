@@ -19,6 +19,8 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
 
 Each thread is `dock:<threadId>` on the Dori side. A follow-up goes to the same thread, and a follow-up to a thread whose lane was closed asks the lead to reopen that lane's recorded session.
 
+When an owner message contains `wis` or `wym` as a standalone word (case-insensitive, so `wisdom` does not count), dori-dock appends ` skill=wis` or ` skill=wym` after the message on the `INBOUND` line, after `reopen=` when both apply; if both words appear, the last one wins. The message text itself is unchanged. The lead's instructions (`dori-dock instructions`) tell it to hand such a request to a lane for that thread that loads the named skill, instead of answering it itself.
+
 ## Requirements
 
 - macOS 14 or later

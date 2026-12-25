@@ -22,6 +22,31 @@ struct InboundWriterTests {
         }
     }
 
+    @Test(arguments: [
+        ("wis", "wis"), ("WYM please", "wym"), ("run wis: plan", "wis"), ("(wym)", "wym"),
+        ("wisdom", nil), ("wymm", nil), ("swis", nil), ("wis_x", nil), ("wis2", nil),
+        ("wis then wym", "wym"), ("wym then wis", "wis"), ("wis wym WIS", "wis"),
+    ])
+    func lastStandaloneSkillKeepsOwnerText(text: String, expected: String?) throws {
+        let line = try InboundLine(doriId: "work", message: Self.message(text)).encoded()
+        let suffix = expected.map { " skill=\($0)" } ?? ""
+        #expect(line.hasSuffix("\"\(suffix)"))
+        let payload = line.drop(while: { $0 != "\"" }).dropLast(suffix.count)
+        #expect(try JSONDecoder().decode(String.self, from: Data(payload.utf8)) == text)
+    }
+
+    @Test func closedLaneReopensBeforeSkill() throws {
+        let lane = LaneLink(laneKey: "job", laneStatus: "closed")
+        let line = try InboundLine(doriId: "work", message: Self.message("wym"), lane: lane).encoded()
+        #expect(line.hasSuffix("\" reopen=job skill=wym"))
+    }
+
+    @Test func openLaneOnlyAddsSkill() throws {
+        let lane = LaneLink(laneKey: "job", laneStatus: "working")
+        let line = try InboundLine(doriId: "work", message: Self.message("wis"), lane: lane).encoded()
+        #expect(line.hasSuffix("\" skill=wis"))
+    }
+
     @Test func invalidProfileCannotEscapeInboxRoot() throws {
         let line = InboundLine(doriId: "../other", message: Self.message("test"))
         #expect(throws: InboundError.self) { try line.encoded() }
