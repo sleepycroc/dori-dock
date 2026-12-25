@@ -14,7 +14,7 @@ Run the job end to end through omo skills without blocking on a human. Report pr
 Check for `.dori/wis/<slug>.md` in the project first.
 
 - If it exists, its **Goal**, **Must not happen**, **Stop points**, and **Current focus** are binding.
-- If none exists, plan the work yourself. Ask the user only for decisions that would change the outcome, in ONE bundled question with a recommended default for each item. Record assumptions for everything else and keep going.
+- If none exists, plan the work yourself. Never ask about agent-side choices (how to implement, which tools or skills); decide them yourself and record them in the run notes. Never decide human decisions (the goal, what must not happen, how the user will check the result, direction or focus, and irreversible or paid steps): ask for the open ones in ONE bundled question (`dori report <key> --kind question`, see section 5) with a recommended default for each item. Defaults are suggestions only: never apply them without the user's reply. While the question is open, hold only the steps that depend on it and keep independent work moving (section 5).
 
 ## 2. Choose omo skills
 
@@ -55,7 +55,7 @@ Inside a Dori lane, no human watches the terminal. Reach the user only through `
 
 - Ask questions with `dori report <key> --kind question --text "..."`.
 - If a question goes unanswered, remind once after about an hour and once the next morning at about 09:00 in the user's local time using the harness's scheduling or monitor mechanism (never a sleep loop).
-- Park only the step that needs the answer: record it as `waiting for user: <question>` in the run notes (and in the plan, when there is one). Keep all independent work moving; if the release or another shipped result depends on the parked step, hold only that dependent step. When the answer arrives, resume that unit through the skill that owns it: for a plan, a new open plan item run with `ulw-execute` (a closed `[~]` row is not picked up again); for `ulw-loop` work, a new or updated goal in that loop. List unanswered items in the end report.
+- Park only the step that needs the answer: record it as `waiting for user: <question>` in the run notes (and in the plan, when there is one). Keep all independent work moving; if the release or another shipped result depends on the parked step, hold only that dependent step. A parked step is never resolved by applying a suggested default; it waits for the user's reply. When the answer arrives, resume that unit through the skill that owns it: for a plan, a new open plan item run with `ulw-execute` (a closed `[~]` row is not picked up again); for `ulw-loop` work, a new or updated goal in that loop. List unanswered items in the end report.
 - Send progress and state updates with `dori report <key> --kind milestone|blocker|halted|done --text "..."`: `blocker` means something is stuck and other work continues; `halted` means the whole job stopped; `done` is the end report.
 
 In the Dori lead session itself (no lane key), ask through the lead's usual reply path to the user's thread, and keep the same rule: park only the step that needs the answer.
@@ -72,7 +72,7 @@ Release only when asked (a wis focus of `release` counts as asking), and only by
 
 Inside a Dori lane, override omo defaults that pause for a human:
 
-- Answer `ulw-plan`'s approval question from the wis document (or from the user's reply to the one bundled question, or from recorded defaults if unanswered, except for stop points).
+- Answer `ulw-plan`'s approval question from the wis document or from the user's reply to the one bundled question; if a human decision it needs is still unanswered, park that step as in section 5.
 - Ignore the plan template's "wait for the user's explicit okay before declaring complete" step.
 - Any other question that a called omo skill would ask in the lane's own session goes through `dori report <key> --kind question`, for example `ulw-plan`'s owner-decision questions, `ulw-execute`'s plan selection question, or `review-work`'s one question.
 - `ulw-plan`'s wait for the user after its review round cap is superseded by the escalation ladder in section 3.
