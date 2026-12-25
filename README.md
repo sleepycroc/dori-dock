@@ -163,6 +163,11 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   Managed copies are always in `attachmentsDirectory`, the profile's own directory.
   `evidenceFiles` describes the `evidence` entries that are a full path or file URL:
   `{"index":0,"path":"...","exists":true,"managed":false}`, where `index` is the position in `evidence`.
+- `managed` is a statement about dori-dock's own records: dori-dock recorded the copy in its own store, and the
+  file is inside the real attachments directory. That store, the profile's data directory with its attachment
+  index, is trusted. Anyone who can write to it already runs as you and can read your files, so changes made to it
+  by other programs are outside the threat model. An entry that leads outside the real attachments directory is
+  still refused.
 - `send` requires text or files. Use `{attach:2}` to place the second copy inline; unused files
   follow the text in argument order. The source defaults to `text`. The result has `threadId`,
   `messageId` and the current thread `status`. Reuse the same `--message-id` UUID on retries
