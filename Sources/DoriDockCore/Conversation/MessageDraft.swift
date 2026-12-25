@@ -21,6 +21,35 @@ public struct ConversationDrafts: Sendable {
 }
 
 public struct MessageDraft: Sendable {
+    public static let marker = "\u{FFFC}"
+
+    /// TextKit offsets are UTF-16. Resolve each surviving object, not a prefix of the previous list.
+    public mutating func reconcile(_ value: String, attachmentAt: (Int) -> PendingAttachment?) {
+        let string = value as NSString
+        var items: [PendingAttachment] = []
+        var missing: [NSRange] = []
+        var start = 0
+        while start < string.length {
+            let range = string.range(of: Self.marker, options: .literal,
+                                     range: NSRange(location: start, length: string.length - start))
+            guard range.location != NSNotFound else { break }
+            if let item = attachmentAt(range.location) {
+                items.append(item)
+            } else {
+                missing.append(range)
+            }
+            start = NSMaxRange(range)
+        }
+        if missing.isEmpty {
+            text = value
+        } else {
+            let cleaned = NSMutableString(string: value)
+            for range in missing.reversed() { cleaned.deleteCharacters(in: range) }
+            text = cleaned as String
+        }
+        attachments = items
+    }
+
     public struct Submission: Equatable, Sendable {
         public let text: String
         public let source: InputSource
@@ -69,11 +98,12 @@ public struct MessageDraft: Sendable {
         review()
     }
 
-    /// What to send once the draft is under review: the trimmed text, its source and the original input.
+    /// Preserve spacing around inline tokens; trim plain drafts as before.
     /// The draft stays as it is until the caller clears it after a successful send.
     public var submission: Submission? {
         guard let rawInput, canSubmit else { return nil }
-        return Submission(text: text.trimmingCharacters(in: .whitespacesAndNewlines), source: source,
+        let body = attachments.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
+        return Submission(text: body, source: source,
                           rawInput: rawInput, attachments: attachments)
     }
 

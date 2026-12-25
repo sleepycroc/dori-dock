@@ -37,12 +37,7 @@ struct FileToken: View {
                     .onDisappear { overPreview = false }
                 }
                 .sheet(isPresented: $expanded) {
-                    VStack {
-                        MediaPreview(url: url, kind: file.kind, expanded: true)
-                            .frame(minWidth: 480, idealWidth: 900, minHeight: 320, idealHeight: 640)
-                        Button("Close") { expanded = false }.keyboardShortcut(.cancelAction)
-                    }
-                    .padding()
+                    ExpandedMedia(url: url, kind: file.kind)
                 }
         }
     }
@@ -59,7 +54,22 @@ struct FileToken: View {
     }
 }
 
-private struct MediaPreview: View {
+struct ExpandedMedia: View {
+    let url: URL
+    let kind: AttachmentKind
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack {
+            MediaPreview(url: url, kind: kind, expanded: true)
+                .frame(minWidth: 480, idealWidth: 900, minHeight: 320, idealHeight: 640)
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding()
+    }
+}
+
+struct MediaPreview: View {
     let url: URL
     let kind: AttachmentKind
     let expanded: Bool

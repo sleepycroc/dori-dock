@@ -44,6 +44,20 @@ final class AttachmentStoreTests: XCTestCase {
         XCTAssertEqual(AttachmentStore.messageText(typed: " look ", attachments: []), "look")
     }
 
+    func testInlineCopiesKeepSpacingAndRoundTripInTokenOrder() throws {
+        let urls = ["one two.png", "clip.mov", "notes.pdf", "last.jpg"].map { root.appendingPathComponent($0) }
+        for url in urls { try bytes.write(to: url) }
+        let text = AttachmentStore.messageText(typed: " before\u{FFFC}\u{FFFC}after\n\u{FFFC}\t\u{FFFC} ",
+                                               attachments: urls)
+        XCTAssertEqual(text, " before <\(urls[0].path)> \(urls[1].path) after\n\(urls[2].path)\t\(urls[3].path) ")
+        let files = MessageFiles.segments(in: text, home: root.path).compactMap { segment -> FileReference? in
+            guard case .file(let file) = segment else { return nil }
+            return file
+        }
+        XCTAssertEqual(files.map(\.path), urls.map(\.path))
+        XCTAssertEqual(files.map(\.token), ["[image1]", "[video1]", "[file1]", "[image2]"])
+    }
+
     private func service() throws -> ThreadService {
         let profile = DoriProfile(id: "work", name: "Work", workingDirectory: root.path)
         return try ThreadService(profile: profile, paths: paths)
@@ -79,6 +93,26 @@ final class AttachmentStoreTests: XCTestCase {
         try app.send(text: "wis please", source: .text, attachments: [.file(source)])
         let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
         XCTAssertTrue(line.hasSuffix("wym.pdf\" skill=wis\n"))
+    }
+
+    func testInlineCopiesReachInboundAndHistoryWithoutSplittingTypedSkill() throws {
+        let app = try service()
+        let source = root.appendingPathComponent("wym.pdf")
+        try bytes.write(to: source)
+        let id = try app.send(text: "w\u{FFFC}is please\u{FFFC}!", source: .text,
+                              attachments: [.file(source), .image(bytes)])
+        let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
+        XCTAssertTrue(line.hasSuffix(" skill=wis\n"))
+        let json = try XCTUnwrap(line.components(separatedBy: " owner ").last).dropLast(" skill=wis\n".count)
+        let body = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+        XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [body])
+        let parts = MessageFiles.segments(in: body, home: root.path)
+        guard parts.count == 5, case .file(let first) = parts[1], case .file(let second) = parts[3] else {
+            return XCTFail("Missing inline copies in \(body)")
+        }
+        XCTAssertEqual([parts[0], parts[2], parts[4]], [.text("w "), .text(" is please "), .text(" !")])
+        XCTAssertTrue(first.path.hasSuffix("/wym.pdf"))
+        XCTAssertTrue(second.path.hasSuffix("/pasted-image.png"))
     }
 
     func testFailedDeliveryRemovesOnlyThisSendsCopies() throws {

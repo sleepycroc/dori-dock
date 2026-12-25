@@ -78,7 +78,26 @@ public struct AttachmentStore: Sendable {
     }
 
     public static func messageText(typed: String, attachments: [URL]) -> String {
-        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ((text.isEmpty ? [] : [text]) + attachments.map(\.absoluteURL.path)).joined(separator: "\n")
+        let parts = typed.components(separatedBy: MessageDraft.marker)
+        guard parts.count > 1 else {
+            // Preserve the original contract for callers without inline markers.
+            let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ((text.isEmpty ? [] : [text]) + attachments.map(\.absoluteURL.path)).joined(separator: "\n")
+        }
+        var result = parts[0]
+        for (index, part) in parts.dropFirst().enumerated() {
+            if attachments.indices.contains(index) {
+                let path = attachments[index].absoluteURL.path
+                if result.last?.isWhitespace == false { result += " " }
+                if path.contains(where: \.isWhitespace) {
+                    result += path.contains(">") ? "\"\(path)\"" : "<\(path)>"
+                } else {
+                    result += path
+                }
+                if part.first?.isWhitespace == false { result += " " }
+            }
+            result += part
+        }
+        return result
     }
 }

@@ -6,13 +6,15 @@ import SwiftUI
 /// A vertically growing SwiftUI text field lays out its whole text on every keystroke and stalls
 /// after a long paste. This editor lays out non-contiguously and measures only up to `maxLines`.
 struct ComposerTextView: NSViewRepresentable {
-    @Binding var text: String
+    @Binding var draft: MessageDraft
     @Binding var focused: Bool
+    let editor: ComposerEditor
     let maxLines: Int
     let enabled: Bool
     let onSubmit: () -> Void
     let onAlternateSubmit: () -> Void
-    let onAttach: ([PendingAttachment]) -> Void
+    let onError: (String) -> Void
+    let onExpand: (ComposerAttachment) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -22,8 +24,12 @@ struct ComposerTextView: NSViewRepresentable {
         let scrollView = ComposerScrollView()
         let textView = scrollView.textView
         textView.delegate = context.coordinator
-        textView.onAttach = { [weak coordinator = context.coordinator] items in
-            coordinator?.parent.onAttach(items)
+        editor.view = textView
+        textView.preview.expand = { [weak coordinator = context.coordinator] token in
+            coordinator?.parent.onExpand(token)
+        }
+        textView.onError = { [weak coordinator = context.coordinator] message in
+            coordinator?.parent.onError(message)
         }
         textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
             coordinator?.focusChanged(focused)
@@ -31,8 +37,6 @@ struct ComposerTextView: NSViewRepresentable {
         textView.onCommandReturn = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onAlternateSubmit()
         }
-        textView.string = text
-        context.coordinator.lastText = text
         return scrollView
     }
 
@@ -42,9 +46,10 @@ struct ComposerTextView: NSViewRepresentable {
         let textView = scrollView.textView
         scrollView.maxLines = maxLines
         // The text normally comes back unchanged from our own edit; comparing equal storage is cheap.
-        if text != coordinator.lastText {
-            textView.string = text
-            coordinator.lastText = text
+        if draft.text != coordinator.lastText || draft.attachments != coordinator.lastAttachments {
+            textView.load(draft)
+            coordinator.lastText = draft.text
+            coordinator.lastAttachments = draft.attachments
             scrollView.invalidateIntrinsicContentSize()
         }
         if enabled != coordinator.enabled {
@@ -65,6 +70,7 @@ struct ComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var lastText = ""
+        var lastAttachments: [PendingAttachment] = []
         var enabled = true
         var appliedFocus = false
 
@@ -73,10 +79,12 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            let value = textView.string
-            lastText = value
-            parent.text = value
+            guard let textView = notification.object as? ComposerNSTextView else { return }
+            var draft = parent.draft
+            textView.readEdit(into: &draft)
+            lastText = textView.string
+            lastAttachments = draft.attachments
+            parent.draft = draft
             textView.enclosingScrollView?.invalidateIntrinsicContentSize()
         }
 
@@ -182,7 +190,38 @@ final class ComposerScrollView: NSScrollView {
 }
 
 final class ComposerNSTextView: NSTextView {
-    var onAttach: (([PendingAttachment]) -> Void)?
+    let preview = ComposerPreview()
+    private var tokenTracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tokenTracking { removeTrackingArea(tokenTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+                                  owner: self)
+        addTrackingArea(area)
+        tokenTracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        preview.hover(token(at: event), in: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if event.trackingArea === tokenTracking { preview.leave() }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        preview.close()
+        if !event.modifierFlags.contains(.shift), let hit = token(at: event) {
+            NSWorkspace.shared.open(hit.token.url)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    var onError: ((String) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
     private var pendingFocus = false
@@ -193,20 +232,18 @@ final class ComposerNSTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
-        let items = ComposerPasteboard.attachments(from: .general)
-        if items.isEmpty {
-            super.paste(sender)
+        guard !insertAttachments(from: .general) else { return }
+        if let text = NSPasteboard.general.string(forType: .string), text.contains(MessageDraft.marker) {
+            let plain = text.replacingOccurrences(of: MessageDraft.marker, with: "")
+            if !plain.isEmpty { insertText(plain, replacementRange: selectedRange()) }
         } else {
-            onAttach?(items)
+            super.paste(sender)
         }
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard isEditable else { return false }
-        let items = ComposerPasteboard.attachments(from: sender.draggingPasteboard)
-        guard !items.isEmpty else { return super.performDragOperation(sender) }
-        onAttach?(items)
-        return true
+        return insertAttachments(from: sender.draggingPasteboard) || super.performDragOperation(sender)
     }
 
     /// Command-Return arrives as a key equivalent, before the text system sees it.
@@ -231,6 +268,7 @@ final class ComposerNSTextView: NSTextView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { preview.close() }
         if pendingFocus, let window {
             pendingFocus = false
             window.makeFirstResponder(self)

@@ -39,6 +39,8 @@ struct ComposerView: View {
     @Binding var draft: MessageDraft
     @State private var speech: SpeechRecognizer?
     @State private var focused = false
+    @State private var editor = ComposerEditor()
+    @State private var expanded: ComposerAttachment?
 
     private var listening: Bool {
         if case .listening = speech?.session.state { return true }
@@ -48,21 +50,18 @@ struct ComposerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             hint
-            if !draft.attachments.isEmpty {
-                AttachmentChips(attachments: $draft.attachments)
-                    .disabled(draft.busy)
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 Button("Attach files", systemImage: "paperclip", action: chooseFiles)
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 24)
                     .help("Attach files")
-                    .disabled(draft.busy)
+                    .disabled(draft.busy || listening)
                 micButton.disabled(draft.busy)
-                ComposerTextView(text: $draft.text, focused: $focused, maxLines: compact ? 4 : 8,
+                ComposerTextView(draft: $draft, focused: $focused, editor: editor, maxLines: compact ? 4 : 8,
                                  enabled: !listening && !draft.busy, onSubmit: { send(alternate: false) },
-                                 onAlternateSubmit: { send(alternate: true) }, onAttach: attach)
+                                 onAlternateSubmit: { send(alternate: true) }, onError: { model.lastError = $0 },
+                                 onExpand: { expanded = $0 })
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
                             Text(placeholder)
@@ -103,6 +102,9 @@ struct ComposerView: View {
             }
         }
         .onDisappear { speech?.cancel() }
+        .sheet(item: $expanded) { token in
+            ExpandedMedia(url: token.url, kind: token.kind)
+        }
     }
 
     private var placeholder: String {
@@ -193,27 +195,25 @@ struct ComposerView: View {
         }
     }
 
-    private func attach(_ items: [PendingAttachment]) {
-        guard !draft.busy else { return }
-        draft.attachments.append(contentsOf: items)
-        focused = true
-    }
-
     private func chooseFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK { attach(panel.urls.map(PendingAttachment.file)) }
+        if panel.runModal() == .OK, !draft.busy { editor.view?.insertFiles(panel.urls) }
     }
 
     private func dropFiles(_ providers: [NSItemProvider]) -> Bool {
-        guard !draft.busy, !providers.isEmpty else { return false }
+        guard !draft.busy, !listening, !providers.isEmpty, let view = editor.view else { return false }
+        let selection = view.selectedRange()
         draft.busy = true
         Task {
             let files = await ComposerPasteboard.droppedFiles(providers)
             draft.busy = false
-            if files.count == providers.count {
-                attach(files)
+            if files.count == providers.count, editor.view === view {
+                // The shared lock disabled editing while the providers loaded.
+                view.isEditable = true
+                view.setSelectedRange(selection)
+                view.insertFiles(files)
             } else {
                 model.lastError = "Could not read the dropped files. Use Attach files to choose them again."
             }
