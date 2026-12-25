@@ -9,13 +9,30 @@ struct ConversationView: View {
 
     private enum Target { case bottom }
 
-    private struct ScrollLayout: Equatable {
-        let content: CGSize
-        let viewport: CGSize
+    private struct Viewport: Equatable {
+        let size: CGSize
         let atBottom: Bool
     }
 
-    @State private var previousLayout: ScrollLayout?
+    @State private var previousViewport: Viewport?
+    @State private var pinnedSize: CGSize = .zero
+
+    // Realize several screens as one scroll target. A short bubble with its timestamp
+    // and spacing costs about four lines, so even a terse thread needs at most 25 rows.
+    private var recentStart: Int {
+        var remainingLines = 100
+        for index in messages.indices.reversed() {
+            remainingLines -= 4
+            if remainingLines > 0 {
+                for byte in messages[index].text.utf8 where byte == UInt8(ascii: "\n") {
+                    remainingLines -= 1
+                    if remainingLines == 0 { break }
+                }
+            }
+            if remainingLines <= 0 && messages.count - index >= 3 { return index }
+        }
+        return messages.startIndex
+    }
 
     private func row(_ message: DockMessage) -> some View {
         MessageRow(profile: profile, message: message, compact: compact).equatable()
@@ -23,37 +40,42 @@ struct ConversationView: View {
 
     var body: some View {
         let spacing: CGFloat = compact ? 10 : 14
+        let padding: CGFloat = compact ? 12 : 20
+        let start = recentStart
         ScrollViewReader { proxy in
             ScrollView {
-                // A lazy scroll target can reach the bottom before any visible row is realized.
-                VStack(spacing: spacing) {
-                    if messages.count > 1 {
-                        LazyVStack(spacing: spacing) {
-                            ForEach(messages.dropLast()) { message in row(message) }
-                        }
+                LazyVStack(spacing: spacing) {
+                    ForEach(messages[..<start]) { message in row(message) }
+                    VStack(spacing: spacing) {
+                        ForEach(messages[start...]) { message in row(message) }
                     }
-                    if let last = messages.last { row(last).id(last.id) }
+                    .padding(.bottom, padding)
+                    .id(Target.bottom)
                 }
-                .padding(compact ? 12 : 20)
-                .id(Target.bottom)
-                .onGeometryChange(for: ScrollLayout.self) { geometry in
+                .padding([.horizontal, .top], padding)
+                .onGeometryChange(for: Viewport.self) { geometry in
                     let bounds = geometry.bounds(of: .scrollView) ?? .zero
-                    return ScrollLayout(content: geometry.size, viewport: bounds.size,
-                                        atBottom: bounds.maxY >= geometry.size.height - 1)
-                } action: { layout in
-                    // Follow size corrections only if the reader was already at the bottom.
-                    defer { previousLayout = layout }
-                    if let previousLayout, previousLayout.atBottom, !layout.atBottom,
-                       previousLayout.content != layout.content || previousLayout.viewport != layout.viewport {
-                        proxy.scrollTo(Target.bottom, anchor: .bottom)
+                    return Viewport(size: bounds.size, atBottom: bounds.maxY >= geometry.size.height - 1)
+                } action: { viewport in
+                    // Lazy estimates change while scrolling. Only a resize can request a new pin.
+                    defer { previousViewport = viewport }
+                    if let previousViewport, previousViewport.size != viewport.size,
+                       previousViewport.atBottom || previousViewport.size.height == 0 {
+                        pinnedSize = viewport.size
                     }
                 }
             }
+            // A different thread or wrapping width invalidates estimated row heights.
+            .id(messages.first?.threadId)
+            .id(pinnedSize.width)
             .overlay {
                 if messages.isEmpty { emptyState }
             }
             .onChange(of: messages.last?.id, initial: true) { _, id in
                 if id != nil { proxy.scrollTo(Target.bottom, anchor: .bottom) }
+            }
+            .onChange(of: pinnedSize) {
+                proxy.scrollTo(Target.bottom, anchor: .bottom)
             }
         }
     }
