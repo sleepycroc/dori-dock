@@ -18,8 +18,8 @@ public struct InboundLine: Sendable {
         self.doriId = doriId
         self.message = message
         self.lane = lane
-        // Appended attachment paths are not skill requests.
-        skillText = typed ?? message.text
+        // Only typed words can request a skill, even when a token splits a word.
+        skillText = typed?.replacingOccurrences(of: MessageDraft.marker, with: "") ?? message.text
     }
 
     private var skill: Substring? {

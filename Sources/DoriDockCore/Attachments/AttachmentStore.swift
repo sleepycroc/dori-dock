@@ -1,12 +1,45 @@
 import Foundation
 
+/// A token and its undo record share ownership. A normal file URL never grants deletion rights.
+public final class PastedImage: Equatable, Sendable {
+    public let url: URL
+
+    fileprivate init(_ png: Data) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dori-dock-pasted")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent(UUID().uuidString + ".png")
+        try png.write(to: url, options: .atomic)
+    }
+
+    public static func == (lhs: PastedImage, rhs: PastedImage) -> Bool { lhs === rhs }
+
+    deinit {
+        // A deleted token can outlive its draft in undo history until the editor resets.
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 public enum PendingAttachment: Equatable, Sendable {
     case file(URL)
     case image(Data)
+    case pasted(PastedImage)
+
+    public static func pastedImage(_ png: Data) throws -> PendingAttachment {
+        .pasted(try PastedImage(png))
+    }
+
+    public var fileURL: URL? {
+        switch self {
+        case .file(let url): url
+        case .pasted(let image): image.url
+        case .image: nil
+        }
+    }
 
     public var name: String {
         switch self {
         case .file(let url): url.lastPathComponent
+        case .pasted(let image): image.url.lastPathComponent
         case .image: "pasted-image.png"
         }
     }
@@ -40,13 +73,13 @@ public struct AttachmentStore: Sendable {
     }
 
     private func save(name: String, write: (URL) throws -> Void) throws -> URL {
-        guard !name.contains(where: \.isNewline), !name.utf8.contains(0) else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
+        // Only rename the copy. Delimiters in the original name can terminate a wrapped path early.
+        let unsafe = CharacterSet(charactersIn: "<>\"'`").union(.newlines).union(.controlCharacters)
+        let copyName = name.components(separatedBy: unsafe).joined(separator: "_")
         let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        let destination = folder.appendingPathComponent(name, isDirectory: false)
+        let destination = folder.appendingPathComponent(copyName, isDirectory: false)
         do {
             try write(destination)
             return destination
@@ -63,6 +96,7 @@ public struct AttachmentStore: Sendable {
             for attachment in attachments {
                 switch attachment {
                 case .file(let source): copies.append(try importFile(at: source))
+                case .pasted(let image): copies.append(try importFile(at: image.url))
                 case .image(let data): copies.append(try importImageData(data, suggestedName: attachment.name))
                 }
             }
@@ -77,8 +111,33 @@ public struct AttachmentStore: Sendable {
         }
     }
 
+    private static func inlinePath(_ copy: URL) -> String {
+        let path = copy.absoluteURL.path
+        guard path.contains(where: \.isWhitespace) else { return path }
+        // The data directory can contain delimiters even when the copy name is safe.
+        if !path.contains(">") { return "<\(path)>" }
+        for quote in ["\"", "'", "`"] where !path.contains(quote) {
+            return quote + path + quote
+        }
+        return URL(fileURLWithPath: path, isDirectory: false).absoluteString
+    }
+
     public static func messageText(typed: String, attachments: [URL]) -> String {
-        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ((text.isEmpty ? [] : [text]) + attachments.map(\.absoluteURL.path)).joined(separator: "\n")
+        let parts = typed.components(separatedBy: MessageDraft.marker)
+        guard parts.count > 1 else {
+            // Preserve the original contract for callers without inline markers.
+            let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ((text.isEmpty ? [] : [text]) + attachments.map(\.absoluteURL.path)).joined(separator: "\n")
+        }
+        var result = parts[0]
+        for (index, part) in parts.dropFirst().enumerated() {
+            if attachments.indices.contains(index) {
+                if result.last?.isWhitespace == false { result += " " }
+                result += inlinePath(attachments[index])
+                if part.first?.isWhitespace == false { result += " " }
+            }
+            result += part
+        }
+        return result
     }
 }

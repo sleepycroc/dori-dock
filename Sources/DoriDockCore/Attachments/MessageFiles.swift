@@ -24,6 +24,18 @@ public struct FileReference: Equatable, Sendable {
     public let kind: AttachmentKind
     public let index: Int
     public var token: String { "[\(kind.rawValue)\(index)]" }
+
+    public struct Numbering {
+        private var counts: [AttachmentKind: Int] = [:]
+
+        public init() {}
+
+        public mutating func next(path: String) -> FileReference {
+            let kind = AttachmentKind(path: path)
+            counts[kind, default: 0] += 1
+            return FileReference(path: path, kind: kind, index: counts[kind, default: 0])
+        }
+    }
 }
 
 public enum MessageFiles {
@@ -47,7 +59,7 @@ public enum MessageFiles {
     ) -> [Segment] {
         guard text.contains("/") else { return [.text(text)] }
         var result: [Segment] = []
-        var counts: [AttachmentKind: Int] = [:]
+        var numbering = FileReference.Numbering()
         var start = text.startIndex
 
         func resolve(_ candidate: Substring) -> String? {
@@ -70,9 +82,7 @@ public enum MessageFiles {
 
         func append(_ path: String, replacing range: Range<String.Index>) {
             if start < range.lowerBound { result.append(.text(String(text[start..<range.lowerBound]))) }
-            let kind = AttachmentKind(path: path)
-            counts[kind, default: 0] += 1
-            result.append(.file(FileReference(path: path, kind: kind, index: counts[kind, default: 0])))
+            result.append(.file(numbering.next(path: path)))
             start = range.upperBound
         }
 
