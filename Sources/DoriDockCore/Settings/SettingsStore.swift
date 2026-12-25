@@ -143,7 +143,7 @@ public struct SettingsStore: Sendable {
             switch profile.delivery {
             case .inboundFile:
                 break
-            case .omoThread(let thread, _, let environment):
+            case .omoThread(let thread, let environment):
                 // A leading hyphen would reach omo as an option instead of the target.
                 guard !thread.isEmpty, !thread.hasPrefix("-"), !thread.contains(where: \.isWhitespace) else {
                     throw SettingsValidationError.invalidOmoThread(id)

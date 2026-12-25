@@ -54,16 +54,12 @@ public struct OmoClient: Sendable {
 
     /// `environment` is added to the environment omo runs with.
     public func send(
-        _ text: String, to thread: String, mode: LeadSendMode, idempotencyKey: String,
+        _ text: String, to thread: String, idempotencyKey: String,
         environment: [String: String] = [:]
     ) throws {
         // omo's own steer mode needs the id of the running turn; auto steers that turn, or starts one when idle.
-        let omoMode = switch mode {
-        case .steer: "auto"
-        case .followUp: "follow_up"
-        }
         _ = try run(
-            ["thread", "send", "--all-scope", "--json", "--mode", omoMode,
+            ["thread", "send", "--all-scope", "--json", "--mode", "auto",
              "--idempotency-key", idempotencyKey, thread, text],
             command: "send", environment: environment
         )

@@ -59,9 +59,8 @@ struct ComposerView: View {
                     .disabled(draft.busy || listening)
                 micButton.disabled(draft.busy)
                 ComposerTextView(draft: $draft, focused: $focused, editor: editor, maxLines: compact ? 4 : 8,
-                                 enabled: !listening && !draft.busy, onSubmit: { send(alternate: false) },
-                                 onAlternateSubmit: { send(alternate: true) }, onError: { model.lastError = $0 },
-                                 onExpand: { expanded = $0 })
+                                 enabled: !listening && !draft.busy, onSubmit: send,
+                                 onError: { model.lastError = $0 }, onExpand: { expanded = $0 })
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
                             Text(placeholder)
@@ -77,7 +76,6 @@ struct ComposerView: View {
                     }
                     .help("Discard")
                 }
-                sendModeControl
                 sendControl
             }
             .buttonStyle(.plain)
@@ -143,14 +141,6 @@ struct ComposerView: View {
     }
 
     @ViewBuilder
-    private var sendModeControl: some View {
-        if case .omoThread(_, let mode, _) = profile.delivery {
-            SendModeMenu(defaultMode: mode, choice: $draft.mode)
-                .disabled(draft.busy)
-        }
-    }
-
-    @ViewBuilder
     private var sendControl: some View {
         if draft.busy {
             ProgressView()
@@ -159,28 +149,22 @@ struct ComposerView: View {
                 .help("Preparing message…")
                 .accessibilityLabel("Preparing message")
         } else {
-            Button { send(alternate: false) } label: {
+            Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
                     .frame(width: 22, height: 24)
             }
             .disabled(!canSend)
-            .help(sendHelp)
+            .help("Send (Return)")
             .accessibilityLabel("Send")
         }
     }
 
-    private var sendHelp: String {
-        guard let mode = profile.delivery.sendMode(choice: draft.mode, alternate: false) else { return "Send (Return)" }
-        return "Send as \(mode.title) (Return). Command-Return sends as \(mode.other.title)."
-    }
-
-    private func send(alternate: Bool) {
+    private func send() {
         guard canSend else { return }
         draft.review()
         guard let submission = draft.submission else { return }
-        let mode = profile.delivery.sendMode(choice: draft.mode, alternate: alternate)
         draft.busy = true
         Task {
             defer { draft.busy = false }
@@ -189,7 +173,7 @@ struct ComposerView: View {
             }
             let sent = await model.send(
                 text: submission.text, source: submission.source, rawInput: submission.rawInput,
-                threadId: threadId, mode: mode, attachments: submission.attachments
+                threadId: threadId, attachments: submission.attachments
             )
             if sent != nil { draft.cancel() }
         }

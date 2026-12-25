@@ -62,18 +62,35 @@ struct SettingsStoreTests {
             try Data(legacy.utf8).write(to: paths.settingsFile)
             #expect(try store.load().profiles == [work])
             var omo = work
-            omo.delivery = .omoThread(thread: "01a2-lead", mode: .followUp)
+            omo.delivery = .omoThread(thread: "01a2-lead")
             try store.save(DockSettings(profiles: [omo]))
             #expect(try store.load().profiles == [omo])
             for thread in ["", "-lead", "two words", "line\nbreak"] {
                 var invalid = work
-                invalid.delivery = .omoThread(thread: thread, mode: .steer)
+                invalid.delivery = .omoThread(thread: thread)
                 #expect(throws: SettingsValidationError.invalidOmoThread(work.id)) {
                     try store.save(DockSettings(profiles: [invalid]))
                 }
             }
             #expect(try store.load().profiles == [omo])
         }
+    }
+
+    @Test(arguments: ["steer", "follow-up", nil])
+    func omoProfilesIgnoreLegacyModeAndOmitItOnSave(mode: String?) throws {
+        let field = mode.map { #","mode":"\#($0)""# } ?? ""
+        let json = """
+        {"id":"work","name":"Work","workingDirectory":"~/work","configPath":"~/.dori/config.json",
+         "runtime":"hc","delivery":{"type":"omoThread","thread":"lead",
+         "environment":{"OMO_GPT_ACCOUNT":"personal"}\(field)}}
+        """
+        let profile = try JSONDecoder().decode(DoriProfile.self, from: Data(json.utf8))
+        #expect(profile.delivery == .omoThread(thread: "lead", environment: ["OMO_GPT_ACCOUNT": "personal"]))
+        let data = try JSONEncoder().encode(profile)
+        let saved = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let delivery = try #require(saved["delivery"] as? [String: Any])
+        #expect(delivery["mode"] == nil)
+        #expect(try JSONDecoder().decode(DoriProfile.self, from: data) == profile)
     }
 
     @Test func partialVoiceSettingsUseDefaultsForOmittedFields() throws {

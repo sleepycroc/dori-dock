@@ -195,7 +195,7 @@ final class AppModel {
     @discardableResult
     func send(
         text: String, source: InputSource, rawInput: String? = nil, threadId: String? = nil,
-        mode: LeadSendMode? = nil, attachments: [PendingAttachment] = []
+        attachments: [PendingAttachment] = []
     ) async -> String? {
         guard let profile = selectedProfile else {
             sendError = "Register a Dori in Settings before sending."
@@ -205,7 +205,7 @@ final class AppModel {
             let service = try service(for: profile)
             let id = try await Task.detached {
                 try service.send(text: text, source: source, threadId: threadId, rawInput: rawInput,
-                                 mode: mode, attachments: attachments)
+                                 attachments: attachments)
             }.value
             sendError = nil
             guard selectedProfile?.id == profile.id else { return id }
@@ -215,20 +215,6 @@ final class AppModel {
         } catch {
             sendError = String(describing: error)
             return nil
-        }
-    }
-
-    /// Remembers the selected Dori's send mode for every later message.
-    func setSendMode(_ mode: LeadSendMode) {
-        guard let profile = selectedProfile else { return }
-        do {
-            var settings = try settingsStore.load()
-            guard let index = settings.profiles.firstIndex(where: { $0.id == profile.id }) else { return }
-            settings.profiles[index].delivery = settings.profiles[index].delivery.with(mode: mode)
-            try settingsStore.save(settings)
-            reloadSettings()
-        } catch {
-            lastError = String(describing: error)
         }
     }
 }

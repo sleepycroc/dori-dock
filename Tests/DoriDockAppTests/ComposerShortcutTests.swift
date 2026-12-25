@@ -29,7 +29,6 @@ struct ComposerShortcutTests {
         view = scroll.textView
         coordinator = Self.composer(onSubmit: { Issue.record("Unexpected send") }).makeCoordinator()
         view.delegate = coordinator
-        view.onCommandReturn = { Issue.record("Unexpected alternate send") }
         window.makeFirstResponder(view)
     }
 
@@ -38,7 +37,7 @@ struct ComposerShortcutTests {
         return ComposerTextView(
             draft: Binding(get: { draft }, set: { draft = $0 }), focused: .constant(false),
             editor: ComposerEditor(), maxLines: 4, enabled: true,
-            onSubmit: onSubmit, onAlternateSubmit: { Issue.record("Unexpected alternate send") },
+            onSubmit: onSubmit,
             onError: { Issue.record(Comment(rawValue: $0)) }, onExpand: { _ in }
         )
     }
@@ -100,12 +99,13 @@ struct ComposerShortcutTests {
     }
 
     @Test(arguments: [kVK_Return, kVK_ANSI_KeypadEnter])
-    func commandReturnUsesAlternateSend(code: Int) throws {
-        var sent = false
-        view.onCommandReturn = { sent = true }
+    func commandReturnSubmitsOnceLikeReturn(code: Int) throws {
+        var sends = 0
+        coordinator.parent = Self.composer(onSubmit: { sends += 1 })
         let event = try returnKey(code, .command)
         #expect(view.performKeyEquivalent(with: event))
-        #expect(sent)
+        #expect(sends == 1)
+        #expect(view.string.isEmpty)
     }
 
     private func compose(_ text: String, source: String, languages: [String]) throws {
@@ -140,9 +140,9 @@ struct ComposerShortcutTests {
     @Test(arguments: KoreanKey.cases, [false, true])
     private func koreanCommandReturnSendsCommittedDraftOnce(key: KoreanKey, equivalent: Bool) throws {
         var sent: [String] = []
-        view.onCommandReturn = { [weak view, coordinator] in
+        coordinator.parent = Self.composer { [weak coordinator, weak view] in
             #expect(view?.hasMarkedText() == false)
-            sent.append(coordinator.parent.draft.text)
+            if let coordinator { sent.append(coordinator.parent.draft.text) }
         }
         try compose("한", source: key.source, languages: ["ko"])
         let event = try returnKey(key.code, .command)
@@ -182,7 +182,7 @@ struct ComposerShortcutTests {
         let cases: [(Int, String, ComposerShortcut)] = [
             (kVK_ANSI_X, "ㅌ", .cut), (kVK_ANSI_C, "ㅊ", .copy),
             (kVK_ANSI_V, "ㅍ", .paste), (kVK_ANSI_A, "ㅁ", .selectAll),
-            (kVK_ANSI_Y, "z", .undo), (kVK_Return, "\r", .alternateSubmit)
+            (kVK_ANSI_Y, "z", .undo), (kVK_Return, "\r", .submit)
         ]
         for (code, character, action) in cases {
             let event = try key(code, character, flags)

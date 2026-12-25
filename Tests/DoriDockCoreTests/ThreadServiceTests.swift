@@ -21,11 +21,11 @@ struct ThreadServiceTests {
     }
 
     @Test(arguments: [false, true])
-    func failedInboundLeavesNoLocalSendAndRetryStoresOnce(followUp: Bool) throws {
+    func failedInboundLeavesNoLocalSendAndRetryStoresOnce(existingThread: Bool) throws {
         defer { cleanUp() }
         let app = try service()
-        if followUp { try app.reply(threadId: "existing", text: "Ready?") }
-        let target = followUp ? "existing" : nil
+        if existingThread { try app.reply(threadId: "existing", text: "Ready?") }
+        let target = existingThread ? "existing" : nil
         let before = try app.store.threads()
         let history = try app.store.messages(threadId: "existing")
         let inbox = paths.inboundFile("work")
@@ -151,7 +151,7 @@ struct ThreadServiceTests {
     }
 
     @Test(arguments: LaneRecord.Status.allCases)
-    func followUpReopensOnlyClosedLane(_ status: LaneRecord.Status) throws {
+    func sendingToExistingThreadReopensOnlyClosedLane(_ status: LaneRecord.Status) throws {
         defer { cleanUp() }
         let app = try service()
         try lane("job", thread: "dock:t", status: status.rawValue)

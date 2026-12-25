@@ -48,7 +48,7 @@ public struct DockCLI: Sendable {
                 try ThreadService(profile: profile, paths: paths, omo: omo)
             }
             switch command {
-            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _, _),
+            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _),
                  .history("none", _):
                 return CLIResult(exitCode: 0, stdout: "", stderr: "dori-dock: skipping lane with no thread")
             case let .reply(thread, text, key):
@@ -57,8 +57,8 @@ public struct DockCLI: Sendable {
                 try service().done(threadId: thread, text: text, laneKey: key)
             case let .rename(thread, title):
                 try service().rename(threadId: thread, title: title)
-            case let .send(thread, text, mode):
-                return .success(try service().send(text: text, source: .cli, threadId: thread, mode: mode))
+            case let .send(thread, text):
+                return .success(try service().send(text: text, source: .cli, threadId: thread))
             case let .history(thread, limit):
                 let messages = try service().history(threadId: thread, limit: limit)
                 return .success(try messages.map(historyLine).joined(separator: "\n"))
@@ -97,8 +97,6 @@ public struct DockCLI: Sendable {
             return .failure("Invalid thread reference '\(reference)'", code: 64)
         } catch ThreadServiceError.emptyText {
             return .failure("Message or title must not be empty", code: 64)
-        } catch ThreadServiceError.sendModeNeedsOmoThread {
-            return .failure("--mode needs a profile that delivers with omo thread send", code: 64)
         } catch {
             return .failure(runtimeMessage(error))
         }
