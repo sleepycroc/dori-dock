@@ -27,6 +27,11 @@ public struct FileReference: Equatable, Sendable {
 }
 
 public enum MessageFiles {
+    private static let maxBytes = Int(PATH_MAX)
+    private static let maxFollowingWords = 8
+    private static let maxLookups = 10
+    private static let punctuation = ".,:;)]!?"
+
     public enum Segment: Equatable, Sendable {
         case text(String)
         case file(FileReference)
@@ -46,6 +51,7 @@ public enum MessageFiles {
         var start = text.startIndex
 
         func resolve(_ candidate: Substring) -> String? {
+            guard candidate.utf8.count <= maxBytes else { return nil }
             let path: String
             if candidate.hasPrefix("file://") {
                 guard let url = URL(string: String(candidate)), url.isFileURL,
@@ -57,7 +63,8 @@ public enum MessageFiles {
             } else {
                 return nil
             }
-            guard path.hasPrefix("/"), !path.utf8.contains(0), fileExists(path) else { return nil }
+            guard path.utf8.count <= maxBytes, path.hasPrefix("/"), !path.utf8.contains(0),
+                  fileExists(path) else { return nil }
             return path
         }
 
@@ -70,29 +77,23 @@ public enum MessageFiles {
         }
 
         for line in text.split(whereSeparator: \.isNewline) {
-            var words = line.split(whereSeparator: \.isWhitespace)[...]
-            while let word = words.first {
-                let candidates = words
-                words.removeFirst()
-                let position = word.startIndex
-                let rest = line[position...]
+            var rest = line.drop(while: \.isWhitespace)
+            while !rest.isEmpty {
+                let position = rest.startIndex
                 if let wrapped = wrappedPath(in: rest), let path = resolve(wrapped.path) {
                     append(path, replacing: position..<wrapped.end)
-                    words = words.drop { $0.startIndex < wrapped.end }
+                    rest = rest[wrapped.end...].drop(while: \.isWhitespace)
                     continue
                 }
-                guard startsPath(word) else { continue }
-                // A new path starts a separate search. Probe each word end at most once.
-                while let next = words.first, !startsPath(next) {
-                    if let wrapped = wrappedPath(in: line[next.startIndex...]), startsPath(wrapped.path) { break }
-                    words.removeFirst()
-                }
-                for last in candidates[..<words.startIndex].reversed() {
-                    let trimmed = strippingPunctuation(line[position..<last.endIndex])
-                    if let path = resolve(trimmed) {
-                        append(path, replacing: position..<trimmed.endIndex)
-                        break
-                    }
+                let word = rest.prefix { !$0.isWhitespace }
+                rest = rest[word.endIndex...].drop(while: \.isWhitespace)
+                guard startsPath(word), word.utf8.count <= maxBytes else { continue }
+                let candidates = pathCandidates(from: word, following: rest)
+                for candidate in candidates {
+                    guard let path = resolve(candidate) else { continue }
+                    append(path, replacing: position..<candidate.endIndex)
+                    rest = line[candidate.endIndex...].drop(while: \.isWhitespace)
+                    break
                 }
             }
         }
@@ -104,28 +105,56 @@ public enum MessageFiles {
         word.hasPrefix("/") || word.hasPrefix("~/") || word.hasPrefix("file://")
     }
 
-    private static func strippingPunctuation(_ input: Substring) -> Substring {
-        var path = input
-        while let last = path.last, ".,:;)]!?".contains(last) {
-            if last == ")", path.contains("(") { break }
-            if last == "]", path.contains("[") { break }
-            path.removeLast()
+    private static func pathCandidates(from word: Substring, following: Substring) -> [Substring] {
+        var ends = [word.endIndex]
+        var rest = following
+        var followedByPath = false
+        for _ in 0..<maxFollowingWords {
+            guard !rest.isEmpty else { break }
+            if startsPath(rest) || wrappedPath(in: rest) != nil {
+                followedByPath = true
+                break
+            }
+            let next = rest.prefix { !$0.isWhitespace }
+            guard word.base.utf8.distance(from: word.startIndex, to: next.endIndex) <= maxBytes else { break }
+            ends.append(next.endIndex)
+            rest = rest[next.endIndex...].drop(while: \.isWhitespace)
         }
-        return path
+
+        // Budget from shortest to longest so a long sentence cannot crowd out the file.
+        // Reverse once to try the longest end and its literal punctuation first.
+        var candidates: [Substring] = []
+        for end in ends {
+            var path = word.base[word.startIndex..<end]
+            var variants = [path]
+            while let last = path.last, punctuation.contains(last), variants.count < maxLookups {
+                path.removeLast()
+                variants.append(path)
+            }
+            // Between paths, treat a punctuated run of plain words as prose, but
+            // retain filename components such as " (1).png" before the next path.
+            if followedByPath, end != word.endIndex, variants.count > 1,
+               path[word.endIndex...].allSatisfy({ $0.isWhitespace || $0.isLetter }) { break }
+            guard candidates.count + variants.count <= maxLookups else { break }
+            candidates.append(contentsOf: variants.reversed())
+        }
+        return candidates.reversed()
     }
 
     private static func wrappedPath(in input: Substring) -> (path: Substring, end: String.Index)? {
         let delimiters: [Character: Character] = ["`": "`", "\"": "\"", "'": "'", "<": ">", "(": ")"]
         var rest = input
         if rest.hasPrefix("[") || rest.hasPrefix("![") {
-            guard let label = rest.firstIndex(of: "]") else { return nil }
+            guard let label = rest.prefix(maxBytes).firstIndex(of: "]") else { return nil }
             rest = rest[rest.index(after: label)...]
             guard rest.first == "(" else { return nil }
         }
         guard let first = rest.first, let close = delimiters[first] else { return nil }
         rest = rest.dropFirst()
+        guard startsPath(rest) else { return nil }
         var depth = 1
         for index in rest.indices {
+            guard rest.utf8.distance(from: rest.startIndex, to: index) <= maxBytes else { return nil }
             if first == "(", rest[index] == "(" { depth += 1 }
             if rest[index] == close { depth -= 1 }
             if depth == 0 { return (rest[..<index], rest.index(after: index)) }

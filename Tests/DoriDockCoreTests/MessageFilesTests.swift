@@ -3,6 +3,72 @@ import Foundation
 import XCTest
 
 final class MessageFilesTests: XCTestCase {
+    func testAdjacentWrappedFilesKeepBothTokens() {
+        for text in ["[a](/x.png)[b](/y.png)", "</x.png></y.png>"] {
+            let parts = MessageFiles.segments(in: text, home: "/home") { ["/x.png", "/y.png"].contains($0) }
+            guard parts.count == 2, case .file(let first) = parts.first, case .file(let second) = parts.last else {
+                XCTFail("Expected two adjacent files, got \(parts)")
+                continue
+            }
+            XCTAssertEqual([first.path, second.path], ["/x.png", "/y.png"])
+            XCTAssertEqual([first.token, second.token], ["[image1]", "[image2]"])
+        }
+    }
+
+    func testPunctuationKeepsTheLongestExistingFilename() {
+        let files = ["/home/a (1).png", "/home/wow!", "/home/wow"]
+        for (prefix, path, suffix) in [
+            ("(see ", files[0], ")."), ("Open ", files[1], ""), ("Open ", files[1], ".)")
+        ] {
+            let parts = MessageFiles.segments(in: prefix + path + suffix, home: "/home", fileExists: files.contains)
+            guard case .file(let file) = parts.dropFirst().first else {
+                XCTFail("Missing file in \(parts)")
+                continue
+            }
+            XCTAssertEqual(file.path, path)
+            XCTAssertEqual(parts.first, .text(prefix))
+            XCTAssertEqual(Array(parts.dropFirst(2)), suffix.isEmpty ? [] : [.text(suffix)])
+        }
+    }
+
+    func testNextPathDoesNotHidePunctuatedSpacedFilename() {
+        let files = ["/home/a (1).png", "/home/wow!", "/home/wow"]
+        let parts = MessageFiles.segments(in: "(see /home/a (1).png). /home/wow!", home: "/home", fileExists: files.contains)
+        guard case .file(let first) = parts.dropFirst().first, case .file(let second) = parts.last else {
+            return XCTFail("Missing file in \(parts)")
+        }
+        XCTAssertEqual(first.path, files[0])
+        XCTAssertEqual(second.path, files[1])
+    }
+
+    func testLongLineBoundsLookupsPerPathStart() {
+        let starts = 10
+        for prefix in ["/missing ", "/missing... "] {
+            let chunk = prefix + String(repeating: "word ", count: 999)
+            let line = String(repeating: chunk, count: starts)
+            var lookups = 0
+            let parts = MessageFiles.segments(in: line, home: "/home") { _ in
+                lookups += 1
+                return false
+            }
+            XCTAssertEqual(parts, [.text(line)])
+            XCTAssertLessThanOrEqual(lookups, 10 * starts)
+        }
+    }
+
+    func testOversizedUTF8CandidatesNeverReachTheFilesystem() {
+        let long = String(repeating: "é", count: 512)
+        let line = "/ok \(long) /\(long) `~/\(long)`"
+        var checked: [String] = []
+        let parts = MessageFiles.segments(in: line, home: "/home") { path in
+            checked.append(path)
+            return path == "/ok"
+        }
+        XCTAssertEqual(checked.map { $0.utf8.count }, [3])
+        guard case .file(let file) = parts.first else { return XCTFail("Missing short fallback") }
+        XCTAssertEqual(file.path, "/ok")
+    }
+
     func testAudioUsesPlainFileTokensAndMoviesUseVideoTokens() {
         for ext in ["mp3", "m4a", "wav", "aiff", "mov", "mp4"] {
             let path = "/clip.\(ext)"
