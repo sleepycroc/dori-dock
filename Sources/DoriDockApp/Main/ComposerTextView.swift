@@ -97,7 +97,7 @@ struct ComposerTextView: NSViewRepresentable {
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                // Return while an input method is composing belongs to the input method.
+                // A Return forwarded by the input method only confirms its composition.
                 if textView.hasMarkedText() {
                     textView.unmarkText()
                 } else if let view = textView as? ComposerNSTextView, !view.handlingComposition {
@@ -229,6 +229,7 @@ final class ComposerNSTextView: NSTextView {
     var onError: ((String) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
+    var keyboardSource: (ComposerNSTextView) -> String? = { $0.inputContext?.selectedKeyboardInputSource }
     private(set) var handlingComposition = false
     private var pendingFocus = false
 
@@ -247,14 +248,11 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if performShortcut(event, keyEquivalent: false) { return }
         // The input method may unmark text before it forwards insertNewline:.
         handlingComposition = hasMarkedText()
         defer { handlingComposition = false }
-        if isEditable, ComposerShortcut.match(event, composing: handlingComposition) == .newline {
-            insertNewlineIgnoringFieldEditor(nil)
-        } else {
-            super.keyDown(with: event)
-        }
+        super.keyDown(with: event)
     }
 
     func requestFocus() {

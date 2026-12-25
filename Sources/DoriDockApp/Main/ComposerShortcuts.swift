@@ -2,17 +2,24 @@ import AppKit
 import Carbon.HIToolbox
 
 enum ComposerShortcut {
-    case undo, redo, cut, copy, paste, selectAll, alternateSubmit, newline
+    case undo, redo, cut, copy, paste, selectAll, confirm, submit, alternateSubmit, newline
 
-    static func match(_ event: NSEvent, composing: Bool) -> Self? {
-        guard !composing else { return nil }
+    static func match(_ event: NSEvent, composing: Bool, source: @autoclosure () -> String? = nil) -> Self? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             .subtracting([.capsLock, .numericPad, .function])
         let code = Int(event.keyCode)
         if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
+            if composing {
+                guard source()?.hasPrefix("com.apple.inputmethod.Korean") == true else {
+                    // AppKit otherwise appends the keypad's U+0003 after confirming.
+                    return code == kVK_ANSI_KeypadEnter && flags == .shift ? .confirm : nil
+                }
+                if flags.isEmpty { return .submit }
+            }
             if flags == .command { return .alternateSubmit }
             return flags == .shift ? .newline : nil
         }
+        guard !composing else { return nil }
         guard flags == .command || flags == [.command, .shift] else { return nil }
         // Prefer the layout's letter, falling back to physical keys for non-Latin input.
         let letter = event.charactersIgnoringModifiers?.lowercased()
@@ -55,10 +62,19 @@ extension ComposerNSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, isEditable,
-              let shortcut = ComposerShortcut.match(event, composing: hasMarkedText()) else {
+        guard window?.firstResponder === self, performShortcut(event, keyEquivalent: true) else {
             return super.performKeyEquivalent(with: event)
         }
+        return true
+    }
+
+    func performShortcut(_ event: NSEvent, keyEquivalent: Bool) -> Bool {
+        let composing = hasMarkedText()
+        guard isEditable,
+              let shortcut = ComposerShortcut.match(event, composing: composing, source: keyboardSource(self)),
+              keyEquivalent || composing || shortcut == .newline else { return false }
+        // Consume the key here rather than letting the IME forward another newline.
+        if composing { unmarkText() }
         switch shortcut {
         case .undo: undo(nil)
         case .redo: redo(nil)
@@ -66,6 +82,8 @@ extension ComposerNSTextView {
         case .copy: copy(nil)
         case .paste: paste(nil)
         case .selectAll: selectAll(nil)
+        case .confirm: break
+        case .submit: doCommand(by: #selector(NSResponder.insertNewline(_:)))
         case .alternateSubmit: onCommandReturn?()
         case .newline: insertNewlineIgnoringFieldEditor(nil)
         }
