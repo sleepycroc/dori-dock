@@ -29,6 +29,17 @@ public struct ProfileLocations: Sendable {
         (PathExpansion.expand(path, home: homeDirectory) as NSString).standardizingPath
     }
 
+    /// The folder that a profile's relative evidence is relative to.
+    func workingDirectory(for profile: DoriProfile) -> URL {
+        URL(fileURLWithPath: expand(profile.workingDirectory), isDirectory: true)
+    }
+
+    /// The file that evidence names with a file URL, a full path or a path relative to the profile's working folder.
+    public func evidenceFile(_ evidence: String, for profile: DoriProfile) -> URL {
+        if let url = URL(string: evidence), url.isFileURL { return url }
+        return URL(fileURLWithPath: expand(evidence), relativeTo: workingDirectory(for: profile))
+    }
+
     public func configPath(for profile: DoriProfile) -> String {
         let raw = profile.configPath.isEmpty ? DoriProfile.defaultConfigPath : profile.configPath
         return expand(raw)

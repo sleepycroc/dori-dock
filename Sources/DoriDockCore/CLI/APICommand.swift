@@ -77,11 +77,14 @@ enum APICommand {
             try state.reload(from: SettingsStore(paths: paths, locations: .init()))
             return state
         }
-        func service(_ id: String) throws -> ThreadService {
+        func profile(_ id: String) throws -> DoriProfile {
             guard let profile = try configuration().settings.profiles.first(where: { $0.id == id }) else {
                 throw SettingsValidationError.unknownProfile(id)
             }
-            return try ThreadService(profile: profile, paths: paths, omo: omo)
+            return profile
+        }
+        func service(_ id: String) throws -> ThreadService {
+            try ThreadService(profile: profile(id), paths: paths, omo: omo)
         }
         switch self {
         case .version: return try APIOutput.line(["app": DoriDock.version])
@@ -110,12 +113,12 @@ enum APICommand {
             }
             let page = history.suffix(limit)
             let hasMore = page.count < history.count
-            let copies = try APIOutput.Copies(paths: paths, profileId: id)
+            let copies = try APIOutput.Copies(paths: paths, profile: profile(id))
             return try APIOutput.line([
                 "thread": APIOutput.thread(thread),
                 "messages": page.map { APIOutput.message($0, copies: copies) },
                 "hasMore": hasMore, "nextBefore": (hasMore ? page.first?.id : nil) as Any,
-                "attachmentsDirectory": copies.directory,
+                "attachmentsDirectory": copies.directory, "workingDirectory": copies.workingDirectory,
             ])
         case let .markSeen(id, ref):
             let app = try service(id)
