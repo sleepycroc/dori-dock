@@ -4,13 +4,13 @@ import Carbon.HIToolbox
 enum ComposerShortcut {
     case undo, redo, cut, copy, paste, selectAll, confirm, submit, alternateSubmit, newline
 
-    static func match(_ event: NSEvent, composing: Bool, source: @autoclosure () -> String? = nil) -> Self? {
+    static func match(_ event: NSEvent, composing: Bool, korean: @autoclosure () -> Bool = false) -> Self? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             .subtracting([.capsLock, .numericPad, .function])
         let code = Int(event.keyCode)
         if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
             if composing {
-                guard source()?.hasPrefix("com.apple.inputmethod.Korean") == true else {
+                guard korean() else {
                     // AppKit otherwise appends the keypad's U+0003 after confirming.
                     return code == kVK_ANSI_KeypadEnter && flags == .shift ? .confirm : nil
                 }
@@ -42,6 +42,19 @@ enum ComposerShortcut {
 }
 
 extension ComposerNSTextView {
+    static func languages(for sourceID: String) -> [String] {
+        let filter = [kTISPropertyInputSourceID as String: sourceID] as CFDictionary
+        guard let list = TISCreateInputSourceList(filter, true)?.takeRetainedValue(),
+              let source = (list as NSArray as? [TISInputSource])?.first,
+              let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages) else { return [] }
+        return Unmanaged<NSArray>.fromOpaque(property).takeUnretainedValue() as? [String] ?? []
+    }
+
+    private var isKoreanInput: Bool {
+        guard let id = keyboardSource(self), let primary = sourceLanguages(id).first else { return false }
+        return primary == "ko" || primary.hasPrefix("ko-")
+    }
+
     private var canUndoEdit: Bool { isEditable && !hasMarkedText() && editHistory.canUndo }
     private var canRedoEdit: Bool { isEditable && !hasMarkedText() && editHistory.canRedo }
 
@@ -71,7 +84,7 @@ extension ComposerNSTextView {
     func performShortcut(_ event: NSEvent, keyEquivalent: Bool) -> Bool {
         let composing = hasMarkedText()
         guard isEditable,
-              let shortcut = ComposerShortcut.match(event, composing: composing, source: keyboardSource(self)),
+              let shortcut = ComposerShortcut.match(event, composing: composing, korean: isKoreanInput),
               keyEquivalent || composing || shortcut == .newline else { return false }
         // Consume the key here rather than letting the IME forward another newline.
         if composing { unmarkText() }

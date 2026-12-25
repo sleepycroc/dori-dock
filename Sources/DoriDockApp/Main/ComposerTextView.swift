@@ -230,6 +230,7 @@ final class ComposerNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
     var keyboardSource: (ComposerNSTextView) -> String? = { $0.inputContext?.selectedKeyboardInputSource }
+    var sourceLanguages: @MainActor (String) -> [String] = ComposerNSTextView.languages
     private(set) var handlingComposition = false
     private var pendingFocus = false
 
