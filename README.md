@@ -155,6 +155,12 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   `hasMore` says whether the thread has older messages. If so, `nextBefore` is the `--before` value that
   returns the page of messages just before this one, otherwise it is `null`. A `--before` ID that is not in
   the thread is `not_found`.
+- In `messages`, a file has `managed:true` when it is a copy dori-dock made of an attachment, with the
+  attachment's original `name`. This also covers copies from before dori-dock indexed them, while they exist.
+  Any other file has `managed:false` and no `name`, including a link inside the attachments directory.
+  Managed copies are always in `attachmentsDirectory`, the profile's own directory.
+  `evidenceFiles` describes the `evidence` entries that are a full path or file URL:
+  `{"index":0,"path":"...","exists":true,"managed":false}`, where `index` is the position in `evidence`.
 - `send` requires text or files. Use `{attach:2}` to place the second copy inline; unused files
   follow the text in argument order. The source defaults to `text`. The result has `threadId`,
   `messageId` and the current thread `status`. Reuse the same `--message-id` UUID on retries

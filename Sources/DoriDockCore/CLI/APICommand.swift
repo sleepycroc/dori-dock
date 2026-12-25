@@ -115,6 +115,7 @@ enum APICommand {
                 "thread": APIOutput.thread(thread),
                 "messages": page.map { APIOutput.message($0, copies: copies) },
                 "hasMore": hasMore, "nextBefore": (hasMore ? page.first?.id : nil) as Any,
+                "attachmentsDirectory": copies.directory,
             ])
         case let .markSeen(id, ref):
             let app = try service(id)

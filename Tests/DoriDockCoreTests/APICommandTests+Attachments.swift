@@ -3,6 +3,10 @@ import Foundation
 import Testing
 
 extension APICommandTests {
+    private func managed(_ path: String, exists: Bool) -> Object {
+        ["type": "file", "path": path, "exists": exists, "managed": true, "name": (path as NSString).lastPathComponent]
+    }
+
     @Test func indexedTokenCasesBeforeAndAfterMovingCopies() throws {
         defer { cleanUp() }
         let store = try AttachmentStore(paths: paths, profileId: id)
@@ -65,7 +69,9 @@ extension APICommandTests {
                 var expected: [Object] = []
                 if let path = row.path {
                     if !row.before.isEmpty { expected.append(["type": "text", "text": row.before]) }
-                    expected.append(["type": "file", "path": path, "exists": present || path == existing])
+                    expected.append(path == existing
+                        ? ["type": "file", "path": path, "exists": true, "managed": false]
+                        : managed(path, exists: present))
                     if !row.after.isEmpty { expected.append(["type": "text", "text": row.after]) }
                 } else {
                     expected = [["type": "text", "text": row.input]]
@@ -92,7 +98,7 @@ extension APICommandTests {
         try FileManager.default.moveItem(at: copy, to: home.appendingPathComponent("moved"))
 
         let messages = try #require(try api("messages", "--thread", "urls")["messages"] as? [Object])
-        let file = [["type": "file", "path": copy.path, "exists": false]] as NSArray
+        let file = [managed(copy.path, exists: false)] as NSArray
         let text = [["type": "text", "text": plain]] as NSArray
         #expect(messages.compactMap { $0["segments"] as? NSArray } == [text, file, file])
     }
@@ -117,7 +123,7 @@ extension APICommandTests {
         let history = try #require(try JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? Object)
         let messages = try #require(history["messages"] as? [Object])
         let expected: [Object] = [
-            ["type": "file", "path": copy.path, "exists": false], ["type": "text", "text": " is ready"],
+            managed(copy.path, exists: false), ["type": "text", "text": " is ready"],
         ]
         #expect(messages.first?["segments"] as? NSArray == expected as NSArray)
     }
@@ -148,7 +154,7 @@ extension APICommandTests {
             }
             let messages = try #require(try api("messages", "--thread", target)["messages"] as? [Object])
             try #require(messages.count == 5)
-            let file: Object = ["type": "file", "path": path, "exists": exists]
+            let file = managed(path, exists: exists)
             let ready = [file, ["type": "text", "text": " is ready"]] as NSArray
             let punctuated = [["type": "text", "text": "See "], file, ["type": "text", "text": "."]] as NSArray
             let version = [file, ["type": "text", "text": " is ready for v2.0"]] as NSArray
@@ -156,7 +162,7 @@ extension APICommandTests {
             let expected: [NSArray] = [filename.contains(" ") ? wrapped : ready, [file] as NSArray, ready, punctuated, version]
             #expect(messages.compactMap { $0["segments"] as? NSArray } == expected)
             let owner = try #require(try api("messages", "--thread", appended)["messages"] as? [Object])
-            let copy: Object = ["type": "file", "path": second, "exists": exists]
+            let copy = managed(second, exists: exists)
             #expect(owner.first?["segments"] as? NSArray == [["type": "text", "text": "Please review\n"], copy] as NSArray)
         }
     }
@@ -176,8 +182,8 @@ extension APICommandTests {
         try service.reply(threadId: "prefix", text: "See \(long), \(short)\(plain)")
         let messages = try #require(try api("messages", "--thread", "prefix")["messages"] as? [Object])
         let expected: [Object] = [
-            ["type": "text", "text": "See "], ["type": "file", "path": long, "exists": false],
-            ["type": "text", "text": ", "], ["type": "file", "path": short, "exists": false],
+            ["type": "text", "text": "See "], managed(long, exists: false),
+            ["type": "text", "text": ", "], managed(short, exists: false),
             ["type": "text", "text": plain],
         ]
         #expect(messages.first?["segments"] as? NSArray == expected as NSArray)

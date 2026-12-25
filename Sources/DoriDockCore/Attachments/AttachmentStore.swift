@@ -47,7 +47,7 @@ public enum PendingAttachment: Equatable, Sendable {
 }
 
 public struct AttachmentStore: Sendable {
-    private let directory: URL
+    let directory: URL
 
     public init(paths: DockPaths, profileId: String) throws {
         guard !["", ".", ".."].contains(profileId), !profileId.contains("/"), !profileId.utf8.contains(0) else {
@@ -83,7 +83,7 @@ public struct AttachmentStore: Sendable {
         let destination = folder.appendingPathComponent(copyName, isDirectory: false)
         do {
             try write(destination)
-            var line = try JSONEncoder().encode(IndexEntry(path: destination.path))
+            var line = try JSONEncoder().encode(IndexEntry(path: destination.path, name: name))
             line.append(0x0A)
             try withIndex(appending: true) { try $0.write(contentsOf: line) }
             return destination
@@ -93,8 +93,11 @@ public struct AttachmentStore: Sendable {
         }
     }
 
-    private struct IndexEntry: Codable {
+    struct IndexEntry: Codable {
         let path: String
+        /// Entries written before names were recorded have none; the copy's own name is the closest known one.
+        let name: String?
+        var originalName: String { name ?? (path as NSString).lastPathComponent }
     }
 
     private func withIndex<Result>(appending: Bool, body: (FileHandle) throws -> Result) throws -> Result {
@@ -110,7 +113,7 @@ public struct AttachmentStore: Sendable {
         return try body(FileHandle(fileDescriptor: fd, closeOnDealloc: false))
     }
 
-    func indexedPaths() throws -> Set<String> {
+    func index() throws -> [IndexEntry] {
         let data: Data
         do {
             data = try withIndex(appending: false) { try $0.readToEnd() ?? Data() }
@@ -118,7 +121,28 @@ public struct AttachmentStore: Sendable {
             return []
         }
         let decoder = JSONDecoder()
-        return try Set(data.split(separator: 0x0A).map { try decoder.decode(IndexEntry.self, from: $0).path })
+        return try data.split(separator: 0x0A).map { try decoder.decode(IndexEntry.self, from: $0) }
+    }
+
+    /// The original name of the attachment copied to `path`, or nil when the path is not a copy this store made.
+    ///
+    /// A copy is always `<directory>/<UUID>/<name>`, so one that still exists is recognized without its index entry;
+    /// copies from before the index have none. A copy that is gone needs the entry as proof. An entry alone proves
+    /// nothing about an existing path: links and paths that lead elsewhere are never copies.
+    func originalName(ofCopyAt path: String, indexedName: String?) -> String? {
+        let prefix = directory.path + "/"
+        guard path.utf8.starts(with: prefix.utf8) else { return nil }
+        let parts = path.utf8.dropFirst(prefix.utf8.count).split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
+        guard parts.count == 2, let folder = String(parts[0]), UUID(uuidString: folder) != nil,
+              let name = String(parts[1]), !["", ".", ".."].contains(name) else { return nil }
+        // attributesOfItem does not follow a link in the last component.
+        func type(_ path: String) -> FileAttributeType? {
+            (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+        }
+        guard let folderType = type(prefix + folder) else { return indexedName }
+        guard folderType == .typeDirectory else { return nil }
+        guard let fileType = type(path) else { return indexedName }
+        return fileType == .typeRegular ? indexedName ?? name : nil
     }
 
     // Once delivery succeeds the receiver owns a reference, even if recording history later fails.
