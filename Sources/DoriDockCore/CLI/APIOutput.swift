@@ -18,7 +18,8 @@ enum APIOutput {
         case ThreadServiceError.invalidThread(let ref):
             code = "usage"
             message = "Invalid thread reference '\(ref)'"
-        case SettingsValidationError.unknownProfile, ThreadStoreError.missingThread:
+        case SettingsValidationError.unknownProfile, ThreadStoreError.missingThread,
+             ThreadStoreError.missingMessage:
             code = "not_found"
         case is InboundError, is OmoError:
             code = "delivery"
@@ -45,18 +46,43 @@ enum APIOutput {
     }
 
     struct Copies {
-        private let indexed: Set<Data>
+        private let store: AttachmentStore
+        /// Original names by the exact bytes of the copy's path.
+        private let indexed: [Data: String]
         private let maxSpaces: Int
         private static let closers = ")]>\"'`.,;:!?"
         private let maxClosingSuffix: Int
 
         init(paths: DockPaths, profileId: String) throws {
-            let prefix = paths.attachmentsDirectory(profileId).absoluteURL.path + "/"
-            let copies = try AttachmentStore(paths: paths, profileId: profileId).indexedPaths()
-                .filter { $0.hasPrefix(prefix) }
-            indexed = Set(copies.map { Data($0.utf8) })
+            store = try AttachmentStore(paths: paths, profileId: profileId)
+            let prefix = store.directory.path + "/"
+            let entries = try store.index().filter { $0.path.hasPrefix(prefix) }
+            let copies = entries.map(\.path)
+            indexed = Dictionary(entries.map { (Data($0.path.utf8), $0.originalName) }) { _, last in last }
             maxSpaces = copies.lazy.map { $0.filter(\.isWhitespace).count }.max() ?? 0
             maxClosingSuffix = copies.lazy.map { $0.reversed().prefix(while: Self.closers.contains).count }.max() ?? 0
+        }
+
+        var directory: String { store.directory.path }
+
+        /// `managed` needs dori-dock's own record of this copy: its index, or the message it was sent with.
+        private func file(_ path: String, exists: Bool, sentWith recorded: Set<Data>) -> [String: Any] {
+            let key = Data(path.utf8)
+            let recordedName = indexed[key] ?? (recorded.contains(key) ? (path as NSString).lastPathComponent : nil)
+            let name = recordedName.flatMap { store.holdsCopy(at: path) ? $0 : nil }
+            var fields: [String: Any] = ["path": path, "exists": exists, "managed": name != nil]
+            if let name { fields["name"] = name }
+            return fields
+        }
+
+        /// The evidence entries that name a file by its full path, with their position in `evidence`.
+        func evidenceFiles(_ evidence: [String]) -> [[String: Any]] {
+            evidence.enumerated().compactMap { index, value in
+                let url = URL(string: value).flatMap { $0.isFileURL && ["", "localhost"].contains($0.host ?? "") ? $0 : nil }
+                let path = url?.path ?? PathExpansion.expand(value, home: NSHomeDirectory())
+                guard path.hasPrefix("/") else { return nil }
+                return file(path, exists: MessageFiles.isRegularFile(path), sentWith: []).merging(["index": index]) { current, _ in current }
+            }
         }
 
         private func matches(in text: String) -> [(range: Range<String.Index>, path: String)] {
@@ -77,7 +103,7 @@ enum APIOutput {
                     for end in Array(suffix.indices) + [suffix.endIndex] {
                         let token = text[first.startIndex..<end]
                         let path = url ? String(token.dropFirst("file://".count)).removingPercentEncoding : String(token)
-                        guard let path, indexed.contains(Data(path.utf8)) else { continue }
+                        guard let path, indexed[Data(path.utf8)] != nil else { continue }
                         result.append((first.startIndex..<end, path))
                         next = j + 1
                         break spans
@@ -87,25 +113,29 @@ enum APIOutput {
             return result
         }
 
-        func segments(in text: String) -> [[String: Any]] {
+        func segments(of message: DockMessage) -> [[String: Any]] {
+            let text = message.text
+            let recorded = Set(store.recordedCopies(of: message).map { Data($0.utf8) })
             var result: [[String: Any]] = []
+            func segment(_ path: String, exists: Bool) -> [String: Any] {
+                file(path, exists: exists, sentWith: recorded).merging(["type": "file"]) { current, _ in current }
+            }
             func appendUnmanaged(_ remainder: Substring) {
                 guard !remainder.isEmpty else { return }
                 let parts = MessageFiles.segments(in: String(remainder), home: NSHomeDirectory()) { path in
-                    !indexed.contains(Data(path.utf8)) && MessageFiles.isRegularFile(path)
+                    indexed[Data(path.utf8)] == nil && MessageFiles.isRegularFile(path)
                 }
                 for part in parts {
                     switch part {
                     case .text(let value): result.append(["type": "text", "text": value])
-                    case .file(let file):
-                        result.append(["type": "file", "path": file.path, "exists": true])
+                    case .file(let file): result.append(segment(file.path, exists: true))
                     }
                 }
             }
             var start = text.startIndex
             for (range, path) in matches(in: text) {
                 appendUnmanaged(text[start..<range.lowerBound])
-                result.append(["type": "file", "path": path, "exists": FileManager.default.fileExists(atPath: path)])
+                result.append(segment(path, exists: FileManager.default.fileExists(atPath: path)))
                 start = range.upperBound
             }
             appendUnmanaged(text[start...])
@@ -117,7 +147,8 @@ enum APIOutput {
         return [
             "id": message.id, "role": message.role.rawValue, "text": message.text,
             "source": message.source.rawValue, "createdAt": timestamp(message.createdAt),
-            "laneKey": message.laneKey as Any, "evidence": message.evidence, "segments": copies.segments(in: message.text),
+            "laneKey": message.laneKey as Any, "evidence": message.evidence,
+            "evidenceFiles": copies.evidenceFiles(message.evidence), "segments": copies.segments(of: message),
         ]
     }
 }

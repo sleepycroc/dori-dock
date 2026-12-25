@@ -133,7 +133,7 @@ dori-dock --version
 dori-dock api version
 dori-dock api profiles
 dori-dock api threads --dori ID [--query Q] [--status working|waiting|done]
-dori-dock api messages --dori ID --thread REF [--limit N]
+dori-dock api messages --dori ID --thread REF [--limit N] [--before MESSAGE_ID]
 dori-dock api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]
 dori-dock api mark-seen --dori ID --thread REF
 dori-dock api watch --dori ID [--interval SECONDS]
@@ -152,6 +152,22 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   Messages have `id`, `role`, `text`, `source`, `createdAt`, `laneKey`, `evidence` and `segments`.
   Segments are `{"type":"text","text":"..."}` or `{"type":"file","path":"...","exists":true}`.
   Missing managed copies have `exists:false`; other missing paths remain text.
+  `hasMore` says whether the thread has older messages. If so, `nextBefore` is the `--before` value that
+  returns the page of messages just before this one, otherwise it is `null`. A `--before` ID that is not in
+  the thread is `not_found`.
+- In `messages`, a file has `managed:true` when it is a copy dori-dock made of an attachment, with the
+  attachment's original `name`. That needs dori-dock's own record of the copy, and the path must still hold a
+  regular file in the attachments directory, or nothing if the copy is gone. Copies from before dori-dock indexed
+  them are recorded only in the message they were sent with, so only that message reports them as managed, and not
+  when it was dictated. Any other file has `managed:false` and no `name`, even beside a copy.
+  Managed copies are always in `attachmentsDirectory`, the profile's own directory.
+  `evidenceFiles` describes the `evidence` entries that are a full path or file URL:
+  `{"index":0,"path":"...","exists":true,"managed":false}`, where `index` is the position in `evidence`.
+- `managed` is a statement about dori-dock's own records: dori-dock recorded the copy in its own store, and the
+  file is inside the real attachments directory. That store, the profile's data directory with its attachment
+  index, is trusted. Anyone who can write to it already runs as you and can read your files, so changes made to it
+  by other programs are outside the threat model. An entry that leads outside the real attachments directory is
+  still refused.
 - `send` requires text or files. Use `{attach:2}` to place the second copy inline; unused files
   follow the text in argument order. The source defaults to `text`. The result has `threadId`,
   `messageId` and the current thread `status`. Reuse the same `--message-id` UUID on retries

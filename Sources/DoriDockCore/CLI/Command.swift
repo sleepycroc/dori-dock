@@ -33,7 +33,7 @@ enum Command {
       api version
       api profiles
       api threads --dori ID [--query Q] [--status working|waiting|done]
-      api messages --dori ID --thread REF [--limit N]
+      api messages --dori ID --thread REF [--limit N] [--before MESSAGE_ID]
       api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]
       api mark-seen --dori ID --thread REF
       api watch --dori ID [--interval SECONDS]

@@ -9,6 +9,7 @@ public enum ThreadStoreError: Error, Equatable {
     case invalidRow
     case unsupportedSchema(Int32)
     case missingThread(String)
+    case missingMessage(String)
 }
 
 enum Binding {
