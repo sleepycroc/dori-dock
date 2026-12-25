@@ -11,7 +11,7 @@ public enum AttachmentKind: String, Sendable {
         }
         if type.conforms(to: .image) {
             self = .image
-        } else if type.conforms(to: .movie) || type.conforms(to: .video) || type.conforms(to: .audiovisualContent) {
+        } else if type.conforms(to: .movie) || type.conforms(to: .video) {
             self = .video
         } else {
             self = .file

@@ -3,6 +3,17 @@ import Foundation
 import XCTest
 
 final class MessageFilesTests: XCTestCase {
+    func testAudioUsesPlainFileTokensAndMoviesUseVideoTokens() {
+        for ext in ["mp3", "m4a", "wav", "aiff", "mov", "mp4"] {
+            let path = "/clip.\(ext)"
+            let parts = MessageFiles.segments(in: path, home: "/home") { $0 == path }
+            guard case .file(let file) = parts.first else { return XCTFail(path) }
+            let movie = ext == "mov" || ext == "mp4"
+            XCTAssertEqual(file.kind, movie ? .video : .file, path)
+            XCTAssertEqual(file.token, movie ? "[video1]" : "[file1]", path)
+        }
+    }
+
     func testNumberingRestartsForEachKindAndMessage() {
         for _ in 0..<2 {
             let paths = ["/a.png", "/b.mov", "/c.pdf", "/d.jpg", "/e.mp4"]
