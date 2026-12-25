@@ -70,7 +70,7 @@ public struct ThreadService: Sendable {
         }
         let journal = try messageId.map { try SendJournal(directory: directory, id: $0) }
         return try withExtendedLifetime(journal) {
-            if let messageId, let existing = try store.threadForMessage(messageId) { return existing }
+            if let journal, let existing = try store.threadForMessage(journal.id) { return existing }
             if let journal, let pending = try journal.load() {
                 if let append = pending.inbound {
                     try writer.recover(append, profileId: profile.id) { offset in
@@ -81,11 +81,11 @@ public struct ThreadService: Sendable {
             }
             let date = now()
             let thread = try threadId.map(requireThread)
-                ?? DockThread(id: messageId ?? makeId(), createdAt: date, updatedAt: date)
+                ?? DockThread(id: journal?.id ?? makeId(), createdAt: date, updatedAt: date)
             let message = try files.withCopies(attachments) { copies in
                 let body = copies.isEmpty ? text : AttachmentStore.messageText(typed: text, attachments: copies)
                 let message = DockMessage(
-                    id: messageId ?? makeId(), threadId: thread.id, role: .owner, text: body,
+                    id: journal?.id ?? makeId(), threadId: thread.id, role: .owner, text: body,
                     rawInput: rawInput ?? text, source: source, createdAt: date
                 )
                 let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)

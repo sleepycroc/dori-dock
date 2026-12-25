@@ -156,7 +156,7 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   follow the text in argument order. The source defaults to `text`. The result has `threadId`,
   `messageId` and the current thread `status`. Reuse the same `--message-id` UUID on retries
   within a profile: the original send wins, including its thread and copies. Without `--thread`
-  the supplied UUID also identifies the new thread.
+  the supplied UUID also identifies the new thread. UUIDs are case-insensitive and returned in lowercase.
 - `mark-seen` returns the updated `thread`.
 - `watch` syncs before `{"api":1,"event":"ready"}`, then on store notifications and every
   5 seconds by default. It emits `thread.changed` with `thread` for new threads and changes to

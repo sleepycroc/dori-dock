@@ -124,13 +124,14 @@ struct APICommandTests {
         #expect(try store.thread(id: "t")?.finishedAt == Date(timeIntervalSinceReferenceDate: 2))
     }
 
-    @Test func concurrentAndRepeatedSendsDeliverOneLineAndOneMessage() async throws {
+    @Test(arguments: [false, true])
+    func concurrentAndRepeatedSendsDeliverOneLineAndOneMessage(mixedCase: Bool) async throws {
         defer { cleanUp() }
-        let key = UUID().uuidString.lowercased()
+        let key = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
         let args = ["api", "send", "--dori", id, "--text", "hi", "--message-id", key]
         let client = cli
         async let first = client.run(args)
-        async let second = client.run(args)
+        async let second = client.run(args.dropLast() + [mixedCase ? key.uppercased() : key])
         let results = await [first, second]
         for result in results + [client.run(args)] {
             try #require(result.exitCode == 0, "\(result.stderr)")
@@ -144,18 +145,23 @@ struct APICommandTests {
         #expect(try store.messages(threadId: key).map(\.id) == [key])
     }
 
-    @Test func retryAfterStoreFailureRestoresDeliveredMessageWithoutRedelivery() throws {
+    @Test(arguments: [false, true])
+    func retryAfterStoreFailureRestoresDeliveredMessageWithoutRedelivery(mixedCase: Bool) throws {
         defer { cleanUp() }
         let store = try ThreadStore(profileId: id, paths: paths)
         try sql("CREATE TRIGGER fail BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'interrupted'); END;")
-        let key = UUID().uuidString
+        let key = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
         let failed = cli.run(["api", "send", "--dori", id, "--text", "original", "--message-id", key])
         try #require(failed.exitCode == 1)
         let original = try String(contentsOf: paths.inboundFile(id), encoding: .utf8)
         #expect(original.split(separator: "\n").count == 1)
         #expect(try !store.hasMessage(id: key))
         try sql("DROP TRIGGER fail")
-        _ = try api("send", "--text", "retry", "--message-id", key)
+        for _ in 0..<2 {
+            let retry = try api("send", "--text", "retry", "--message-id", mixedCase ? key.uppercased() : key)
+            #expect(retry["messageId"] as? String == key)
+            #expect(retry["threadId"] as? String == key)
+        }
         #expect(try store.messages(threadId: key).map(\.text) == ["original"])
         #expect(try String(contentsOf: paths.inboundFile(id), encoding: .utf8) == original)
     }
@@ -176,10 +182,10 @@ struct APICommandTests {
         defer { omo.remove() }
         let result = DockCLI(paths: paths, omo: omo.client).run(args)
         #expect(result.exitCode == 1)
-        #expect(try omo.arguments()?[7] == key)
+        #expect(try omo.arguments()?[7] == key.lowercased())
         try sql("DROP TRIGGER fail")
         #expect(offline.run(args).exitCode == 0)
-        #expect(try store.messages(threadId: key).map(\.id) == [key])
+        #expect(try store.messages(threadId: key.lowercased()).map(\.id) == [key.lowercased()])
     }
 
     @Test func watchSkipsPriorFinishesAndEmitsOneDoneThenSeenChange() async throws {
@@ -223,6 +229,7 @@ struct APICommandTests {
         defer { cleanUp() }
         for (args, code, exit) in [
             (["send"], "usage", 64), (["send", "--text", "{attach:1}"], "usage", 64),
+            (["send", "--text", "hello", "--message-id", "invalid"], "usage", 64),
             (["messages", "--thread", "missing"], "not_found", 1), (["watch", "--interval", "nan"], "usage", 64),
         ] {
             let result = cli.run(["api"] + args + ["--dori", id])

@@ -49,8 +49,7 @@ enum APICommand {
             }
             self = try .messages(required("--dori"), required("--thread"), limit)
         case "send":
-            let id = take("--message-id") ?? UUID().uuidString
-            guard UUID(uuidString: id) != nil else { throw UsageError(message: "Invalid --message-id UUID") }
+            let id = try SendJournal.canonicalID(take("--message-id") ?? UUID().uuidString)
             guard let source = InputSource(rawValue: take("--source") ?? "text"), source != .cli else {
                 throw UsageError(message: "Expected --source text or voice")
             }

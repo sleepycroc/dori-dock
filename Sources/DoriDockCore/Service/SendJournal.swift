@@ -15,12 +15,18 @@ final class SendJournal {
 
     private let fd: Int32
     private let receipt: URL
+    let id: String
 
-    init(directory: URL, id: String) throws {
-        guard let uuid = UUID(uuidString: id) else { throw UsageError(message: "Invalid --message-id UUID") }
+    static func canonicalID(_ value: String) throws -> String {
+        guard let uuid = UUID(uuidString: value) else { throw UsageError(message: "Invalid --message-id UUID") }
+        return uuid.uuidString.lowercased()
+    }
+
+    init(directory: URL, id value: String) throws {
+        id = try Self.canonicalID(value)
         let folder = directory.appendingPathComponent("sends", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let base = folder.appendingPathComponent(uuid.uuidString)
+        let base = folder.appendingPathComponent(id)
         receipt = base.appendingPathExtension("json")
         let descriptor = open(base.appendingPathExtension("lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
