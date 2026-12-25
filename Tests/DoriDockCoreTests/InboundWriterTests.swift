@@ -23,11 +23,14 @@ struct InboundWriterTests {
     }
 
     @Test(arguments: [
-        ("wis", "wis"), ("WYM please", "wym"), ("run wis: plan", "wis"), ("(wym)", "wym"),
+        ("wis", "wis"), ("WYM please", "wym"), ("run wis: plan", nil), ("(wym)", "wym"),
         ("wisdom", nil), ("wymm", nil), ("swis", nil), ("wis_x", nil), ("wis2", nil),
         ("wis then wym", "wym"), ("wym then wis", "wis"), ("wis wym WIS", "wis"),
+        ("wym fix the build", "wym"), ("start wym.", "wym"), ("wym!", "wym"), ("  Wis  ", "wis"),
+        ("이제 구현 시작 wym.", "wym"), ("wym 그래 그럼 그렇게 스킬 수정 ㄱㄱ", "wym"), ("wis 스킬 설명좀 해줘", "wis"),
+        ("please explain wis to me", nil), ("스킬 wym 의 역할 알려줘", nil),
     ])
-    func lastStandaloneSkillKeepsOwnerText(text: String, expected: String?) throws {
+    func firstOrLastSkillWordKeepsOwnerText(text: String, expected: String?) throws {
         let line = try InboundLine(doriId: "work", message: Self.message(text)).encoded()
         let suffix = expected.map { " skill=\($0)" } ?? ""
         #expect(line.hasSuffix("\"\(suffix)"))
