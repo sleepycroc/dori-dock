@@ -26,6 +26,8 @@ If the user volunteers implementation detail, keep it only when it constrains th
 
 ## Asking questions
 
+Never ask about implementation or technical approach. Examples: storage, how data is passed, structure, architecture, libraries, file formats. Those go under **Left to the agents**. One test decides: would the answer change what the user sees, does, or must not happen? If yes, it is a human decision, and features and behavior are always asked. If no, it belongs to the agents. Technical detail stays only when the user raised it themselves and it constrains the result (see "What to leave out").
+
 1. Fill every field from what the user already said first.
 2. Ask only about fields that are still empty or contradictory. Never re-ask what is already answered. If nothing suggests a stop point, propose `None` as the default instead of leaving the field blank.
 3. Send all open questions in ONE bundled message. Keep each question short and include a suggested default.
