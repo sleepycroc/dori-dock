@@ -22,6 +22,8 @@ final class HistoryLanding {
         let proxy: ScrollViewProxy
         /// Replaces the scroll view and its lazy stack with new ones.
         let renew: () -> Void
+        /// Updates the view as it is, which makes the lazy stack measure its content again.
+        let refresh: () -> Void
     }
 
     /// What a displayed row reports about itself.
@@ -47,6 +49,10 @@ final class HistoryLanding {
         var settling = false
         var reaimed = false
         var returned = false
+        /// How many times the landing has paged on from a row it had already paged past.
+        var retreats = 0
+        /// Whether the landing is waiting for the view to be updated.
+        var refreshing = false
     }
 
     /// Height of the scroll view's visible area.
@@ -68,6 +74,10 @@ final class HistoryLanding {
     /// How far the end of the newest row is above the bottom of the viewport, as last reported by that row.
     private var newestGap: (row: String, gap: CGFloat)?
     private var offset: CGFloat = 0
+    /// Whether the reader has just scrolled down to the end of the content, which no landing has answered yet.
+    private var arrived = false
+    /// How many landings have begun at the end of the content since one last ended at the bottom.
+    private var endLandings = 0
     private var site: Site?
     private var scheduled = false
 
@@ -76,6 +86,7 @@ final class HistoryLanding {
         goal = newest
         self.fresh = fresh
         progress = Progress()
+        arrived = false
         if identity != site.identity {
             // Nothing measured in another scroll view says anything about this one.
             identity = site.identity
@@ -112,9 +123,19 @@ final class HistoryLanding {
         advance(at: site)
     }
 
-    func scrolled(to offset: CGFloat, at site: Site) {
+    func scrolled(to offset: CGFloat, atEnd: Bool, at site: Site) {
         guard isCurrent(site) else { return }
+        // Only a move down to the end asks for the newest message. Content that shrinks under a reader who is
+        // scrolling up also leaves the view at the end, but with an offset that did not grow.
+        if goal == nil { arrived = atEnd && offset > self.offset }
         self.offset = offset
+        advance(at: site)
+    }
+
+    /// Takes the next step of a landing that waited for the view to be updated.
+    func refreshed(at site: Site) {
+        guard isCurrent(site) else { return }
+        progress.refreshing = false
         advance(at: site)
     }
 
@@ -133,7 +154,7 @@ final class HistoryLanding {
     }
 
     private func advance(at site: Site) {
-        guard goal != nil else { return }
+        guard goal != nil || arrived else { return }
         self.site = site
         guard !scheduled else { return }
         scheduled = true
@@ -145,21 +166,43 @@ final class HistoryLanding {
     }
 
     private func decide() {
-        guard let site, let goal, site.messages.last?.id == goal else { return }
+        guard let site, let newest = site.messages.last?.id else { return }
+        if goal == nil, arrived {
+            arrived = false
+            // The end of the scroll view is where the newest message belongs, but the stack can report a height
+            // that ends on older rows. A reader who scrolls to that end has asked for the newest message.
+            let settled = gap(of: newest).map { abs($0) <= 1 } ?? false
+            guard !settled, endLandings < Self.attempts else { return }
+            endLandings += 1
+            goal = newest
+            fresh = false
+            progress = Progress()
+            progress.reported = true
+            if !displayed.contains(newest) {
+                // No request can scroll past the reported end. An update of the view makes the stack measure its
+                // content again, which puts the rows beyond that end back in reach.
+                progress.refreshing = true
+                return site.refresh()
+            }
+        }
+        guard let goal, goal == newest, !progress.refreshing else { return }
         let messages = site.messages
         let lowest = lowestDisplayed(in: messages)
         if let awaited = progress.awaited {
-            // No row at all means the request overshot. Any other row means it has not been applied yet.
-            guard displayed.contains(awaited) || lowest == nil else { return repeatPage(at: site) }
+            // No row at all means the request overshot. Any other row means it has not been applied yet, unless
+            // the row the page began at is gone too: then the request moved the view elsewhere.
+            let left = progress.page.map { !displayed.contains(messages[$0.row].id) } ?? false
+            guard displayed.contains(awaited) || lowest == nil || left else { return repeatPage(at: site) }
             progress.awaited = nil
             progress.page = nil
         }
         if displayed.contains(goal) {
             // A displayed row has a measured frame, so this request is exact, but an earlier one can still overtake
             // it. The landing ends once the row itself reports its end at the bottom of the viewport.
-            let aligned = newestGap.map { $0.row == goal && abs($0.gap) <= 0.5 } ?? false
+            let aligned = gap(of: goal).map { abs($0) <= 0.5 } ?? false
             guard !aligned, progress.finals < Self.attempts else {
                 self.goal = nil
+                if aligned { endLandings = 0 }
                 return
             }
             progress.finals += 1
@@ -185,9 +228,18 @@ final class HistoryLanding {
         } else if lowest > progress.reached {
             progress.reached = lowest
             page(past: lowest, attempt: 0, at: site)
-        } else {
-            self.goal = nil
+        } else if progress.retreats < Self.attempts {
+            // A request can leave the view on a row the landing has already paged past, with the newest row out
+            // of view again. The landing pages on from there, and it never ends while that row is not displayed.
+            progress.retreats += 1
+            page(past: lowest, attempt: 0, at: site)
         }
+    }
+
+    /// How far the end of `row` is above the bottom of the viewport, if the row is displayed and has reported it.
+    private func gap(of row: String) -> CGFloat? {
+        guard displayed.contains(row), let newestGap, newestGap.row == row else { return nil }
+        return newestGap.gap
     }
 
     private func lowestDisplayed(in messages: [DockMessage]) -> Int? {
@@ -238,15 +290,28 @@ final class HistoryLanding {
     }
 }
 
+private struct HistoryScroll: Equatable {
+    let offset: CGFloat
+    /// Whether the offset shows the end of the content.
+    let atEnd: Bool
+}
+
 extension View {
-    /// Reports what a scroll view displays after each layout pass: the rows of its scroll target layout and its
-    /// vertical offset.
+    /// Reports what a scroll view displays after each layout pass: the rows of its scroll target layout, its
+    /// vertical offset, and whether that offset shows the end of its content.
     @ViewBuilder
-    func onHistoryChange(rows: @escaping ([String]) -> Void, offset: @escaping (CGFloat) -> Void) -> some View {
+    func onHistoryChange(
+        rows: @escaping ([String]) -> Void, scroll: @escaping (_ offset: CGFloat, _ atEnd: Bool) -> Void
+    ) -> some View {
         if #available(macOS 15, *) {
             // The threshold is a fraction of the row, and a row taller than the viewport only ever shows a small one.
             onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001, rows)
-                .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { _, new in offset(new) }
+                .onScrollGeometryChange(for: HistoryScroll.self) { geometry in
+                    let end = geometry.contentSize.height - geometry.containerSize.height
+                    return HistoryScroll(offset: geometry.contentOffset.y, atEnd: geometry.contentOffset.y >= end - 1)
+                } action: { _, new in
+                    scroll(new.offset, new.atEnd)
+                }
         } else {
             self
         }

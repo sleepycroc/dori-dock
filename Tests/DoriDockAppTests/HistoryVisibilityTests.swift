@@ -74,11 +74,12 @@ struct HistoryVisibilityTests {
     }
 
     enum Scenario: CaseIterable {
-        case append, scroll, resize, height, deepWidth, tallFirst, seam
+        case append, scroll, resize, height, deepWidth, tallFirst, seam, shortSwitch, returnToEnd
 
         var moves: Int {
             switch self {
-            case .append: 0
+            case .append, .shortSwitch: 0
+            case .returnToEnd: 15
             case .scroll: 40
             case .resize, .height: 3
             case .deepWidth: 28
@@ -91,6 +92,8 @@ struct HistoryVisibilityTests {
             switch self {
             case .tallFirst: 110...112
             case .seam: 300...301
+            case .shortSwitch: 12...12
+            case .returnToEnd: 98...98
             case .append, .scroll, .resize, .height, .deepWidth: 98...101
             }
         }
@@ -100,7 +103,7 @@ struct HistoryVisibilityTests {
             case .resize: CGSize(width: size.width + 100, height: size.height)
             case .height: CGSize(width: size.width, height: size.height - 16)
             case .deepWidth: CGSize(width: size.width + 5, height: size.height)
-            case .append, .scroll, .tallFirst, .seam: nil
+            case .append, .scroll, .tallFirst, .seam, .shortSwitch, .returnToEnd: nil
             }
         }
     }
@@ -127,7 +130,7 @@ struct HistoryVisibilityTests {
             let lines: Int
             switch scenario {
             case .tallFirst: lines = index == 0 ? 32 : 1
-            case .append, .scroll, .resize, .height, .deepWidth, .seam:
+            case .append, .scroll, .resize, .height, .deepWidth, .seam, .shortSwitch, .returnToEnd:
                 lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
             }
             var text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
@@ -191,6 +194,12 @@ struct HistoryVisibilityTests {
                         let resized = try await settle("resize \(target)")
                         try resized.expectSamePosition(as: state)
                     }
+                }
+                if scenario == .returnToEnd {
+                    // A scroller sets the offset directly, here to the end of the document as the scroll view reports it.
+                    scroll.contentView.scroll(to: CGPoint(x: 0, y: state.document.maxY - state.viewport.height))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    try await settle("return to end").expectBottom(messages[count - 1].id, padding: padding)
                 }
                 if scenario == .height || scenario == .deepWidth { return }
             }

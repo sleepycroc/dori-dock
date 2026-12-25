@@ -14,13 +14,16 @@ struct ConversationView: View {
     @State private var end: CGFloat?
     /// Counts the scroll views built for this thread.
     @State private var generation = 0
+    /// Counts the updates a landing has asked for, which change nothing else in the view.
+    @State private var refreshes = 0
 
     var body: some View {
         let padding: CGFloat = compact ? 12 : 20
         let newest = messages.last?.id
         let identity = HistoryLanding.Identity(thread: messages.first?.threadId, generation: generation)
         ScrollViewReader { proxy in
-            let site = HistoryLanding.Site(identity: identity, messages: messages, proxy: proxy) { generation += 1 }
+            let site = HistoryLanding.Site(identity: identity, messages: messages, proxy: proxy,
+                                           renew: { generation += 1 }, refresh: { refreshes += 1 })
             ScrollView {
                 StableWidth(end: end) {
                     LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
@@ -58,9 +61,10 @@ struct ConversationView: View {
             .onHistoryChange { rows in
                 if let newest, !rows.contains(newest) { end = nil }
                 landing.rowsDisplayed(rows, at: site)
-            } offset: { offset in
-                landing.scrolled(to: offset, at: site)
+            } scroll: { offset, atEnd in
+                landing.scrolled(to: offset, atEnd: atEnd, at: site)
             }
+            .onChange(of: refreshes) { landing.refreshed(at: site) }
             .overlay { if messages.isEmpty { emptyState } }
             .onChange(of: newest, initial: true) { previous, newest in
                 end = nil
