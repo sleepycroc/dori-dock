@@ -5,6 +5,15 @@ import DoriDockCore
 import SwiftUI
 import Testing
 
+private struct KoreanKey: Sendable {
+    let code: Int
+    let source: String
+
+    static let cases = ["com.apple.inputmethod.Korean.2SetKorean", "com.example.inputmethod.korean"].flatMap { id in
+        [kVK_Return, kVK_ANSI_KeypadEnter].map { KoreanKey(code: $0, source: id) }
+    }
+}
+
 @MainActor
 struct ComposerShortcutTests {
     private let window: NSWindow
@@ -20,6 +29,7 @@ struct ComposerShortcutTests {
         view = scroll.textView
         coordinator = Self.composer(onSubmit: { Issue.record("Unexpected send") }).makeCoordinator()
         view.delegate = coordinator
+        view.onCommandReturn = { Issue.record("Unexpected alternate send") }
         window.makeFirstResponder(view)
     }
 
@@ -80,11 +90,12 @@ struct ComposerShortcutTests {
         #expect(coordinator.parent.draft.text == "\n")
     }
 
-    @Test func returnSendsNormally() throws {
-        var sent = false
-        coordinator.parent = Self.composer(onSubmit: { sent = true })
-        view.keyDown(with: try key(kVK_Return, "\r", []))
-        #expect(sent)
+    @Test(arguments: [kVK_Return, kVK_ANSI_KeypadEnter])
+    func returnSendsNormally(code: Int) throws {
+        var sends = 0
+        coordinator.parent = Self.composer(onSubmit: { sends += 1 })
+        view.keyDown(with: try returnKey(code, []))
+        #expect(sends == 1)
         #expect(view.string.isEmpty)
     }
 
@@ -97,14 +108,73 @@ struct ComposerShortcutTests {
         #expect(sent)
     }
 
-    @Test(arguments: [NSEvent.ModifierFlags(), .shift])
-    func composingReturnDoesNotSend(flags: NSEvent.ModifierFlags) throws {
-        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+    private func compose(_ text: String, source: String, languages: [String]) throws {
+        view.keyboardSource = { _ in source }
+        view.sourceLanguages = { $0 == source ? languages : [] }
+        view.setMarkedText(text, selectedRange: NSRange(location: 1, length: 0),
                            replacementRange: view.selectedRange())
         try #require(view.hasMarkedText())
-        view.keyDown(with: try key(kVK_Return, "\r", flags))
+    }
+
+    @Test(arguments: KoreanKey.cases)
+    private func koreanReturnSendsCommittedDraftOnce(key: KoreanKey) throws {
+        var sent: [String] = []
+        coordinator.parent = Self.composer { [weak coordinator, weak view] in
+            #expect(view?.hasMarkedText() == false)
+            if let coordinator { sent.append(coordinator.parent.draft.text) }
+        }
+        try compose("한", source: key.source, languages: ["ko"])
+        view.keyDown(with: try returnKey(key.code, []))
+        #expect(sent == ["한"])
+    }
+
+    @Test(arguments: KoreanKey.cases)
+    private func koreanShiftReturnCommitsAndInsertsOneNewline(key: KoreanKey) throws {
+        try compose("한", source: key.source, languages: ["ko"])
+        view.keyDown(with: try returnKey(key.code, .shift))
         #expect(!view.hasMarkedText())
-        #expect(view.string == "한")
+        #expect(coordinator.parent.draft.text == "한\n")
+        #expect(view.string == "한\n")
+    }
+
+    @Test(arguments: KoreanKey.cases, [false, true])
+    private func koreanCommandReturnSendsCommittedDraftOnce(key: KoreanKey, equivalent: Bool) throws {
+        var sent: [String] = []
+        view.onCommandReturn = { [weak view, coordinator] in
+            #expect(view?.hasMarkedText() == false)
+            sent.append(coordinator.parent.draft.text)
+        }
+        try compose("한", source: key.source, languages: ["ko"])
+        let event = try returnKey(key.code, .command)
+        if equivalent {
+            #expect(view.performKeyEquivalent(with: event))
+        } else {
+            view.keyDown(with: event)
+        }
+        #expect(sent == ["한"])
+    }
+
+    @Test(arguments: [kVK_Return, kVK_ANSI_KeypadEnter], [NSEvent.ModifierFlags(), .shift])
+    func composingReturnDoesNotSend(code: Int, flags: NSEvent.ModifierFlags) throws {
+        try compose("あ", source: "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese", languages: ["ja"])
+        view.keyDown(with: try returnKey(code, flags))
+        #expect(!view.hasMarkedText())
+        #expect(view.string == "あ")
+    }
+
+    @Test func secondaryKoreanLanguageDoesNotTriggerSend() throws {
+        try compose("中", source: "com.example.inputmethod.multilingual", languages: ["zh-Hans", "ko"])
+        view.keyDown(with: try returnKey(kVK_Return, []))
+        #expect(!view.hasMarkedText())
+        #expect(view.string == "中")
+    }
+
+    @Test func installedAppleKoreanModeReportsKorean() {
+        let id = "com.apple.inputmethod.Korean.2SetKorean"
+        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        guard let modes = TISCreateInputSourceList(filter, true)?.takeRetainedValue(),
+              CFArrayGetCount(modes) > 0 else { return }
+        #expect(view.sourceLanguages(id).first == "ko")
     }
 
     @Test(arguments: [NSEvent.ModifierFlags.command, [.command, .capsLock, .numericPad, .function]])
