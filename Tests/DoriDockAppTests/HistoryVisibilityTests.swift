@@ -10,10 +10,15 @@ struct HistoryVisibilityTests {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
 
+    private struct Row: Equatable {
+        let id: String
+        let frame: CGRect
+    }
+
     private struct Snapshot: Equatable {
         let viewport: CGRect
         let document: CGRect
-        let rows: [CGRect]
+        let rows: [Row]
 
         var bottomGap: CGFloat { document.maxY - viewport.maxY }
 
@@ -22,28 +27,48 @@ struct HistoryVisibilityTests {
             var edge = visible.minY
             var hole: CGFloat = 0
             for row in rows {
-                hole = max(hole, row.minY - edge)
-                edge = max(edge, row.maxY)
+                hole = max(hole, row.frame.minY - edge)
+                edge = max(edge, row.frame.maxY)
             }
             return max(hole, visible.maxY - edge)
+        }
+
+        func expectBottom(_ id: String, padding: CGFloat) {
+            #expect(abs(bottomGap) <= padding)
+            #expect(rows.last?.id == id, "Newest message should be visible")
+            if let last = rows.last {
+                #expect(abs(viewport.maxY - last.frame.maxY) <= padding + 2)
+            }
+        }
+
+        func expectSamePosition(as original: Snapshot) throws {
+            let before = try #require(original.rows.first)
+            let after = try #require(rows.first)
+            #expect(after.id == before.id)
+            let delta = (after.frame.minY - viewport.minY) - (before.frame.minY - original.viewport.minY)
+            #expect(abs(delta) <= 2, "Reading position shifted despite unchanged line wrapping")
         }
     }
 
     private func snapshot(_ scroll: NSScrollView, document: NSView) -> Snapshot {
         let viewport = scroll.documentVisibleRect
-        let rows = descendants(of: document).compactMap { view -> CGRect? in
+        let rows = descendants(of: document).compactMap { view -> Row? in
             guard let field = view as? NSTextField, !field.isHiddenOrHasHiddenAncestor,
-                  field.stringValue.hasPrefix("Update ") else { return nil }
+                  field.stringValue.hasPrefix("Update "),
+                  let id = field.stringValue.dropFirst("Update ".count).split(separator: " ", maxSplits: 1).first
+            else { return nil }
             // The owner bubble adds 8 points above and below the text, then a timestamp and spacing.
             var row = field.convert(field.bounds, to: document).insetBy(dx: 0, dy: -8)
             row.size.height += 16
-            return row.intersects(viewport) ? row : nil
-        }.sorted { $0.minY < $1.minY }
+            return row.intersects(viewport) ? Row(id: String(id), frame: row) : nil
+        }.sorted { $0.frame.minY < $1.frame.minY }
         return Snapshot(viewport: viewport, document: document.bounds, rows: rows)
     }
 
-    @Test(.serialized, arguments: [false, true], [false, true])
-    func historyFillsViewportOnOpenScrollAppendAndSwitch(compact: Bool, scrollUp: Bool) async throws {
+    enum Scenario: CaseIterable { case append, scroll, resize, tallFirst }
+
+    @Test(.serialized, arguments: [false, true], Scenario.allCases)
+    func historyFillsViewportOnOpenScrollAppendAndSwitch(compact: Bool, scenario: Scenario) async throws {
         _ = NSApplication.shared
         let size = compact ? CGSize(width: 380, height: 393) : CGSize(width: 720, height: 446)
         let frame = CGRect(origin: CGPoint(x: -30000, y: -30000), size: size)
@@ -59,9 +84,15 @@ struct HistoryVisibilityTests {
             window.contentView = nil
         }
         host.layoutSubtreeIfNeeded()
-        let messages = (0..<101).map { index in
-            let lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
-            let text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
+        let counts = scenario == .tallFirst ? 110...112 : 98...101
+        let messages = (0..<counts.upperBound).map { index in
+            let lines: Int
+            switch scenario {
+            case .tallFirst: lines = index == 0 ? 32 : 1
+            case .append, .scroll, .resize: lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
+            }
+            var text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
+            if scenario == .tallFirst { text.removeLast() }
             return DockMessage(id: "\(index)", threadId: "thread", role: .owner,
                                text: text, source: .text, createdAt: .now)
         }
@@ -89,18 +120,18 @@ struct HistoryVisibilityTests {
             #expect(hole <= spacing + 2, "Missing history: \(label)")
             return previous
         }
-        for count in 98...101 {
+        for count in counts {
             // Sending clears a multiline draft, expanding the viewport in the same update.
-            if count == 99 {
+            if count == counts.lowerBound + 1 {
                 window.setContentSize(CGSize(width: size.width, height: compact ? 441 : 558))
             }
             let items = Array(messages.prefix(count))
             host.rootView = ConversationView(profile: profile, messages: items, compact: compact)
             var state = try await settle("\(count) messages")
-            #expect(abs(state.bottomGap) <= padding)
-            if scrollUp && count == 98 {
+            state.expectBottom(messages[count - 1].id, padding: padding)
+            if (scenario == .scroll || scenario == .resize) && count == 98 {
                 let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
-                for step in 1...10 {
+                for step in 1...(scenario == .resize ? 3 : 10) {
                     scroll.contentView.scroll(to: CGPoint(x: 0, y: state.viewport.minY - 120))
                     scroll.reflectScrolledClipView(scroll.contentView)
                     let next = try await settle("scroll \(step)")
@@ -108,14 +139,22 @@ struct HistoryVisibilityTests {
                     #expect(next.bottomGap > state.bottomGap, "Snapped back on scroll \(step)")
                     state = next
                 }
+                if scenario == .resize {
+                    for width in [size.width + 100, size.width] {
+                        window.setContentSize(CGSize(width: width, height: size.height))
+                        let resized = try await settle("width \(width)")
+                        try resized.expectSamePosition(as: state)
+                    }
+                }
             }
         }
-        let other = messages.prefix(98).map { message in
+        let other = messages.prefix(counts.lowerBound).map { message in
             DockMessage(id: "other-\(message.id)", threadId: "other", role: .owner,
-                        text: message.text, source: .text, createdAt: message.createdAt)
+                        text: message.text.replacingOccurrences(of: "**Update** ", with: "**Update** other-"),
+                        source: .text, createdAt: message.createdAt)
         }
         host.rootView = ConversationView(profile: profile, messages: other, compact: compact)
         let switched = try await settle("thread switch")
-        #expect(abs(switched.bottomGap) <= padding)
+        switched.expectBottom(try #require(other.last).id, padding: padding)
     }
 }

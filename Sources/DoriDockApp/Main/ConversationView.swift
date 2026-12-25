@@ -11,16 +11,18 @@ struct ConversationView: View {
 
     private struct Viewport: Equatable {
         let size: CGSize
-        let atBottom: Bool
+        let gap: CGFloat
     }
 
     @State private var previousViewport: Viewport?
-    @State private var pinnedSize: CGSize = .zero
+    @State private var anchorSize: CGSize = .zero
+    @State private var tailHeight: CGFloat = 0
+    @State private var resizeAnchor: UnitPoint = .bottom
 
-    // Realize several screens as one scroll target. A short bubble with its timestamp
-    // and spacing costs about four lines, so even a terse thread needs at most 25 rows.
+    // A short bubble with its timestamp and spacing costs about four lines.
+    // Keep several screens together without laying out more than 40 rows eagerly.
     private var recentStart: Int {
-        var remainingLines = 100
+        var remainingLines = 160
         for index in messages.indices.reversed() {
             remainingLines -= 4
             if remainingLines > 0 {
@@ -44,38 +46,56 @@ struct ConversationView: View {
         let start = recentStart
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: spacing) {
-                    ForEach(messages[..<start]) { message in row(message) }
+                VStack(spacing: spacing) {
+                    if start > 0 {
+                        LazyVStack(spacing: spacing) {
+                            ForEach(messages[..<start]) { message in row(message) }
+                        }
+                    }
+                    // The target must contribute its measured height, not a lazy estimate.
                     VStack(spacing: spacing) {
                         ForEach(messages[start...]) { message in row(message) }
                     }
                     .padding(.bottom, padding)
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.size.height
+                    } action: { height in
+                        tailHeight = height
+                    }
                     .id(Target.bottom)
                 }
                 .padding([.horizontal, .top], padding)
                 .onGeometryChange(for: Viewport.self) { geometry in
                     let bounds = geometry.bounds(of: .scrollView) ?? .zero
-                    return Viewport(size: bounds.size, atBottom: bounds.maxY >= geometry.size.height - 1)
+                    return Viewport(size: bounds.size, gap: geometry.size.height - bounds.maxY)
                 } action: { viewport in
-                    // Lazy estimates change while scrolling. Only a resize can request a new pin.
+                    // Only a viewport resize, never a change in lazy estimates, can move the reader.
                     defer { previousViewport = viewport }
-                    if let previousViewport, previousViewport.size != viewport.size,
-                       previousViewport.atBottom || previousViewport.size.height == 0 {
-                        pinnedSize = viewport.size
+                    guard let previousViewport, previousViewport.size != viewport.size else { return }
+                    if previousViewport.gap <= 1 || previousViewport.size.height == 0 {
+                        resizeAnchor = .bottom
+                    } else if previousViewport.size.width != viewport.size.width,
+                              tailHeight >= previousViewport.size.height + previousViewport.gap {
+                        // Align the same point in the target and viewport as before reflow.
+                        let y = 1 - previousViewport.gap / (tailHeight - previousViewport.size.height)
+                        resizeAnchor = UnitPoint(x: 0.5, y: y)
+                    } else {
+                        return
                     }
+                    anchorSize = viewport.size
                 }
             }
             // A different thread or wrapping width invalidates estimated row heights.
             .id(messages.first?.threadId)
-            .id(pinnedSize.width)
+            .id(anchorSize.width)
             .overlay {
                 if messages.isEmpty { emptyState }
             }
             .onChange(of: messages.last?.id, initial: true) { _, id in
                 if id != nil { proxy.scrollTo(Target.bottom, anchor: .bottom) }
             }
-            .onChange(of: pinnedSize) {
-                proxy.scrollTo(Target.bottom, anchor: .bottom)
+            .onChange(of: anchorSize) {
+                proxy.scrollTo(Target.bottom, anchor: resizeAnchor)
             }
         }
     }
