@@ -70,12 +70,17 @@ enum APIOutput {
             let components = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
             guard components.count == 2, UUID(uuidString: String(components[0])) != nil,
                   !["", ".", ".."].contains(String(components[1])) else { return false }
-            // Longest-path probing must not turn prose after a missing inline token into its name.
-            if !inline, message.role == .owner,
-               message.text.split(whereSeparator: \.isNewline).contains(where: { $0 == path }) { return true }
-            if let last = path.last, !MessageFiles.punctuation.contains(last),
-               !components[1].contains(where: \.isWhitespace) { return true }
-            return ["<", "\"", "'", "`"].contains { message.text.contains($0 + path + ($0 == "<" ? ">" : $0)) }
+            if ["<", "\"", "'", "`"].contains(where: { message.text.contains($0 + path + ($0 == "<" ? ">" : $0)) }) {
+                return true
+            }
+            guard let last = path.last, !MessageFiles.punctuation.contains(last) else { return false }
+            // MessageFiles tries the longest candidate first. Keep spaces in the stem,
+            // but let it back up past prose following an extension. Inline names with
+            // spaces are always wrapped by AttachmentStore.
+            let filename = components[1]
+            if inline && filename.contains(where: \.isWhitespace) { return false }
+            guard let dot = filename.lastIndex(of: ".") else { return true }
+            return !filename[dot...].contains(where: \.isWhitespace)
         }
         let segments = parts.map { part -> [String: Any] in
             switch part {

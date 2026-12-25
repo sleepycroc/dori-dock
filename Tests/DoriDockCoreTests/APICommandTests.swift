@@ -93,26 +93,29 @@ struct APICommandTests {
         #expect(updated.compactMap { $0["path"] as? String } == copies)
     }
 
-    @Test func managedCopyWinsOverTrailingProseAndPunctuation() throws {
+    @Test(arguments: ["photo.png", "project plan.pdf"])
+    func managedCopyWinsOverTrailingProseAndPunctuation(filename: String) throws {
         defer { cleanUp() }
-        let photo = home.appendingPathComponent("photo.png")
-        try Data([1]).write(to: photo)
-        let sent = try api("send", "--text", "{attach:1} is ready", "--attach", photo.path)
+        let source = home.appendingPathComponent(filename)
+        try Data([1]).write(to: source)
+        let sent = try api("send", "--text", "{attach:1} is ready", "--attach", source.path)
         let target = try #require(sent["threadId"] as? String)
         let directory = paths.attachmentsDirectory(id)
         let folder = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path).first)
-        let path = directory.appendingPathComponent(folder).appendingPathComponent("photo.png").path
+        let path = directory.appendingPathComponent(folder).appendingPathComponent(filename).path
         let service = try ThreadService(profile: profile, paths: paths)
+        try service.reply(threadId: target, text: path)
+        try service.reply(threadId: target, text: "\(path) is ready")
         try service.reply(threadId: target, text: "See \(path).")
         for exists in [true, false] {
             if !exists { try FileManager.default.removeItem(atPath: path) }
-            let result = try api("messages", "--thread", target)
-            let messages = try #require(result["messages"] as? [Object])
+            let messages = try #require(try api("messages", "--thread", target)["messages"] as? [Object])
+            try #require(messages.count == 4)
             let file: Object = ["type": "file", "path": path, "exists": exists]
-            #expect(messages.first?["segments"] as? NSArray == [file, ["type": "text", "text": " is ready"]] as NSArray)
-            #expect(messages.last?["segments"] as? NSArray == [
-                ["type": "text", "text": "See "], file, ["type": "text", "text": "."],
-            ] as NSArray)
+            let ready = [file, ["type": "text", "text": " is ready"]] as NSArray
+            let punctuated = [["type": "text", "text": "See "], file, ["type": "text", "text": "."]] as NSArray
+            let expected: [NSArray] = [ready, [file] as NSArray, ready, punctuated]
+            #expect(messages.compactMap { $0["segments"] as? NSArray } == expected)
         }
     }
 
