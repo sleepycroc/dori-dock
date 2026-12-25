@@ -7,23 +7,53 @@ struct ConversationView: View {
     let messages: [DockMessage]
     var compact = false
 
+    private enum Target { case bottom }
+
+    private struct ScrollLayout: Equatable {
+        let content: CGSize
+        let viewport: CGSize
+        let atBottom: Bool
+    }
+
+    @State private var previousLayout: ScrollLayout?
+
+    private func row(_ message: DockMessage) -> some View {
+        MessageRow(profile: profile, message: message, compact: compact).equatable()
+    }
+
     var body: some View {
+        let spacing: CGFloat = compact ? 10 : 14
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: compact ? 10 : 14) {
-                    ForEach(messages) { message in
-                        MessageRow(profile: profile, message: message, compact: compact)
-                            .equatable()
-                            .id(message.id)
+                // A lazy scroll target can reach the bottom before any visible row is realized.
+                VStack(spacing: spacing) {
+                    if messages.count > 1 {
+                        LazyVStack(spacing: spacing) {
+                            ForEach(messages.dropLast()) { message in row(message) }
+                        }
                     }
+                    if let last = messages.last { row(last).id(last.id) }
                 }
                 .padding(compact ? 12 : 20)
+                .id(Target.bottom)
+                .onGeometryChange(for: ScrollLayout.self) { geometry in
+                    let bounds = geometry.bounds(of: .scrollView) ?? .zero
+                    return ScrollLayout(content: geometry.size, viewport: bounds.size,
+                                        atBottom: bounds.maxY >= geometry.size.height - 1)
+                } action: { layout in
+                    // Follow size corrections only if the reader was already at the bottom.
+                    defer { previousLayout = layout }
+                    if let previousLayout, previousLayout.atBottom, !layout.atBottom,
+                       previousLayout.content != layout.content || previousLayout.viewport != layout.viewport {
+                        proxy.scrollTo(Target.bottom, anchor: .bottom)
+                    }
+                }
             }
             .overlay {
                 if messages.isEmpty { emptyState }
             }
             .onChange(of: messages.last?.id, initial: true) { _, id in
-                if let id { proxy.scrollTo(id, anchor: .bottom) }
+                if id != nil { proxy.scrollTo(Target.bottom, anchor: .bottom) }
             }
         }
     }
