@@ -15,6 +15,9 @@ Check for `.dori/wis/<slug>.md` in the project first.
 
 - If it exists, its **Goal**, **Must not happen**, **Stop points**, and **Current focus** are binding.
 - If none exists, plan the work yourself. Never ask about agent-side choices (how to implement, which tools or skills); decide them yourself and record them in the run notes. Never decide human decisions (the goal, what must not happen, how the user will check the result, direction or focus, and irreversible or paid steps): ask for the open ones in ONE bundled question (`dori report <key> --kind question`, see section 5) with a recommended default for each item. Defaults are suggestions only: never apply them without the user's reply. While the question is open, hold only the steps that depend on it and keep independent work moving (section 5).
+- Never add a user-visible behavior silently. If the work needs a feature or behavior that the wis document (or the request) does not cover:
+  - **Large** (a new screen, a new button, or a change to how something already works): hold only that part and ask the user through `dori report <key> --kind question`, and keep the rest moving (section 5).
+  - **Small** (an obvious completion without which the result would feel broken, for example renumbering tokens after a delete): do the most natural thing, and list it in the end report under its own heading.
 
 ## 2. Choose omo skills
 
@@ -90,6 +93,7 @@ Deliver the final report in this exact order (via `dori report <key> --kind done
 1. **Result**: what was completed.
 2. **Evidence**: PR and merge links, test/CI results, and artifacts.
 3. **Parked items and unanswered questions**: anything still waiting or deferred.
-4. **Try this yourself**: a checklist built from the wis "How the user will check the result" field (or from the success criteria if there is no wis document), where each line states what to open, what to do, and what should happen.
+4. **Behaviors the agents decided**: small user-visible behaviors added without being asked (section 1), for the user to confirm.
+5. **Try this yourself**: a checklist built from the wis "How the user will check the result" field (or from the success criteria if there is no wis document), where each line states what to open, what to do, and what should happen.
 
 After the `done` report, claim done as the lane brief footer says. The end report itself is not the claim.
