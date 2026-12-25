@@ -11,6 +11,11 @@ enum ComposerPasteboard {
            !urls.isEmpty {
             return urls.map(PendingAttachment.file)
         }
+        // A copied text selection can also include an image of the selection.
+        if board.availableType(from: [.string]) != nil,
+           let text = board.string(forType: .string), !text.isEmpty {
+            return []
+        }
         if let png = board.data(forType: .png) { return [.image(png)] }
         guard let type = board.types?.first(where: { UTType($0.rawValue)?.conforms(to: .image) == true }),
               let data = board.data(forType: type),

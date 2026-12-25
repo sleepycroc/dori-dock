@@ -188,7 +188,7 @@ final class ComposerNSTextView: NSTextView {
     private var pendingFocus = false
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        [.fileURL, .png, .tiff] + super.readablePasteboardTypes
+        [.fileURL] + super.readablePasteboardTypes + [.png, .tiff]
     }
 
     override func paste(_ sender: Any?) {
@@ -202,14 +202,11 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let board = sender.draggingPasteboard
-        if isEditable, board.availableType(from: [.fileURL]) != nil {
-            let items = ComposerPasteboard.attachments(from: board)
-            guard !items.isEmpty else { return false }
-            onAttach?(items)
-            return true
-        }
-        return super.performDragOperation(sender)
+        guard isEditable else { return false }
+        let items = ComposerPasteboard.attachments(from: sender.draggingPasteboard)
+        guard !items.isEmpty else { return super.performDragOperation(sender) }
+        onAttach?(items)
+        return true
     }
 
     /// Command-Return arrives as a key equivalent, before the text system sees it.
