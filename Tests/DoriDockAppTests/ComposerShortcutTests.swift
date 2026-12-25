@@ -1,0 +1,142 @@
+import AppKit
+import Carbon.HIToolbox
+@testable import DoriDockApp
+import DoriDockCore
+import SwiftUI
+import Testing
+
+@MainActor
+struct ComposerShortcutTests {
+    private let window: NSWindow
+    private let view: ComposerNSTextView
+    private let coordinator: ComposerTextView.Coordinator
+
+    init() {
+        _ = NSApplication.shared
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 80),
+                          styleMask: .borderless, backing: .buffered, defer: true)
+        let scroll = ComposerScrollView()
+        window.contentView = scroll
+        view = scroll.textView
+        coordinator = Self.composer(onSubmit: { Issue.record("Unexpected send") }).makeCoordinator()
+        view.delegate = coordinator
+        window.makeFirstResponder(view)
+    }
+
+    private static func composer(onSubmit: @escaping () -> Void) -> ComposerTextView {
+        var draft = MessageDraft()
+        return ComposerTextView(
+            draft: Binding(get: { draft }, set: { draft = $0 }), focused: .constant(false),
+            editor: ComposerEditor(), maxLines: 4, enabled: true,
+            onSubmit: onSubmit, onAlternateSubmit: { Issue.record("Unexpected alternate send") },
+            onError: { Issue.record(Comment(rawValue: $0)) }, onExpand: { _ in }
+        )
+    }
+
+    private func key(_ code: Int, _ characters: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                     timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                                     charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)))
+    }
+
+    @Test func commandZUndoesAndShiftCommandZRedoesText() throws {
+        view.insertText("hello", replacementRange: view.selectedRange())
+        let undo = try key(kVK_ANSI_Z, "ㅋ", .command)
+        let redo = try key(kVK_ANSI_Z, "ㅋ", [.command, .shift])
+        #expect(view.performKeyEquivalent(with: undo))
+        #expect(coordinator.parent.draft.text == "")
+        #expect(view.performKeyEquivalent(with: redo))
+        #expect(coordinator.parent.draft.text == "hello")
+    }
+
+    @Test(arguments: ["", "replacement"])
+    func menuHistoryRestoresAndRemovesToken(replacement: String) throws {
+        let item = PendingAttachment.file(FileManager.default.temporaryDirectory.appendingPathComponent("file.txt"))
+        view.insertAttachments([item])
+        view.editHistory.removeAllActions()
+        view.selectAll(nil)
+        if replacement.isEmpty {
+            view.deleteBackward(nil)
+        } else {
+            view.insertText(replacement, replacementRange: view.selectedRange())
+        }
+        #expect(coordinator.parent.draft.attachments.isEmpty)
+        try #require(view.tryToPerform(NSSelectorFromString("undo:"), with: nil))
+        #expect(coordinator.parent.draft.text == MessageDraft.marker)
+        #expect(coordinator.parent.draft.attachments == [item])
+        try #require(view.tryToPerform(NSSelectorFromString("redo:"), with: nil))
+        #expect(coordinator.parent.draft.text == replacement)
+        #expect(coordinator.parent.draft.attachments.isEmpty)
+    }
+
+    @Test func shiftReturnInsertsNewlineWithoutSending() throws {
+        view.keyDown(with: try key(kVK_Return, "\r", .shift))
+        #expect(coordinator.parent.draft.text == "\n")
+    }
+
+    @Test func returnSendsNormally() throws {
+        var sent = false
+        coordinator.parent = Self.composer(onSubmit: { sent = true })
+        view.keyDown(with: try key(kVK_Return, "\r", []))
+        #expect(sent)
+        #expect(view.string.isEmpty)
+    }
+
+    @Test func commandReturnUsesAlternateSend() throws {
+        var sent = false
+        view.onCommandReturn = { sent = true }
+        let event = try key(kVK_Return, "\r", .command)
+        #expect(view.performKeyEquivalent(with: event))
+        #expect(sent)
+    }
+
+    @Test(arguments: [NSEvent.ModifierFlags(), .shift])
+    func composingReturnDoesNotSend(flags: NSEvent.ModifierFlags) throws {
+        view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: view.selectedRange())
+        try #require(view.hasMarkedText())
+        view.keyDown(with: try key(kVK_Return, "\r", flags))
+        #expect(!view.hasMarkedText())
+        #expect(view.string == "한")
+    }
+
+    @Test func editingShortcutsRespectInputSourceAndComposition() throws {
+        let cases: [(Int, String, ComposerShortcut)] = [
+            (kVK_ANSI_X, "ㅌ", .cut), (kVK_ANSI_C, "ㅊ", .copy),
+            (kVK_ANSI_V, "ㅍ", .paste), (kVK_ANSI_A, "ㅁ", .selectAll),
+            (kVK_ANSI_Y, "z", .undo), (kVK_Return, "\r", .alternateSubmit)
+        ]
+        for (code, character, action) in cases {
+            let event = try key(code, character, .command)
+            #expect(ComposerShortcut.match(event, composing: false) == action)
+            #expect(ComposerShortcut.match(event, composing: true) == nil)
+        }
+    }
+
+    @Test(arguments: [NSEvent.ModifierFlags.option, .command])
+    func navigationAndDeletionStayNative(flags: NSEvent.ModifierFlags) throws {
+        for code in [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Delete] {
+            let event = try key(code, "", flags)
+            #expect(ComposerShortcut.match(event, composing: false) == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func loadingClearedDraftDisablesBothMenuActions(undoBeforeClearing: Bool) {
+        let undo = NSMenuItem(title: "Undo", action: NSSelectorFromString("undo:"), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: NSSelectorFromString("redo:"), keyEquivalent: "Z")
+        view.insertText("first", replacementRange: view.selectedRange())
+        #expect(view.validateMenuItem(undo))
+        #expect(!view.validateMenuItem(redo))
+        if undoBeforeClearing {
+            view.undo(nil)
+            #expect(view.validateMenuItem(redo))
+        }
+        coordinator.load(MessageDraft(), into: view)
+        #expect(!view.validateMenuItem(undo))
+        #expect(!view.validateMenuItem(redo))
+        view.undo(nil)
+        view.redo(nil)
+        #expect(view.string.isEmpty)
+    }
+}

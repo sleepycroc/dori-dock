@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 import DoriDockCore
 import SwiftUI
 
@@ -99,7 +98,11 @@ struct ComposerTextView: NSViewRepresentable {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
                 // Return while an input method is composing belongs to the input method.
-                if !textView.hasMarkedText() { parent.onSubmit() }
+                if textView.hasMarkedText() {
+                    textView.unmarkText()
+                } else if let view = textView as? ComposerNSTextView, !view.handlingComposition {
+                    parent.onSubmit()
+                }
                 return true
             case #selector(NSResponder.insertTab(_:)):
                 textView.window?.selectNextKeyView(nil)
@@ -226,6 +229,7 @@ final class ComposerNSTextView: NSTextView {
     var onError: ((String) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
+    private(set) var handlingComposition = false
     private var pendingFocus = false
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -242,16 +246,15 @@ final class ComposerNSTextView: NSTextView {
         return insertAttachments(from: sender.draggingPasteboard) || super.performDragOperation(sender)
     }
 
-    /// Command-Return arrives as a key equivalent, before the text system sees it.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let returnKeys: Set<UInt16> = [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)]
-        guard returnKeys.contains(event.keyCode),
-              event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-              window?.firstResponder === self, isEditable, !hasMarkedText() else {
-            return super.performKeyEquivalent(with: event)
+    override func keyDown(with event: NSEvent) {
+        // The input method may unmark text before it forwards insertNewline:.
+        handlingComposition = hasMarkedText()
+        defer { handlingComposition = false }
+        if isEditable, ComposerShortcut.match(event, composing: handlingComposition) == .newline {
+            insertNewlineIgnoringFieldEditor(nil)
+        } else {
+            super.keyDown(with: event)
         }
-        onCommandReturn?()
-        return true
     }
 
     func requestFocus() {
