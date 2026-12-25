@@ -61,10 +61,9 @@ Open **Settings** (Command-Comma), click **Add profile…**, and add one profile
 | State directory override | Only if that Dori runs with `DORI_STATE_DIR`. Otherwise its config's `stateDir` is used, else `~/.dori/state`. |
 | Runtime | `herdr` or `hc`, where its lead session runs. |
 | Lead session ID | The lead's herdr pane or hc terminal id, shown in the lead instructions. |
-| Delivery | **Inbound file the lead watches** (default, works with any agent harness that can monitor a command) or **omo thread send** (delivers straight into an omo lead session). |
+| Delivery | **Inbound file the lead watches** (default, works with any agent harness that can monitor a command) or **omo thread send**. With omo, messages reach Dori immediately, steering the running turn or starting a new one when idle. |
 | omo thread | Shown for **omo thread send**. The lead's thread value from `omo thread list`; click **Choose…** to pick from omo's threads. |
 | omo environment | Shown for **omo thread send** (optional). Space-separated `KEY=value` pairs (for example `OMO_GPT_ACCOUNT=personal`) passed to `omo` when sending and when **Choose…** lists threads, for a lead running under a different omo account; leave empty to pass no extra variables. |
-| Send mode | Shown for **omo thread send**. The default mode for each message. **Steer** reaches Dori now, even in the middle of a task (into the running turn, or as a new turn when idle). **Follow-up** waits until Dori finishes its current task, then starts. |
 
 The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot start with a hyphen. Paths must be absolute (`~` is allowed). Two profiles cannot share a config file or a state directory, because one config holds one set of hooks.
 
@@ -87,12 +86,11 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 ## Use
 
 - **Floating panel.** A small pill shows the current Dori, its latest answer, how many jobs are running, and a green mark when one finished. It stays above other windows and does not activate dori-dock.
-- **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return to send, or use the microphone. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
+- **Chat from the panel.** Click the pill to open a compact chat on the latest thread. Type and press Return or Command-Return to send, or use the microphone. The list button shows your history with search and, with several Doris, a switcher; the pencil starts a new thread; the window button opens the thread in the main window; Esc or the arrow collapses the panel.
 - **Talk.** Press Option-Space for a hands-free conversation, or turn off automatic sending to review each dictation first. Starting from the pill creates a new thread; starting from an open panel chat continues that thread. Say "details" to open the thread in the main window.
 - **Main window.** Switch Dori from the menu at the top of the sidebar, search threads, and pick one from **In progress** or **Done**. The conversation shows your messages, Dori's replies, lane reports and evidence links. Type or dictate at the bottom and press Return to send; dictated text waits in the field so you can check or edit it first. Command-N starts a new thread.
-- **Message shortcuts.** In either chat, Return sends and Shift-Return adds a line. With Korean input, Return, Shift-Return and Command-Return finish the current syllable first, so you only press once. With other input methods, Return and Shift-Return confirm an active composition without sending or adding a line. Keypad Enter works like Return.
+- **Message shortcuts.** In either chat, Return and Command-Return send the message. Shift-Return adds a line. With Korean input, Return, Shift-Return and Command-Return finish the current syllable first, so you only press once. With other input methods, Return and Shift-Return confirm an active composition without sending or adding a line. Keypad Enter works like Return.
 - **Files.** In either chat, use the paperclip, drop files onto the composer, or paste files or an image. Each file inserts a token such as `[image1]`, `[video1]` or `[file1]` at the cursor, replacing any selection. Delete a token like a single character to remove the attachment. On send, dori-dock copies the files to `~/.dori-dock/<id>/attachments` and replaces each token in place with its copy’s full path. In the message field and in chat, hover over an image or video token to preview it, click the preview to enlarge it, or click any token to open the file in its default app. Videos never autoplay.
-- **Send mode.** For profiles using **omo thread send**, a small menu next to the message field in both the main window and the panel chat lets you pick **Steer** or **Follow-up** for the current message only, then resets to your profile's default after sending (the icon is highlighted while overridden, and the menu also lets you save the chosen mode as the new default). Press Return to send with the chosen mode, or Command-Return to send once with the other mode. Voice messages use the profile's default. Inbound-file profiles have no send mode, so the menu is hidden and Command-Return sends like Return.
 - **Speech language.** The default is Korean (`ko-KR`). Change **Speech locale** under **Settings > Preferences** and click **Save locale**. Server recognition receives the language code; server output uses the configured model and voice.
 
 ## Voice conversation
@@ -118,7 +116,7 @@ Enter the **Base URL** (for example, `http://127.0.0.1:8000/v1`, without the end
 dori-dock reply --dori ID --thread REF --text T [--key K]
 dori-dock done --dori ID --thread REF [--text T] [--key K]
 dori-dock rename --dori ID --thread REF --title T
-dori-dock send --dori ID [--thread REF] --text T [--mode steer|follow-up]
+dori-dock send --dori ID [--thread REF] --text T
 dori-dock history --dori ID --thread REF [--limit N]
 dori-dock hooks --dori ID [--write]
 dori-dock instructions --dori ID
@@ -127,7 +125,7 @@ dori-dock --help
 dori-dock --version
 ```
 
-`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--mode` overrides the profile's send mode and only works for profiles that use `omo thread send` (otherwise it exits with code 64). `--thread none` (a lane with no thread) is skipped with a note and exits 0. `history` prints the latest `N` messages of a thread (default 50), oldest first, one per line as `<ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]`; it is read-only and works with both deliveries. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
+`REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--thread none` (a lane with no thread) is skipped with a note and exits 0. `history` prints the latest `N` messages of a thread (default 50), oldest first, one per line as `<ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]`; it is read-only and works with both deliveries. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
 
 ## Agent skills
 
