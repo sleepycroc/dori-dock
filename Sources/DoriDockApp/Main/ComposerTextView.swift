@@ -81,8 +81,8 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? ComposerNSTextView else { return }
             var draft = parent.draft
-            textView.readEdit(into: &draft)
             lastText = textView.string
+            textView.readEdit(lastText, into: &draft)
             lastAttachments = draft.attachments
             parent.draft = draft
             textView.enclosingScrollView?.invalidateIntrinsicContentSize()
@@ -136,6 +136,7 @@ final class ComposerScrollView: NSScrollView {
         container.lineFragmentPadding = 0
         layoutManager.addTextContainer(container)
         textView = ComposerNSTextView(frame: .zero, textContainer: container)
+        storage.delegate = textView.edits
         super.init(frame: .zero)
 
         textView.isRichText = false
@@ -190,6 +191,7 @@ final class ComposerScrollView: NSScrollView {
 }
 
 final class ComposerNSTextView: NSTextView {
+    let edits = ComposerEdits()
     let preview = ComposerPreview()
     private var tokenTracking: NSTrackingArea?
 
@@ -232,13 +234,7 @@ final class ComposerNSTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
-        guard !insertAttachments(from: .general) else { return }
-        if let text = NSPasteboard.general.string(forType: .string), text.contains(MessageDraft.marker) {
-            let plain = text.replacingOccurrences(of: MessageDraft.marker, with: "")
-            if !plain.isEmpty { insertText(plain, replacementRange: selectedRange()) }
-        } else {
-            super.paste(sender)
-        }
+        if !insertAttachments(from: .general) { super.paste(sender) }
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

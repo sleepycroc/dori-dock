@@ -148,6 +148,23 @@ struct ConversationTests {
         #expect(draft.attachments == [last])
     }
 
+    @Test func ordinaryEditsSkipTokenResolutionButDeletionAndUndoResolveAgain() {
+        let item = PendingAttachment.image(Data([7]))
+        var draft = MessageDraft()
+        draft.reconcile("🙂\u{FFFC}", editedRange: NSRange(location: 0, length: 3)) { _ in item }
+        #expect(draft.attachments == [item])
+        draft.reconcile("a\u{FFFC}", editedRange: NSRange(location: 0, length: 1)) { _ in
+            Issue.record("An ordinary text edit re-read an untouched token")
+            return item
+        }
+        #expect(draft.text == "a\u{FFFC}")
+        #expect(draft.attachments == [item])
+        draft.reconcile("a", editedRange: NSRange(location: 1, length: 0)) { _ in nil }
+        #expect(draft.attachments.isEmpty)
+        draft.reconcile("a\u{FFFC}", editedRange: NSRange(location: 1, length: 1)) { _ in item }
+        #expect(draft.attachments == [item])
+    }
+
     @Test func inlineTokenAloneSubmitsUntilDeleted() {
         var draft = MessageDraft()
         let item = PendingAttachment.image(Data([3]))

@@ -24,8 +24,13 @@ public struct MessageDraft: Sendable {
     public static let marker = "\u{FFFC}"
 
     /// TextKit offsets are UTF-16. Resolve each surviving object, not a prefix of the previous list.
-    public mutating func reconcile(_ value: String, attachmentAt: (Int) -> PendingAttachment?) {
+    public mutating func reconcile(_ value: String, editedRange: NSRange? = nil,
+                                   attachmentAt: (Int) -> PendingAttachment?) {
         let string = value as NSString
+        if let editedRange, !touchesToken(in: string, range: editedRange) {
+            text = value
+            return
+        }
         var items: [PendingAttachment] = []
         var missing: [NSRange] = []
         var start = 0
@@ -48,6 +53,18 @@ public struct MessageDraft: Sendable {
             text = cleaned as String
         }
         attachments = items
+    }
+
+    // The range is in the new storage. Its start and the unchanged suffix identify the old range.
+    private func touchesToken(in updated: NSString, range: NSRange) -> Bool {
+        guard NSMaxRange(range) <= updated.length else { return true }
+        if updated.range(of: Self.marker, options: .literal, range: range).location != NSNotFound { return true }
+        guard !attachments.isEmpty else { return false }
+        let previous = text as NSString
+        let removed = range.length + previous.length - updated.length
+        guard removed >= 0 else { return true }
+        let replaced = NSRange(location: range.location, length: removed)
+        return previous.range(of: Self.marker, options: .literal, range: replaced).location != NSNotFound
     }
 
     public struct Submission: Equatable, Sendable {

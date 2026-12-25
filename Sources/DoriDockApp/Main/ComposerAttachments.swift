@@ -47,6 +47,25 @@ private final class TokenCell: NSTextAttachmentCell {
     }
 }
 
+// Several storage changes can precede one textDidChange (for example a grouped undo).
+// Only a single change has a range in both the previous and the current draft.
+final class ComposerEdits: NSObject, NSTextStorageDelegate {
+    private var count = 0
+    private var range: NSRange?
+
+    func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard mask.contains(.editedCharacters) else { return }
+        count += 1
+        range = storage.editedRange
+    }
+
+    func consume() -> NSRange? {
+        defer { count = 0 }
+        return count == 1 ? range : nil
+    }
+}
+
 extension ComposerNSTextView {
     func insertFiles(_ urls: [URL]) {
         guard let storage = textStorage, !urls.isEmpty else { return }
@@ -88,15 +107,16 @@ extension ComposerNSTextView {
             content.addAttribute(.attachment, value: token, range: range)
         }
         storage.setAttributedString(content)
+        _ = edits.consume()
         preview.hasTokens = !draft.attachments.isEmpty
         setSelectedRange(NSRange(location: content.length, length: 0))
     }
 
-    func readEdit(into draft: inout MessageDraft) {
+    func readEdit(_ value: String, into draft: inout MessageDraft) {
         preview.close()
         guard let storage = textStorage else { return }
         var numbering = FileReference.Numbering()
-        draft.reconcile(storage.string) { offset in
+        draft.reconcile(value, editedRange: edits.consume()) { offset in
             guard let token = storage.attribute(.attachment, at: offset, effectiveRange: nil) as? ComposerAttachment
             else { return nil }
             if token.update(numbering.next(path: token.url.path)) {

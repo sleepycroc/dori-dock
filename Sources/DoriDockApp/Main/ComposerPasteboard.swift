@@ -1,11 +1,17 @@
 import AppKit
+import DoriDockCore
 import UniformTypeIdentifiers
 
 extension ComposerNSTextView {
     func insertAttachments(from board: NSPasteboard) -> Bool {
         do {
             let files = try ComposerPasteboard.attachments(from: board)
-            guard !files.isEmpty else { return false }
+            if files.isEmpty {
+                guard let text = board.string(forType: .string), text.contains(MessageDraft.marker) else { return false }
+                let plain = text.replacingOccurrences(of: MessageDraft.marker, with: "")
+                if !plain.isEmpty { insertText(plain, replacementRange: selectedRange()) }
+                return true
+            }
             insertFiles(files)
         } catch {
             onError?("Could not save the pasted image: \(error.localizedDescription)")
