@@ -7,103 +7,69 @@ struct ConversationView: View {
     let messages: [DockMessage]
     var compact = false
 
-    private enum Target { case bottom }
+    private enum Space { case history }
 
-    private struct Viewport: Equatable {
-        let size: CGSize
-        let gap: CGFloat
-        let lastID: String?
-    }
-
-    @State private var previousViewport: Viewport?
-    @State private var anchorSize: CGSize = .zero
-    @State private var layoutWidth: CGFloat = 0
-    @State private var tailHeight: CGFloat = 0
-    @State private var resizeAnchor: UnitPoint = .bottom
-
-    // Estimate older history in small, stable groups rather than individual variable-height rows.
-    private static let pageSize = 4
-
-    private var olderPages: Int {
-        // Budget four lines per bubble including its timestamp and spacing, plus explicit breaks.
-        var remaining = 320
-        let recent = messages.indices.suffix(40)
-        for index in recent.reversed() {
-            remaining -= 4
-            for byte in messages[index].text.utf8 where byte == UInt8(ascii: "\n") {
-                remaining -= 1
-                if remaining <= 0 { break }
-            }
-            if remaining <= 0 { return index / Self.pageSize }
-        }
-        return recent.startIndex / Self.pageSize
-    }
-
-    private func row(_ message: DockMessage) -> some View {
-        MessageRow(profile: profile, message: message, compact: compact).equatable()
-    }
+    @State private var landing = HistoryLanding()
+    /// Bottom edge of the newest row within the history, while that row is displayed.
+    @State private var end: CGFloat?
+    /// Counts the scroll views built for this thread.
+    @State private var generation = 0
 
     var body: some View {
-        let spacing: CGFloat = compact ? 10 : 14
         let padding: CGFloat = compact ? 12 : 20
-        let pages = olderPages
-        let start = pages * Self.pageSize
-        let lastID = messages.last?.id
+        let newest = messages.last?.id
+        let identity = HistoryLanding.Identity(thread: messages.first?.threadId, generation: generation)
         ScrollViewReader { proxy in
+            let site = HistoryLanding.Site(identity: identity, messages: messages, proxy: proxy) { generation += 1 }
             ScrollView {
-                VStack(spacing: spacing) {
-                    if start > 0 {
-                        LazyVStack(spacing: spacing) {
-                            ForEach(0..<pages, id: \.self) { page in
-                                let first = page * Self.pageSize
-                                VStack(spacing: spacing) {
-                                    ForEach(messages[first..<(first + Self.pageSize)]) { message in row(message) }
+                StableWidth(end: end) {
+                    LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
+                        ForEach(messages) { message in
+                            MessageRow(profile: profile, message: message, compact: compact)
+                                .equatable()
+                                .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
+                                    width - 2 * padding
                                 }
-                            }
+                                // The newest row carries the bottom padding, so its own end is the end of the history.
+                                .padding(.bottom, message.id == newest ? padding : 0)
+                                .onGeometryChange(for: HistoryLanding.Row.self) { geometry in
+                                    var row = HistoryLanding.Row(id: message.id, height: geometry.size.height)
+                                    if message.id == newest {
+                                        row.end = geometry.frame(in: .named(Space.history)).maxY
+                                        row.gap = geometry.bounds(of: .scrollView).map { $0.maxY - row.height }
+                                    }
+                                    return row
+                                } action: { row in
+                                    landing.rowMeasured(row, at: site)
+                                    // Only a report of the displayed rows can say when this edge stops being current.
+                                    if #available(macOS 15, *), let edge = row.end, landing.isCurrent(site) { end = edge }
+                                }
+                                .id(message.id)
+                                .onAppear { landing.appeared(message.id, at: site) }
                         }
                     }
-                    // The target must contribute its measured height, not a lazy estimate.
-                    VStack(spacing: spacing) {
-                        ForEach(messages[start...]) { message in row(message) }
-                    }
-                    .padding(.bottom, padding)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { tailHeight = $0 }
-                    .id(Target.bottom)
+                    .scrollTargetLayout()
+                    .coordinateSpace(.named(Space.history))
                 }
                 .padding([.horizontal, .top], padding)
-                .onGeometryChange(for: Viewport.self) { geometry in
-                    let bounds = geometry.bounds(of: .scrollView) ?? .zero
-                    return Viewport(size: bounds.size, gap: geometry.size.height - bounds.maxY, lastID: lastID)
-                } action: { viewport in
-                    // Only a viewport resize, never a change in lazy estimates, can move the reader.
-                    defer { previousViewport = viewport }
-                    guard let previousViewport, previousViewport.lastID != nil,
-                          previousViewport.size != viewport.size else { return }
-                    if previousViewport.lastID != lastID || previousViewport.gap <= 1 || previousViewport.size.height == 0 {
-                        resizeAnchor = .bottom
-                    } else if tailHeight >= previousViewport.size.height + previousViewport.gap,
-                              tailHeight > viewport.size.height {
-                        // Align the same point in the target and viewport as before reflow.
-                        let offset = tailHeight - previousViewport.size.height - previousViewport.gap
-                        resizeAnchor = UnitPoint(x: 0.5, y: min(1, offset / (tailHeight - viewport.size.height)))
-                    } else {
-                        return
-                    }
-                    // A height change doesn't invalidate line wrapping or the measured pages.
-                    if previousViewport.size.width != viewport.size.width { layoutWidth = viewport.size.width }
-                    anchorSize = viewport.size
-                }
+                .padding(.bottom, messages.isEmpty ? padding : 0)
+            }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { landing.viewport = $0 }
+            .onHistoryChange { rows in
+                if let newest, !rows.contains(newest) { end = nil }
+                landing.rowsDisplayed(rows, at: site)
+            } offset: { offset in
+                landing.scrolled(to: offset, at: site)
             }
             .overlay { if messages.isEmpty { emptyState } }
-            .onChange(of: lastID) { _, id in
-                if id != nil { proxy.scrollTo(Target.bottom, anchor: .bottom) }
-            }
-            .onChange(of: anchorSize, initial: true) {
-                proxy.scrollTo(Target.bottom, anchor: previousViewport?.lastID == lastID ? resizeAnchor : .bottom)
+            .onChange(of: newest, initial: true) { previous, newest in
+                end = nil
+                // The first call reports the value the view appeared with as both of its arguments.
+                landing.land(on: newest, fresh: previous == newest, at: site)
             }
         }
-        .id(messages.first?.threadId)
-        .id(layoutWidth)
+        // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own.
+        .id(identity)
     }
 
     private var emptyState: some View {

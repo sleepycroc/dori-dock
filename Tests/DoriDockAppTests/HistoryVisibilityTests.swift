@@ -48,6 +48,14 @@ struct HistoryVisibilityTests {
             let delta = (after.frame.minY - viewport.minY) - (before.frame.minY - original.viewport.minY)
             #expect(abs(delta) <= 2, "Reading position shifted despite unchanged line wrapping")
         }
+
+        /// How far each row that is also in `original` moved within the viewport.
+        func shifts(from original: Snapshot) -> [CGFloat] {
+            rows.compactMap { row in
+                guard let before = original.rows.first(where: { $0.id == row.id }) else { return nil }
+                return (row.frame.minY - viewport.minY) - (before.frame.minY - original.viewport.minY)
+            }
+        }
     }
 
     private func snapshot(_ scroll: NSScrollView, document: NSView) -> Snapshot {
@@ -66,7 +74,7 @@ struct HistoryVisibilityTests {
     }
 
     enum Scenario: CaseIterable {
-        case append, scroll, resize, height, deepWidth, tallFirst
+        case append, scroll, resize, height, deepWidth, tallFirst, seam
 
         var moves: Int {
             switch self {
@@ -75,6 +83,15 @@ struct HistoryVisibilityTests {
             case .resize, .height: 3
             case .deepWidth: 28
             case .tallFirst: 12
+            case .seam: 80
+            }
+        }
+
+        var counts: ClosedRange<Int> {
+            switch self {
+            case .tallFirst: 110...112
+            case .seam: 300...301
+            case .append, .scroll, .resize, .height, .deepWidth: 98...101
             }
         }
 
@@ -83,7 +100,7 @@ struct HistoryVisibilityTests {
             case .resize: CGSize(width: size.width + 100, height: size.height)
             case .height: CGSize(width: size.width, height: size.height - 16)
             case .deepWidth: CGSize(width: size.width + 5, height: size.height)
-            case .append, .scroll, .tallFirst: nil
+            case .append, .scroll, .tallFirst, .seam: nil
             }
         }
     }
@@ -105,12 +122,12 @@ struct HistoryVisibilityTests {
             window.contentView = nil
         }
         host.layoutSubtreeIfNeeded()
-        let counts = scenario == .tallFirst ? 110...112 : 98...101
+        let counts = scenario.counts
         let messages = (0..<counts.upperBound).map { index in
             let lines: Int
             switch scenario {
             case .tallFirst: lines = index == 0 ? 32 : 1
-            case .append, .scroll, .resize, .height, .deepWidth:
+            case .append, .scroll, .resize, .height, .deepWidth, .seam:
                 lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
             }
             var text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
@@ -153,14 +170,21 @@ struct HistoryVisibilityTests {
             state.expectBottom(messages[count - 1].id, padding: padding)
             if scenario.moves > 0 && count == (scenario == .tallFirst ? counts.upperBound : counts.lowerBound) {
                 let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+                var seen = Set(state.rows.compactMap { Int($0.id) })
                 for step in 1...scenario.moves {
                     scroll.contentView.scroll(to: CGPoint(x: 0, y: state.viewport.minY - 120))
                     scroll.reflectScrolledClipView(scroll.contentView)
                     let next = try await settle("scroll \(step)")
                     #expect(next.viewport.minY < state.viewport.minY)
                     #expect(next.bottomGap > state.bottomGap, "Snapped back on scroll \(step)")
+                    // Each move overlaps the previous viewport, so the rows they share move by the step alone.
+                    let shifts = next.shifts(from: state)
+                    #expect(!shifts.isEmpty && shifts.allSatisfy { abs($0 - 120) <= 240 }, "Jumped on scroll \(step)")
+                    seen.formUnion(next.rows.compactMap { Int($0.id) })
                     state = next
                 }
+                let skipped = Set((seen.min() ?? 0)...(seen.max() ?? 0)).subtracting(seen)
+                #expect(skipped.isEmpty, "Skipped messages \(skipped.sorted())")
                 if let changed = scenario.resized(size) {
                     for target in [changed, size] {
                         window.setContentSize(target)
