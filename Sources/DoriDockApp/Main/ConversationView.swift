@@ -56,10 +56,8 @@ private struct MessageRow: View, Equatable {
         }
     }
 
-    private var content: Text {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        let styled = (try? AttributedString(markdown: message.text, options: options)) ?? AttributedString(message.text)
-        return Text(styled)
+    private var content: some View {
+        MessageContent(message: message)
     }
 
     private var time: some View {
