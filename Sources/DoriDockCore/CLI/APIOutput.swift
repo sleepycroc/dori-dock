@@ -45,31 +45,58 @@ enum APIOutput {
     }
 
     struct Copies {
-        private let prefix: String
+        private let prefixes: Set<String>
         private let byFolder: [String: [String]]
 
         init(paths: DockPaths, profileId: String) throws {
-            prefix = paths.attachmentsDirectory(profileId).absoluteURL.path + "/"
+            let directory = paths.attachmentsDirectory(profileId).absoluteURL
+            let prefix = directory.path + "/"
+            prefixes = [prefix, "file://" + prefix, directory.absoluteString]
             let indexed = try AttachmentStore(paths: paths, profileId: profileId).indexedPaths()
-            byFolder = Dictionary(grouping: indexed) { ($0 as NSString).deletingLastPathComponent }
+            byFolder = Dictionary(grouping: indexed.filter { $0.hasPrefix(prefix) }) {
+                String($0.dropFirst(prefix.count).prefix { $0 != "/" })
+            }
+        }
+
+        private func endsToken(_ rest: Substring) -> Bool {
+            guard let next = rest.first, !next.isWhitespace else { return true }
+            return ".,;:!?)]}>\"'".contains(next) && (rest.dropFirst().first?.isWhitespace ?? true)
+        }
+
+        private func match(in input: Substring) -> (path: String, end: String.Index)? {
+            guard let prefix = prefixes.first(where: { input.hasPrefix($0) }) else { return nil }
+            let folder = input.dropFirst(prefix.count).prefix { $0 != "/" }
+            guard let paths = byFolder[String(folder)] else { return nil }
+            let isURL = prefix.hasPrefix("file://")
+            var longest: (path: String, end: String.Index)?
+            for path in paths {
+                let forms = isURL
+                    ? ["file://" + path, URL(fileURLWithPath: path, isDirectory: false).absoluteString]
+                    : [path]
+                for form in forms where input.hasPrefix(form) && input.utf8.starts(with: form.utf8) {
+                    let end = input.index(input.startIndex, offsetBy: form.count)
+                    if end > (longest?.end ?? input.startIndex) { longest = (path, end) }
+                }
+            }
+            return longest
         }
 
         func split(_ text: String) -> [[String: Any]] {
             var result: [[String: Any]] = []
             var start = text.startIndex
             var search = start
-            while let match = text.range(of: prefix, options: .literal, range: search..<text.endIndex) {
-                search = text.index(after: match.lowerBound)
-                guard let slash = text[match.upperBound...].firstIndex(of: "/"),
-                      let paths = byFolder[String(text[match.lowerBound..<slash])],
-                      let path = paths.filter({ text[match.lowerBound...].utf8.starts(with: $0.utf8) })
-                        .max(by: { $0.utf8.count < $1.utf8.count }),
+            while search < text.endIndex {
+                var lower = search
+                search = text.index(after: search)
+                guard text[lower] == "/" || text[lower] == "f" else { continue }
+                if let previous = text[..<lower].last,
+                   !previous.isWhitespace && !"\"'`[({<=".contains(previous) { continue }
+                guard let (path, end) = match(in: text[lower...]),
                       !MessageFiles.isRegularFile(path) else { continue }
 
-                var lower = match.lowerBound
-                var upper = text.index(lower, offsetBy: path.count)
+                var upper = end
                 // Consume only the wrapper the sender uses for inline spaced copies.
-                if lower > start, path.contains(where: \.isWhitespace) {
+                if lower > start, text[lower] == "/", path.contains(where: \.isWhitespace) {
                     let wrapped = AttachmentStore.inlinePath(URL(fileURLWithPath: path))
                     let before = text.index(before: lower)
                     if text[before...].hasPrefix(wrapped) {
@@ -77,6 +104,7 @@ enum APIOutput {
                         upper = text.index(before, offsetBy: wrapped.count)
                     }
                 }
+                guard endsToken(text[upper...]) else { continue }
                 if start < lower { result.append(["type": "text", "text": String(text[start..<lower])]) }
                 result.append(["type": "file", "path": path, "exists": false])
                 start = upper
