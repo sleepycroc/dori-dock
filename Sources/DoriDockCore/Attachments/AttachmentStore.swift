@@ -124,13 +124,24 @@ public struct AttachmentStore: Sendable {
         return try data.split(separator: 0x0A).map { try decoder.decode(IndexEntry.self, from: $0) }
     }
 
-    /// The copies a message was sent with, from what dori-dock added to the typed text. Copies from before the index
+    /// The copies a message was sent with, from what dori-dock added to the owner's words. Copies from before the index
     /// are recorded only there.
     ///
-    /// Rebuilding the message must give its exact text, so a path the owner typed is never taken for a copy. Dictated
-    /// messages keep the transcript from before the owner's edits, which cannot tell the two apart, so they give none.
+    /// A typed message was stored with exactly what the owner typed, so rebuilding it is proof. A dictated one keeps
+    /// the transcript from before the owner's edits, which can include typed paths. There, the proof is that the text
+    /// names a folder that dori-dock created while sending this very message.
     func recordedCopies(of message: DockMessage) -> [String] {
-        guard message.role == .owner, message.source == .text, let typed = message.rawInput else { return [] }
+        guard message.role == .owner else { return [] }
+        switch message.source {
+        case .text: return rebuiltCopies(of: message)
+        case .voice: return (rebuiltCopies(of: message) + inlineCopies(in: message.text)).filter { wasCreated($0, for: message) }
+        case .cli: return []
+        }
+    }
+
+    /// The copies without which `messageText` does not give the exact text of the message.
+    private func rebuiltCopies(of message: DockMessage) -> [String] {
+        guard let typed = message.rawInput else { return [] }
         let parts = typed.components(separatedBy: MessageDraft.marker)
         var paths: [String] = []
         if parts.count == 1 {
@@ -141,8 +152,7 @@ public struct AttachmentStore: Sendable {
             var rest = message.text.dropFirst(parts[0].count)
             for part in parts.dropFirst() {
                 rest = rest.drop { $0 == " " }
-                let closers: [Character: Character] = ["<": ">", "\"": "\"", "'": "'", "`": "`"]
-                let closer = rest.first.flatMap { closers[$0] }
+                let closer = rest.first.flatMap { Self.closers[$0] }
                 let token = closer.map { closer in rest.dropFirst().prefix { $0 != closer } } ?? rest.prefix { !$0.isWhitespace }
                 paths.append(URL(string: String(token)).flatMap { $0.isFileURL ? $0.path : nil } ?? String(token))
                 rest = rest[token.endIndex...].dropFirst((closer == nil ? 0 : 1) + (part.first?.isWhitespace == false ? 1 : 0))
@@ -152,6 +162,33 @@ public struct AttachmentStore: Sendable {
         guard paths.allSatisfy({ copyFolder(of: $0) != nil }) else { return [] }
         let rebuilt = Self.messageText(typed: typed, attachments: paths.map { URL(fileURLWithPath: $0, isDirectory: false) })
         return rebuilt.utf8.elementsEqual(message.text.utf8) ? paths : []
+    }
+
+    /// The paths in a text that are written as `messageText` writes copies between words.
+    private func inlineCopies(in text: String) -> [String] {
+        text.ranges(of: directory.path + "/").compactMap { range in
+            let before = text[..<range.lowerBound].last
+            if let before, let closer = Self.closers[before] {
+                let path = text[range.lowerBound...].prefix { $0 != closer }
+                return path.endIndex < text.endIndex ? String(path) : nil
+            }
+            guard before?.isWhitespace != false else { return nil }
+            let path = text[range.lowerBound...].prefix { !$0.isWhitespace }
+            // At the start of a line, the first version wrote names with spaces unwrapped, so this one may go on.
+            let mayContinue = text[path.endIndex...].first.map { !$0.isNewline } ?? false
+            return before?.isNewline != false && mayContinue ? nil : String(path)
+        }
+    }
+
+    /// Whether the folder of a copy was created while a message was being sent. The message's time is taken just
+    /// before its copies are made, and the folder names are random, so an owner cannot have typed such a path.
+    /// The upper limit leaves out folders that a restored backup created anew, long after the message.
+    private func wasCreated(_ path: String, for message: DockMessage) -> Bool {
+        var info = stat()
+        guard let folder = copyFolder(of: path), lstat(directory.path + "/" + folder, &info) == 0 else { return false }
+        let time = info.st_birthtimespec
+        let created = Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1e9)
+        return (0..<60).contains(created.timeIntervalSince(message.createdAt))
     }
 
     /// The `<UUID>` of a path spelled `<directory>/<UUID>/<name>`, as every copy is.
@@ -201,6 +238,9 @@ public struct AttachmentStore: Sendable {
             throw cleanupError ?? error
         }
     }
+
+    /// What ends a path that `inlinePath` wrapped, by what starts it.
+    private static let closers: [Character: Character] = ["<": ">", "\"": "\"", "'": "'", "`": "`"]
 
     static func inlinePath(_ copy: URL) -> String {
         let path = copy.absoluteURL.path

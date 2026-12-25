@@ -106,6 +106,62 @@ extension APICommandTests {
         }
     }
 
+    // Attached before the dictation, after it, or listed below it as the first version did.
+    @Test func dictatedCopiesFromBeforeTheIndexAreManaged() throws {
+        defer { cleanUp() }
+        let photo = home.appendingPathComponent("photo.png")
+        let plan = home.appendingPathComponent("project plan (1).pdf")
+        for file in [photo, plan] { try Data([1]).write(to: file) }
+        let service = try ThreadService(profile: profile, paths: paths)
+        let marker = MessageDraft.marker
+        let drafts = [
+            ("\(marker)\(marker) please read", "\(marker)\(marker) please read"),
+            ("please read", "please read\(marker)\(marker)"),
+            ("please read", "please \(marker), read \(marker)now"),
+            ("please read", "please read"),
+        ]
+        for (transcript, text) in drafts {
+            let thread = try service.send(text: text, source: .voice, rawInput: transcript,
+                                          attachments: [.file(photo), .file(plan)])
+            try FileManager.default.removeItem(at: index)
+            #expect(Set(try files(in: thread).values) == ["photo.png", "project plan (1).pdf"], "\(text)")
+        }
+    }
+
+    @Test func dictatedMessageProvesOnlyCopiesMadeForIt() throws {
+        defer { cleanUp() }
+        let source = home.appendingPathComponent("photo.png")
+        try Data([1]).write(to: source)
+        let service = try ThreadService(profile: profile, paths: paths)
+        let marker = MessageDraft.marker
+        let sent = try service.send(text: "Look \(marker) is ready", source: .voice, rawInput: "Look is ready",
+                                    attachments: [.file(source)])
+        try FileManager.default.removeItem(at: index)
+        let copy = try #require(try files(in: sent).keys.first)
+        #expect(try files(in: sent) == [copy: "photo.png"])
+
+        // The owner replaced the token of a dictated draft with a path. The stored fields equal those of a real copy.
+        let folder = (copy as NSString).deletingLastPathComponent
+        let sibling = folder + "/unrelated.txt"
+        try Data([2]).write(to: URL(fileURLWithPath: sibling))
+        for path in [sibling, copy] {
+            let edited = try service.send(text: "\(path) please read", source: .voice, rawInput: "\(marker) please read")
+            #expect(try files(in: edited) == [path: nil])
+        }
+        // A file whose name continues with the words after the copy is not what was sent.
+        let longer = copy + " is ready"
+        try Data([3]).write(to: URL(fileURLWithPath: longer))
+        #expect(try files(in: sent) == [longer: nil])
+
+        // Folders restored from a backup are newer than the message, and prove nothing.
+        for offset in [-3600.0, 3600] {
+            let other = try ThreadService(profile: profile, paths: paths, now: { Date().addingTimeInterval(offset) })
+            let thread = try other.send(text: "Look \(marker)", source: .voice, rawInput: "Look", attachments: [.file(source)])
+            try FileManager.default.removeItem(at: index)
+            #expect(try Array(files(in: thread).values) == [nil], "\(offset)")
+        }
+    }
+
     @Test func fileBesideACopyIsNotManaged() throws {
         defer { cleanUp() }
         let source = home.appendingPathComponent("a \"b\".txt")
