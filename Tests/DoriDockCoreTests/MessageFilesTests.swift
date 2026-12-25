@@ -42,6 +42,39 @@ final class MessageFilesTests: XCTestCase {
         }
     }
 
+    func testLongestUnquotedFileInProsePreservesFollowingText() {
+        let path = "/home/My Shots/IMG 1.heic"
+        for (spelling, suffix) in [
+            (path, " for you"), ("~/My Shots/IMG 1.heic", "."), ("file:///home/My Shots/IMG 1.heic", ". Next")
+        ] {
+            let parts = MessageFiles.segments(in: "Saved it to \(spelling)\(suffix)", home: "/home") {
+                $0 == "/home/My" || $0 == path
+            }
+            XCTAssertEqual(parts.first, .text("Saved it to "))
+            XCTAssertEqual(parts.last, .text(suffix))
+            guard case .file(let file) = parts.dropFirst().first else { return XCTFail(spelling) }
+            XCTAssertEqual(file.path, path)
+        }
+    }
+
+    func testShorterFileWinsWhenLongerCandidatesAreMissing() {
+        let parts = MessageFiles.segments(in: "Open /home/My Notes now.", home: "/home") { $0 == "/home/My" }
+        guard case .file(let file) = parts.dropFirst().first else { return XCTFail("Missing short path") }
+        XCTAssertEqual(file.path, "/home/My")
+        XCTAssertEqual(parts.last, .text(" Notes now."))
+    }
+
+    func testMissingPathsCostAtMostOneLookupPerWord() {
+        let line = "/one two... /three four! ~/five six."
+        var lookups = 0
+        let parts = MessageFiles.segments(in: line, home: "/home") { _ in
+            lookups += 1
+            return false
+        }
+        XCTAssertEqual(parts, [.text(line)])
+        XCTAssertLessThanOrEqual(lookups, 6)
+    }
+
     func testTrailingPunctuationStaysInText() {
         let parts = MessageFiles.segments(in: "See ~/a.png.", home: "/home") { $0 == "/home/a.png" }
         XCTAssertEqual(parts.first, .text("See "))

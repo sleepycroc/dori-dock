@@ -70,34 +70,48 @@ public enum MessageFiles {
         }
 
         for line in text.split(whereSeparator: \.isNewline) {
-            if let path = resolve(line) {
-                append(path, replacing: line.startIndex..<line.endIndex)
-                continue
-            }
-            var rest = line
-            while !rest.isEmpty {
-                rest = rest.drop(while: \.isWhitespace)
-                guard !rest.isEmpty else { break }
-                let position = rest.startIndex
+            var words = line.split(whereSeparator: \.isWhitespace)[...]
+            while let word = words.first {
+                let candidates = words
+                words.removeFirst()
+                let position = word.startIndex
+                let rest = line[position...]
                 if let wrapped = wrappedPath(in: rest), let path = resolve(wrapped.path) {
                     append(path, replacing: position..<wrapped.end)
-                    rest = rest[wrapped.end...]
+                    words = words.drop { $0.startIndex < wrapped.end }
                     continue
                 }
-                var word = rest.prefix { !$0.isWhitespace }
-                rest = rest[word.endIndex...]
-                while !word.isEmpty {
-                    if let path = resolve(word) {
-                        append(path, replacing: position..<word.endIndex)
+                guard startsPath(word) else { continue }
+                // A new path starts a separate search. Probe each word end at most once.
+                while let next = words.first, !startsPath(next) {
+                    if let wrapped = wrappedPath(in: line[next.startIndex...]), startsPath(wrapped.path) { break }
+                    words.removeFirst()
+                }
+                for last in candidates[..<words.startIndex].reversed() {
+                    let trimmed = strippingPunctuation(line[position..<last.endIndex])
+                    if let path = resolve(trimmed) {
+                        append(path, replacing: position..<trimmed.endIndex)
                         break
                     }
-                    guard let last = word.last, ".,:;)]!?".contains(last) else { break }
-                    word.removeLast()
                 }
             }
         }
         if start < text.endIndex { result.append(.text(String(text[start...]))) }
         return result
+    }
+
+    private static func startsPath(_ word: Substring) -> Bool {
+        word.hasPrefix("/") || word.hasPrefix("~/") || word.hasPrefix("file://")
+    }
+
+    private static func strippingPunctuation(_ input: Substring) -> Substring {
+        var path = input
+        while let last = path.last, ".,:;)]!?".contains(last) {
+            if last == ")", path.contains("(") { break }
+            if last == "]", path.contains("[") { break }
+            path.removeLast()
+        }
+        return path
     }
 
     private static func wrappedPath(in input: Substring) -> (path: Substring, end: String.Index)? {
