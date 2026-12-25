@@ -59,7 +59,7 @@ final class HistoryLanding {
     var viewport: CGFloat = 0
 
     /// Beyond this many rows from the newest message, exact pages alone would take too long.
-    private static let reach = 12
+    static let reach = 12
     /// How many times a request is made before the landing stops waiting for its result.
     private static let attempts = 3
 

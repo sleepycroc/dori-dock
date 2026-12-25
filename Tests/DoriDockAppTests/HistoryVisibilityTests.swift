@@ -10,6 +10,11 @@ struct HistoryVisibilityTests {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
 
+    /// Lets the main run loop handle what is already due, as it does between the layout passes of a running app.
+    private func turnRunLoop() {
+        RunLoop.main.run(mode: .default, before: Date())
+    }
+
     private struct Row: Equatable {
         let id: String
         let frame: CGRect
@@ -73,12 +78,22 @@ struct HistoryVisibilityTests {
         return Snapshot(viewport: viewport, document: document.bounds, rows: rows)
     }
 
-    enum Scenario: CaseIterable {
-        case append, scroll, resize, height, deepWidth, tallFirst, seam, shortSwitch, returnToEnd
+    enum Scenario: Hashable, CaseIterable {
+        case append, scroll, resize, height, deepWidth, tallFirst, seam, returnToEnd
+        /// Opens a thread of this many messages, then switches to another one of the same length.
+        case shortSwitch(Int)
+        /// Opens a short thread and adds to it until it is no longer laid out whole.
+        case shortAppend
+        /// Switches from a short thread to a long one and back.
+        case crossSwitch
+
+        static let allCases: [Scenario] = [
+            .append, .scroll, .resize, .height, .deepWidth, .tallFirst, .seam, .returnToEnd, .shortAppend, .crossSwitch,
+        ] + [12, 13, 14, 15, 20].map(Scenario.shortSwitch)
 
         var moves: Int {
             switch self {
-            case .append, .shortSwitch: 0
+            case .append, .shortSwitch, .shortAppend, .crossSwitch: 0
             case .returnToEnd: 15
             case .scroll: 40
             case .resize, .height: 3
@@ -92,7 +107,9 @@ struct HistoryVisibilityTests {
             switch self {
             case .tallFirst: 110...112
             case .seam: 300...301
-            case .shortSwitch: 12...12
+            case .shortSwitch(let count): count...count
+            case .shortAppend: 13...15
+            case .crossSwitch: 12...12
             case .returnToEnd: 98...98
             case .append, .scroll, .resize, .height, .deepWidth: 98...101
             }
@@ -103,9 +120,12 @@ struct HistoryVisibilityTests {
             case .resize: CGSize(width: size.width + 100, height: size.height)
             case .height: CGSize(width: size.width, height: size.height - 16)
             case .deepWidth: CGSize(width: size.width + 5, height: size.height)
-            case .append, .scroll, .tallFirst, .seam, .shortSwitch, .returnToEnd: nil
+            case .append, .scroll, .tallFirst, .seam, .returnToEnd, .shortSwitch, .shortAppend, .crossSwitch: nil
             }
         }
+
+        /// How many messages the thread that the test switches to at the end has.
+        var otherCount: Int { self == .crossSwitch ? 98 : counts.lowerBound }
     }
 
     @Test(.serialized, arguments: [false, true], Scenario.allCases)
@@ -126,13 +146,8 @@ struct HistoryVisibilityTests {
         }
         host.layoutSubtreeIfNeeded()
         let counts = scenario.counts
-        let messages = (0..<counts.upperBound).map { index in
-            let lines: Int
-            switch scenario {
-            case .tallFirst: lines = index == 0 ? 32 : 1
-            case .append, .scroll, .resize, .height, .deepWidth, .seam, .shortSwitch, .returnToEnd:
-                lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
-            }
+        let messages = (0..<max(counts.upperBound, scenario.otherCount)).map { index in
+            let lines = scenario == .tallFirst ? (index == 0 ? 32 : 1) : (index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1))
             var text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
             if scenario == .tallFirst { text.removeLast() }
             return DockMessage(id: "\(index)", threadId: "thread", role: .owner,
@@ -149,6 +164,7 @@ struct HistoryVisibilityTests {
             var stable = 0
             repeat {
                 await Task.yield()
+                turnRunLoop()
                 host.layoutSubtreeIfNeeded()
                 window.display()
                 CATransaction.flush()
@@ -204,7 +220,7 @@ struct HistoryVisibilityTests {
                 if scenario == .height || scenario == .deepWidth { return }
             }
         }
-        let other = messages.prefix(counts.lowerBound).map { message in
+        let other = messages.prefix(scenario.otherCount).map { message in
             DockMessage(id: "other-\(message.id)", threadId: "other", role: .owner,
                         text: message.text.replacingOccurrences(of: "**Update** ", with: "**Update** other-"),
                         source: .text, createdAt: message.createdAt)
@@ -212,5 +228,10 @@ struct HistoryVisibilityTests {
         host.rootView = ConversationView(profile: profile, messages: other, compact: compact)
         let switched = try await settle("thread switch")
         switched.expectBottom(try #require(other.last).id, padding: padding)
+        if scenario == .crossSwitch {
+            let first = Array(messages.prefix(counts.lowerBound))
+            host.rootView = ConversationView(profile: profile, messages: first, compact: compact)
+            try await settle("switch back").expectBottom(try #require(first.last).id, padding: padding)
+        }
     }
 }
