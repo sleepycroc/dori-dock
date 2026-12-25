@@ -224,6 +224,30 @@ extension APICommandTests {
         #expect(try files(in: other) == [target: "notes.txt"])
     }
 
+    @Test func relativeEvidenceResolvesAgainstTheWorkingDirectory() throws {
+        defer { cleanUp() }
+        let project = home.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("out"), withIntermediateDirectories: true)
+        for name in ["report.txt", "out/my notes.txt", "../outside.txt"] {
+            try Data([1]).write(to: project.appendingPathComponent(name))
+        }
+        var profile = profile
+        profile.workingDirectory = project.path
+        try SettingsStore(paths: paths, locations: .init()).save(DockSettings(profiles: [profile]))
+        let store = try ThreadStore(profileId: id, paths: paths)
+        try store.createThread(DockThread(id: "t", createdAt: Date(), updatedAt: Date()))
+        let evidence = ["report.txt", "swift test ok", "./out/my notes.txt", "gone.txt", "out", "https://example.com/a", "../outside.txt"]
+        try store.appendMessage(DockMessage(id: "m", threadId: "t", role: .lane, text: "done", source: .cli,
+                                            createdAt: Date(), evidence: evidence))
+
+        let history = try api("messages", "--thread", "t")
+        #expect(history["workingDirectory"] as? String == project.path)
+        let message = try #require((history["messages"] as? [Object])?.first)
+        let expected: [Object] = [(0, project.path + "/report.txt"), (2, project.path + "/out/my notes.txt"), (6, home.path + "/outside.txt")]
+            .map { ["index": $0.0, "path": $0.1, "exists": true, "managed": false] }
+        #expect(message["evidenceFiles"] as? NSArray == expected as NSArray)
+    }
+
     @Test func evidenceFilesReportPositionExistenceAndProvenance() throws {
         defer { cleanUp() }
         let source = home.appendingPathComponent("proof file.txt")

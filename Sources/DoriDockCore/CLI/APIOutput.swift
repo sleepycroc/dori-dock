@@ -47,14 +47,16 @@ enum APIOutput {
 
     struct Copies {
         private let store: AttachmentStore
+        private let profile: DoriProfile
         /// Original names by the exact bytes of the copy's path.
         private let indexed: [Data: String]
         private let maxSpaces: Int
         private static let closers = ")]>\"'`.,;:!?"
         private let maxClosingSuffix: Int
 
-        init(paths: DockPaths, profileId: String) throws {
-            store = try AttachmentStore(paths: paths, profileId: profileId)
+        init(paths: DockPaths, profile: DoriProfile) throws {
+            self.profile = profile
+            store = try AttachmentStore(paths: paths, profileId: profile.id)
             let prefix = store.directory.path + "/"
             let entries = try store.index().filter { $0.path.hasPrefix(prefix) }
             let copies = entries.map(\.path)
@@ -64,6 +66,7 @@ enum APIOutput {
         }
 
         var directory: String { store.directory.path }
+        var workingDirectory: String { ProfileLocations().workingDirectory(for: profile).standardizedFileURL.path }
 
         /// `managed` needs dori-dock's own record of this copy: its index, or the message it was sent with.
         private func file(_ path: String, exists: Bool, sentWith recorded: Set<Data>) -> [String: Any] {
@@ -75,12 +78,17 @@ enum APIOutput {
             return fields
         }
 
-        /// The evidence entries that name a file by its full path, with their position in `evidence`.
+        /// The evidence entries that name a file, with their position in `evidence`. A relative path looks like any
+        /// other text, so it counts only when the file exists.
         func evidenceFiles(_ evidence: [String]) -> [[String: Any]] {
             evidence.enumerated().compactMap { index, value in
                 let url = URL(string: value).flatMap { $0.isFileURL && ["", "localhost"].contains($0.host ?? "") ? $0 : nil }
                 let path = url?.path ?? PathExpansion.expand(value, home: NSHomeDirectory())
-                guard path.hasPrefix("/") else { return nil }
+                guard path.hasPrefix("/") else {
+                    let path = ProfileLocations().evidenceFile(value, for: profile).standardizedFileURL.path
+                    guard MessageFiles.isRegularFile(path) else { return nil }
+                    return file(path, exists: true, sentWith: []).merging(["index": index]) { current, _ in current }
+                }
                 return file(path, exists: MessageFiles.isRegularFile(path), sentWith: []).merging(["index": index]) { current, _ in current }
             }
         }

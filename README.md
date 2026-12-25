@@ -162,8 +162,10 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   dictated, the copy's folder must also have been created within a minute after the message's `createdAt`, because
   edits after dictation are not recorded. Any other file has `managed:false` and no `name`, even beside a copy.
   Managed copies are always in `attachmentsDirectory`, the profile's own directory.
-  `evidenceFiles` describes the `evidence` entries that are a full path or file URL:
+  `evidenceFiles` describes the `evidence` entries that name a file:
   `{"index":0,"path":"...","exists":true,"managed":false}`, where `index` is the position in `evidence`.
+  These are full paths, file URLs, and existing files named by a path relative to `workingDirectory`, the
+  profile's working folder. A relative path can lead out of that folder, as in the app.
 - `managed` is a statement about dori-dock's own records: dori-dock recorded the copy in its own store, and the
   file is inside the real attachments directory. That store, the profile's data directory with its attachment
   index, is trusted. Anyone who can write to it already runs as you and can read your files, so changes made to it
