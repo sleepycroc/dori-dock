@@ -115,6 +115,26 @@ final class AttachmentStoreTests: XCTestCase {
         XCTAssertTrue(second.path.hasSuffix("/pasted-image.png"))
     }
 
+    func testClearingDraftReleasesPastedPNGButKeepsOriginalAndSentCopy() throws {
+        let app = try service()
+        let original = root.appendingPathComponent("keep.png")
+        try bytes.write(to: original)
+        var draft = MessageDraft()
+        draft.text = "\u{FFFC}\u{FFFC}"
+        draft.attachments = [try .pastedImage(bytes), .file(original)]
+        let temporary = try XCTUnwrap(draft.attachments.first?.fileURL)
+        let id = try app.send(text: draft.text, source: .text, attachments: draft.attachments)
+        let text = try XCTUnwrap(app.store.messages(threadId: id).first?.text)
+        guard case .file(let sent) = MessageFiles.segments(in: text, home: root.path).first else {
+            return XCTFail("Missing pasted image in \(text)")
+        }
+        XCTAssertEqual(try Data(contentsOf: temporary), bytes)
+        draft.cancel()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: sent.path)), bytes)
+    }
+
     func testUnsafeNamesAreSanitizedOnlyOnCopiesAndKeepTokenOrder() throws {
         let app = try service()
         let source = root.appendingPathComponent("a >\"b.png")

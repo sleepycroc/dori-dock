@@ -1,12 +1,45 @@
 import Foundation
 
+/// A token and its undo record share ownership. A normal file URL never grants deletion rights.
+public final class PastedImage: Equatable, Sendable {
+    public let url: URL
+
+    fileprivate init(_ png: Data) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dori-dock-pasted")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent(UUID().uuidString + ".png")
+        try png.write(to: url, options: .atomic)
+    }
+
+    public static func == (lhs: PastedImage, rhs: PastedImage) -> Bool { lhs === rhs }
+
+    deinit {
+        // A deleted token can outlive its draft in undo history until the editor resets.
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 public enum PendingAttachment: Equatable, Sendable {
     case file(URL)
     case image(Data)
+    case pasted(PastedImage)
+
+    public static func pastedImage(_ png: Data) throws -> PendingAttachment {
+        .pasted(try PastedImage(png))
+    }
+
+    public var fileURL: URL? {
+        switch self {
+        case .file(let url): url
+        case .pasted(let image): image.url
+        case .image: nil
+        }
+    }
 
     public var name: String {
         switch self {
         case .file(let url): url.lastPathComponent
+        case .pasted(let image): image.url.lastPathComponent
         case .image: "pasted-image.png"
         }
     }
@@ -63,6 +96,7 @@ public struct AttachmentStore: Sendable {
             for attachment in attachments {
                 switch attachment {
                 case .file(let source): copies.append(try importFile(at: source))
+                case .pasted(let image): copies.append(try importFile(at: image.url))
                 case .image(let data): copies.append(try importImageData(data, suggestedName: attachment.name))
                 }
             }

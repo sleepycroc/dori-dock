@@ -43,7 +43,7 @@ struct ComposerTokenProbe {
         view.setSelectedRange(NSRange(location: 0, length: 0))
         view.insertFiles([FileManager.default.temporaryDirectory.appendingPathComponent("probe.png")])
         measure("insert")
-        view.load(draft)
+        coordinator.load(draft, into: view)
         measure("reload")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -51,10 +51,15 @@ struct ComposerTokenProbe {
         view.setSelectedRange(NSRange(location: 0, length: 1))
         _ = view.insertAttachments(from: board)
         measure("paste")
-        if case .file(let url) = draft.attachments.first { try FileManager.default.removeItem(at: url) }
+        let temporary = draft.attachments.first?.fileURL
+        print("before clear: undo=\(view.undoManager?.canUndo == true)")
         draft.cancel()
+        coordinator.load(draft, into: view)
+        if let temporary {
+            print("after clear: undo=\(view.undoManager?.canUndo == true) PNG exists=\(FileManager.default.fileExists(atPath: temporary.path))")
+        }
         draft.text = String(repeating: "a", count: 3_000_000)
-        view.load(draft)
+        coordinator.load(draft, into: view)
         let start = CFAbsoluteTimeGetCurrent()
         for index in 0..<100 {
             storage.replaceCharacters(in: NSRange(location: 2_999_999, length: 1), with: index.isMultiple(of: 2) ? "b" : "a")

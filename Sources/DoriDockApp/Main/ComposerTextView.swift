@@ -47,9 +47,7 @@ struct ComposerTextView: NSViewRepresentable {
         scrollView.maxLines = maxLines
         // The text normally comes back unchanged from our own edit; comparing equal storage is cheap.
         if draft.text != coordinator.lastText || draft.attachments != coordinator.lastAttachments {
-            textView.load(draft)
-            coordinator.lastText = draft.text
-            coordinator.lastAttachments = draft.attachments
+            coordinator.load(draft, into: textView)
             scrollView.invalidateIntrinsicContentSize()
         }
         if enabled != coordinator.enabled {
@@ -191,6 +189,8 @@ final class ComposerScrollView: NSScrollView {
 }
 
 final class ComposerNSTextView: NSTextView {
+    let editHistory = UndoManager()
+    override var undoManager: UndoManager? { editHistory }
     let edits = ComposerEdits()
     let preview = ComposerPreview()
     private var tokenTracking: NSTrackingArea?

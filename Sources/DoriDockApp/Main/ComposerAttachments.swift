@@ -7,11 +7,14 @@ final class ComposerEditor {
 }
 
 final class ComposerAttachment: NSTextAttachment, Identifiable {
+    let item: PendingAttachment
     let url: URL
     let kind: AttachmentKind
     private var label = ""
 
-    init(url: URL) {
+    init?(_ item: PendingAttachment) {
+        guard let url = item.fileURL else { return nil }
+        self.item = item
         self.url = url
         kind = AttachmentKind(path: url.path)
         super.init(data: nil, ofType: nil)
@@ -66,15 +69,27 @@ final class ComposerEdits: NSObject, NSTextStorageDelegate {
     }
 }
 
+extension ComposerTextView.Coordinator {
+    func load(_ draft: MessageDraft, into view: ComposerNSTextView) {
+        view.load(draft)
+        lastText = draft.text
+        lastAttachments = draft.attachments
+    }
+}
+
 extension ComposerNSTextView {
     func insertFiles(_ urls: [URL]) {
-        guard let storage = textStorage, !urls.isEmpty else { return }
+        insertAttachments(urls.map(PendingAttachment.file))
+    }
+
+    func insertAttachments(_ items: [PendingAttachment]) {
+        guard let storage = textStorage, !items.isEmpty else { return }
         let range = selectedRange()
-        let markers = String(repeating: MessageDraft.marker, count: urls.count)
+        let markers = String(repeating: MessageDraft.marker, count: items.count)
         let tokens = NSMutableAttributedString(string: markers, attributes: typingAttributes)
-        for (index, url) in urls.enumerated() {
-            tokens.addAttribute(.attachment, value: ComposerAttachment(url: url),
-                                range: NSRange(location: index, length: 1))
+        for (index, item) in items.enumerated() {
+            guard let token = ComposerAttachment(item) else { return }
+            tokens.addAttribute(.attachment, value: token, range: NSRange(location: index, length: 1))
         }
         breakUndoCoalescing()
         guard shouldChangeText(in: range, replacementString: tokens.string) else { return }
@@ -87,11 +102,11 @@ extension ComposerNSTextView {
         scrollRangeToVisible(cursor)
     }
 
-    func load(_ draft: MessageDraft) {
+    fileprivate func load(_ draft: MessageDraft) {
         preview.close()
         guard let storage = textStorage else { return }
         breakUndoCoalescing()
-        undoManager?.removeAllActions(withTarget: self)
+        editHistory.removeAllActions()
         let content = NSMutableAttributedString(string: draft.text, attributes: typingAttributes)
         var numbering = FileReference.Numbering()
         var start = 0
@@ -101,9 +116,8 @@ extension ComposerNSTextView {
                                    range: NSRange(location: start, length: text.length - start))
             guard range.location != NSNotFound else { break }
             start = NSMaxRange(range)
-            guard case .file(let url) = item else { continue }
-            let token = ComposerAttachment(url: url)
-            _ = token.update(numbering.next(path: url.path))
+            guard let token = ComposerAttachment(item) else { continue }
+            _ = token.update(numbering.next(path: token.url.path))
             content.addAttribute(.attachment, value: token, range: range)
         }
         storage.setAttributedString(content)
@@ -124,7 +138,7 @@ extension ComposerNSTextView {
                 layoutManager?.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
                 layoutManager?.invalidateDisplay(forCharacterRange: range)
             }
-            return .file(token.url)
+            return token.item
         }
         preview.hasTokens = !draft.attachments.isEmpty
     }

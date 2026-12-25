@@ -81,5 +81,6 @@ final class ComposerPreview {
         dismissal = nil
         current = nil
         popover.close()
+        popover.contentViewController = nil
     }
 }

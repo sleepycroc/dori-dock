@@ -12,7 +12,7 @@ extension ComposerNSTextView {
                 if !plain.isEmpty { insertText(plain, replacementRange: selectedRange()) }
                 return true
             }
-            insertFiles(files)
+            insertAttachments(files)
         } catch {
             onError?("Could not save the pasted image: \(error.localizedDescription)")
         }
@@ -22,31 +22,23 @@ extension ComposerNSTextView {
 
 @MainActor
 enum ComposerPasteboard {
-    static func attachments(from board: NSPasteboard) throws -> [URL] {
+    static func attachments(from board: NSPasteboard) throws -> [PendingAttachment] {
         // Finder can advertise both the file and a rendering of it. Prefer the original.
         if board.availableType(from: [.fileURL]) != nil,
            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
-            return urls
+            return urls.map(PendingAttachment.file)
         }
         // A copied text selection can also include an image of the selection.
         if board.availableType(from: [.string]) != nil,
            let text = board.string(forType: .string), !text.isEmpty {
             return []
         }
-        if let png = board.data(forType: .png) { return [try saveImage(png)] }
+        if let png = board.data(forType: .png) { return [try .pastedImage(png)] }
         guard let type = board.types?.first(where: { UTType($0.rawValue)?.conforms(to: .image) == true }),
               let data = board.data(forType: type),
               let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return [] }
-        return [try saveImage(png)]
-    }
-
-    private static func saveImage(_ png: Data) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dori-dock-pasted")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent(UUID().uuidString + ".png")
-        try png.write(to: url, options: .atomic)
-        return url
+        return [try .pastedImage(png)]
     }
 
     static func droppedFiles(_ providers: [NSItemProvider]) async -> [URL] {
