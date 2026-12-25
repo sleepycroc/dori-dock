@@ -15,8 +15,7 @@ public struct ConversationDrafts: Sendable {
         get { entries[Target(profileId: profileId, threadId: threadId)] ?? MessageDraft() }
         set {
             let target = Target(profileId: profileId, threadId: threadId)
-            let empty = newValue.text.isEmpty && newValue.attachments.isEmpty
-            entries[target] = empty && !newValue.busy && !newValue.reviewing && newValue.mode == nil ? nil : newValue
+            entries[target] = newValue.isEmpty && !newValue.busy && newValue.mode == nil ? nil : newValue
         }
     }
 }
@@ -29,8 +28,12 @@ public struct MessageDraft: Sendable {
         public let attachments: [PendingAttachment]
     }
 
-    public var text = ""
-    public var attachments: [PendingAttachment] = []
+    public var text = "" {
+        didSet { resetReviewIfEmpty() }
+    }
+    public var attachments: [PendingAttachment] = [] {
+        didSet { resetReviewIfEmpty() }
+    }
     /// Both composers share the same lock while resolving a drop or delivering the draft.
     public var busy = false
     /// The send mode chosen for this message only; nil uses the profile's mode.
@@ -39,6 +42,14 @@ public struct MessageDraft: Sendable {
     public private(set) var rawInput: String?
 
     public init() {}
+
+    fileprivate var isEmpty: Bool { text.isEmpty && attachments.isEmpty }
+
+    private mutating func resetReviewIfEmpty() {
+        guard isEmpty else { return }
+        rawInput = nil
+        source = .text
+    }
 
     public var reviewing: Bool { rawInput != nil }
     public var canSubmit: Bool {

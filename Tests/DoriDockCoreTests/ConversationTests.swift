@@ -137,6 +137,37 @@ struct ConversationTests {
         #expect(!drafts["one", nil].canSubmit)
     }
 
+    @Test func removingLastAttachmentAfterReviewAllowsFreshDictation() {
+        var drafts = ConversationDrafts()
+        drafts["one", nil].attachments = [.image(Data([1]))]
+        drafts["one", nil].review()
+        #expect(drafts["one", nil].reviewing)
+
+        drafts["one", nil].attachments.remove(at: 0)
+        #expect(!drafts["one", nil].reviewing)
+        drafts["one", nil].capture("hello")
+        let draft = drafts["one", nil]
+        #expect(draft.text == "hello")
+        #expect(draft.reviewing)
+        #expect(draft.source == .voice)
+        #expect(draft.submission?.rawInput == "hello")
+    }
+
+    @Test func clearingTextEndsVoiceReviewOnlyWhenAttachmentsAreGone() {
+        var draft = MessageDraft()
+        draft.capture("original")
+        draft.attachments = [.image(Data([1]))]
+        draft.text = ""
+        #expect(draft.reviewing)
+        draft.attachments.removeAll()
+        #expect(!draft.reviewing)
+        #expect(draft.source == .text)
+        draft.capture("next")
+        draft.text = ""
+        #expect(!draft.reviewing)
+        #expect(draft.rawInput == nil)
+    }
+
     @Test func messageModeStaysWithItsDraftUntilTheDraftIsCleared() {
         var drafts = ConversationDrafts()
         drafts["one", nil].mode = .followUp
