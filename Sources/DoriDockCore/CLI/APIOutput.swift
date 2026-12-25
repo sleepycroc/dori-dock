@@ -65,15 +65,14 @@ enum APIOutput {
 
         var directory: String { store.directory.path }
 
-        private func file(_ path: String, exists: Bool) -> [String: Any] {
-            let name = store.originalName(ofCopyAt: path, indexedName: indexed[Data(path.utf8)])
+        /// `managed` needs dori-dock's own record of this copy: its index, or the message it was sent with.
+        private func file(_ path: String, exists: Bool, sentWith recorded: Set<Data>) -> [String: Any] {
+            let key = Data(path.utf8)
+            let recordedName = indexed[key] ?? (recorded.contains(key) ? (path as NSString).lastPathComponent : nil)
+            let name = recordedName.flatMap { store.holdsCopy(at: path) ? $0 : nil }
             var fields: [String: Any] = ["path": path, "exists": exists, "managed": name != nil]
             if let name { fields["name"] = name }
             return fields
-        }
-
-        private func segment(_ path: String, exists: Bool) -> [String: Any] {
-            file(path, exists: exists).merging(["type": "file"]) { current, _ in current }
         }
 
         /// The evidence entries that name a file by its full path, with their position in `evidence`.
@@ -82,7 +81,7 @@ enum APIOutput {
                 let url = URL(string: value).flatMap { $0.isFileURL && ["", "localhost"].contains($0.host ?? "") ? $0 : nil }
                 let path = url?.path ?? PathExpansion.expand(value, home: NSHomeDirectory())
                 guard path.hasPrefix("/") else { return nil }
-                return file(path, exists: MessageFiles.isRegularFile(path)).merging(["index": index]) { current, _ in current }
+                return file(path, exists: MessageFiles.isRegularFile(path), sentWith: []).merging(["index": index]) { current, _ in current }
             }
         }
 
@@ -114,8 +113,13 @@ enum APIOutput {
             return result
         }
 
-        func segments(in text: String) -> [[String: Any]] {
+        func segments(of message: DockMessage) -> [[String: Any]] {
+            let text = message.text
+            let recorded = Set(store.recordedCopies(of: message).map { Data($0.utf8) })
             var result: [[String: Any]] = []
+            func segment(_ path: String, exists: Bool) -> [String: Any] {
+                file(path, exists: exists, sentWith: recorded).merging(["type": "file"]) { current, _ in current }
+            }
             func appendUnmanaged(_ remainder: Substring) {
                 guard !remainder.isEmpty else { return }
                 let parts = MessageFiles.segments(in: String(remainder), home: NSHomeDirectory()) { path in
@@ -144,7 +148,7 @@ enum APIOutput {
             "id": message.id, "role": message.role.rawValue, "text": message.text,
             "source": message.source.rawValue, "createdAt": timestamp(message.createdAt),
             "laneKey": message.laneKey as Any, "evidence": message.evidence,
-            "evidenceFiles": copies.evidenceFiles(message.evidence), "segments": copies.segments(in: message.text),
+            "evidenceFiles": copies.evidenceFiles(message.evidence), "segments": copies.segments(of: message),
         ]
     }
 }

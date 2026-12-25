@@ -26,7 +26,7 @@ extension APICommandTests {
         let copy = try #require(try files().keys.first)
         #expect(try files() == [copy: "a \"b\".txt"])
 
-        // A copy from before the index existed: it is known by its place, and its original name is not recorded.
+        // A copy from before the index existed: its message records it, but not its original name.
         let index = paths.attachmentsDirectory(id).appendingPathComponent(".index.jsonl")
         let entries = try Data(contentsOf: index)
         try FileManager.default.removeItem(at: index)
@@ -69,6 +69,103 @@ extension APICommandTests {
             let reported = paths.filter { indexed || $0 != link.path }
             #expect(files == Dictionary(uniqueKeysWithValues: reported.map { ($0, String?.none) }), "indexed=\(indexed)")
         }
+    }
+
+    private var index: URL { paths.attachmentsDirectory(id).appendingPathComponent(".index.jsonl") }
+
+    private func files(in thread: String, message: Int = 0) throws -> [String: String?] {
+        let messages = try #require(try api("messages", "--thread", thread)["messages"] as? [Object])
+        return try provenance(messages[message]["segments"])
+    }
+
+    /// The provenance of a path that a text-only send, a reply and a lane's evidence name.
+    private func mentions(of path: String) throws -> [[String: String?]] {
+        let sent = try #require(try api("send", "--text", path)["threadId"] as? String)
+        try ThreadService(profile: profile, paths: paths).reply(threadId: sent, text: path)
+        let evidence = [path, URL(fileURLWithPath: path).absoluteString]
+        try ThreadStore(profileId: id, paths: paths).appendMessage(DockMessage(
+            id: UUID().uuidString, threadId: sent, role: .lane, text: "done", source: .cli, createdAt: Date(), evidence: evidence
+        ))
+        let messages = try #require(try api("messages", "--thread", sent)["messages"] as? [Object])
+        return try [provenance(messages[0]["segments"]), provenance(messages[1]["segments"]),
+                    provenance(messages[2]["evidenceFiles"])]
+    }
+
+    // The app of that time left either markers or nothing where the files went.
+    @Test func copiesFromBeforeTheIndexAreManagedInTheMessageTheyWereSentWith() throws {
+        defer { cleanUp() }
+        let photo = home.appendingPathComponent("photo.png")
+        let plan = home.appendingPathComponent("project plan (1).pdf")
+        for file in [photo, plan] { try Data([1]).write(to: file) }
+        let service = try ThreadService(profile: profile, paths: paths)
+        let marker = MessageDraft.marker
+        for typed in ["", " Look at these \n", marker + marker, "See \(marker), then\n\(marker) please", "\(marker)!\(marker)\n"] {
+            let thread = try service.send(text: typed, source: .text, attachments: [.file(photo), .file(plan)])
+            try FileManager.default.removeItem(at: index)
+            #expect(Set(try files(in: thread).values) == ["photo.png", "project plan (1).pdf"], "\(typed)")
+        }
+    }
+
+    @Test func fileBesideACopyIsNotManaged() throws {
+        defer { cleanUp() }
+        let source = home.appendingPathComponent("a \"b\".txt")
+        try Data([1]).write(to: source)
+        let thread = try #require(try api("send", "--attach", source.path)["threadId"] as? String)
+        let copy = try #require(try files(in: thread).keys.first)
+        let folder = URL(fileURLWithPath: copy).deletingLastPathComponent()
+        let sibling = folder.appendingPathComponent("unrelated.txt").path
+        try Data([2]).write(to: URL(fileURLWithPath: sibling))
+        for indexed in [true, false] {
+            if !indexed { try FileManager.default.removeItem(at: index) }
+            #expect(try mentions(of: sibling) == Array(repeating: [sibling: nil], count: 3), "indexed=\(indexed)")
+            #expect(try files(in: thread) == [copy: indexed ? "a \"b\".txt" : "a _b_.txt"])
+        }
+        // An edited dictation differs from its transcript just as an attachment would make it.
+        let service = try ThreadService(profile: profile, paths: paths)
+        let dictated = try service.send(text: "Look\n" + sibling, source: .voice, rawInput: "Look")
+        #expect(try files(in: dictated) == [sibling: nil])
+
+        let renamed = folder.appendingPathComponent("renamed.txt").path
+        try FileManager.default.moveItem(atPath: copy, toPath: renamed)
+        #expect(try mentions(of: renamed) == Array(repeating: [renamed: nil], count: 3))
+    }
+
+    @Test func linkedAttachmentsDirectoryAddsNoCopies() throws {
+        defer { cleanUp() }
+        let source = home.appendingPathComponent("notes.txt")
+        try Data([1]).write(to: source)
+        let thread = try #require(try api("send", "--attach", source.path)["threadId"] as? String)
+        let copy = try #require(try files(in: thread).keys.first)
+        let directory = paths.attachmentsDirectory(id)
+        let elsewhere = home.appendingPathComponent("elsewhere")
+        try FileManager.default.moveItem(at: directory, to: elsewhere)
+        try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: elsewhere)
+        let folder = UUID().uuidString
+        try FileManager.default.createDirectory(at: elsewhere.appendingPathComponent(folder), withIntermediateDirectories: false)
+        try Data([2]).write(to: elsewhere.appendingPathComponent(folder + "/example.txt"))
+        let outside = directory.path + "/\(folder)/example.txt"
+        #expect(try mentions(of: outside) == Array(repeating: [outside: nil], count: 3))
+        // The recorded copy moved along with the directory.
+        #expect(try files(in: thread) == [copy: "notes.txt"])
+    }
+
+    @Test func linkInPlaceOfACopyIsNotManagedEvenInsideTheDirectory() throws {
+        defer { cleanUp() }
+        let source = home.appendingPathComponent("notes.txt")
+        try Data([1]).write(to: source)
+        let thread = try #require(try api("send", "--attach", source.path)["threadId"] as? String)
+        let other = try #require(try api("send", "--attach", source.path)["threadId"] as? String)
+        let copy = try #require(try files(in: thread).keys.first)
+        let target = try #require(try files(in: other).keys.first)
+        try FileManager.default.removeItem(atPath: copy)
+        try FileManager.default.createSymbolicLink(atPath: copy, withDestinationPath: target)
+        #expect(try files(in: thread) == [copy: nil])
+
+        let folder = (copy as NSString).deletingLastPathComponent
+        try FileManager.default.removeItem(atPath: folder)
+        try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: (target as NSString).deletingLastPathComponent)
+        #expect(try files(in: thread) == [copy: nil])
+        #expect(try files(in: other) == [target: "notes.txt"])
     }
 
     @Test func evidenceFilesReportPositionExistenceAndProvenance() throws {

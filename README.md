@@ -156,8 +156,10 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   returns the page of messages just before this one, otherwise it is `null`. A `--before` ID that is not in
   the thread is `not_found`.
 - In `messages`, a file has `managed:true` when it is a copy dori-dock made of an attachment, with the
-  attachment's original `name`. This also covers copies from before dori-dock indexed them, while they exist.
-  Any other file has `managed:false` and no `name`, including a link inside the attachments directory.
+  attachment's original `name`. That needs dori-dock's own record of the copy, and the path must still hold a
+  regular file in the attachments directory, or nothing if the copy is gone. Copies from before dori-dock indexed
+  them are recorded only in the message they were sent with, so only that message reports them as managed, and not
+  when it was dictated. Any other file has `managed:false` and no `name`, even beside a copy.
   Managed copies are always in `attachmentsDirectory`, the profile's own directory.
   `evidenceFiles` describes the `evidence` entries that are a full path or file URL:
   `{"index":0,"path":"...","exists":true,"managed":false}`, where `index` is the position in `evidence`.
