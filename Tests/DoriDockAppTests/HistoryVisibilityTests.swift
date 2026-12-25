@@ -65,7 +65,28 @@ struct HistoryVisibilityTests {
         return Snapshot(viewport: viewport, document: document.bounds, rows: rows)
     }
 
-    enum Scenario: CaseIterable { case append, scroll, resize, tallFirst }
+    enum Scenario: CaseIterable {
+        case append, scroll, resize, height, deepWidth, tallFirst
+
+        var moves: Int {
+            switch self {
+            case .append: 0
+            case .scroll: 40
+            case .resize, .height: 3
+            case .deepWidth: 28
+            case .tallFirst: 12
+            }
+        }
+
+        func resized(_ size: CGSize) -> CGSize? {
+            switch self {
+            case .resize: CGSize(width: size.width + 100, height: size.height)
+            case .height: CGSize(width: size.width, height: size.height - 16)
+            case .deepWidth: CGSize(width: size.width + 5, height: size.height)
+            case .append, .scroll, .tallFirst: nil
+            }
+        }
+    }
 
     @Test(.serialized, arguments: [false, true], Scenario.allCases)
     func historyFillsViewportOnOpenScrollAppendAndSwitch(compact: Bool, scenario: Scenario) async throws {
@@ -89,7 +110,8 @@ struct HistoryVisibilityTests {
             let lines: Int
             switch scenario {
             case .tallFirst: lines = index == 0 ? 32 : 1
-            case .append, .scroll, .resize: lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
+            case .append, .scroll, .resize, .height, .deepWidth:
+                lines = index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
             }
             var text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
             if scenario == .tallFirst { text.removeLast() }
@@ -129,9 +151,9 @@ struct HistoryVisibilityTests {
             host.rootView = ConversationView(profile: profile, messages: items, compact: compact)
             var state = try await settle("\(count) messages")
             state.expectBottom(messages[count - 1].id, padding: padding)
-            if (scenario == .scroll || scenario == .resize) && count == 98 {
+            if scenario.moves > 0 && count == (scenario == .tallFirst ? counts.upperBound : counts.lowerBound) {
                 let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
-                for step in 1...(scenario == .resize ? 3 : 10) {
+                for step in 1...scenario.moves {
                     scroll.contentView.scroll(to: CGPoint(x: 0, y: state.viewport.minY - 120))
                     scroll.reflectScrolledClipView(scroll.contentView)
                     let next = try await settle("scroll \(step)")
@@ -139,13 +161,14 @@ struct HistoryVisibilityTests {
                     #expect(next.bottomGap > state.bottomGap, "Snapped back on scroll \(step)")
                     state = next
                 }
-                if scenario == .resize {
-                    for width in [size.width + 100, size.width] {
-                        window.setContentSize(CGSize(width: width, height: size.height))
-                        let resized = try await settle("width \(width)")
+                if let changed = scenario.resized(size) {
+                    for target in [changed, size] {
+                        window.setContentSize(target)
+                        let resized = try await settle("resize \(target)")
                         try resized.expectSamePosition(as: state)
                     }
                 }
+                if scenario == .height || scenario == .deepWidth { return }
             }
         }
         let other = messages.prefix(counts.lowerBound).map { message in

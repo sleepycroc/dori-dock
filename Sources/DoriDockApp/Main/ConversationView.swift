@@ -12,28 +12,31 @@ struct ConversationView: View {
     private struct Viewport: Equatable {
         let size: CGSize
         let gap: CGFloat
+        let lastID: String?
     }
 
     @State private var previousViewport: Viewport?
     @State private var anchorSize: CGSize = .zero
+    @State private var layoutWidth: CGFloat = 0
     @State private var tailHeight: CGFloat = 0
     @State private var resizeAnchor: UnitPoint = .bottom
 
-    // A short bubble with its timestamp and spacing costs about four lines.
-    // Keep several screens together without laying out more than 40 rows eagerly.
-    private var recentStart: Int {
-        var remainingLines = 160
-        for index in messages.indices.reversed() {
-            remainingLines -= 4
-            if remainingLines > 0 {
-                for byte in messages[index].text.utf8 where byte == UInt8(ascii: "\n") {
-                    remainingLines -= 1
-                    if remainingLines == 0 { break }
-                }
+    // Estimate older history in small, stable groups rather than individual variable-height rows.
+    private static let pageSize = 4
+
+    private var olderPages: Int {
+        // Budget four lines per bubble including its timestamp and spacing, plus explicit breaks.
+        var remaining = 320
+        let recent = messages.indices.suffix(40)
+        for index in recent.reversed() {
+            remaining -= 4
+            for byte in messages[index].text.utf8 where byte == UInt8(ascii: "\n") {
+                remaining -= 1
+                if remaining <= 0 { break }
             }
-            if remainingLines <= 0 && messages.count - index >= 3 { return index }
+            if remaining <= 0 { return index / Self.pageSize }
         }
-        return messages.startIndex
+        return recent.startIndex / Self.pageSize
     }
 
     private func row(_ message: DockMessage) -> some View {
@@ -43,13 +46,20 @@ struct ConversationView: View {
     var body: some View {
         let spacing: CGFloat = compact ? 10 : 14
         let padding: CGFloat = compact ? 12 : 20
-        let start = recentStart
+        let pages = olderPages
+        let start = pages * Self.pageSize
+        let lastID = messages.last?.id
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: spacing) {
                     if start > 0 {
                         LazyVStack(spacing: spacing) {
-                            ForEach(messages[..<start]) { message in row(message) }
+                            ForEach(0..<pages, id: \.self) { page in
+                                let first = page * Self.pageSize
+                                VStack(spacing: spacing) {
+                                    ForEach(messages[first..<(first + Self.pageSize)]) { message in row(message) }
+                                }
+                            }
                         }
                     }
                     // The target must contribute its measured height, not a lazy estimate.
@@ -57,47 +67,43 @@ struct ConversationView: View {
                         ForEach(messages[start...]) { message in row(message) }
                     }
                     .padding(.bottom, padding)
-                    .onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.size.height
-                    } action: { height in
-                        tailHeight = height
-                    }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { tailHeight = $0 }
                     .id(Target.bottom)
                 }
                 .padding([.horizontal, .top], padding)
                 .onGeometryChange(for: Viewport.self) { geometry in
                     let bounds = geometry.bounds(of: .scrollView) ?? .zero
-                    return Viewport(size: bounds.size, gap: geometry.size.height - bounds.maxY)
+                    return Viewport(size: bounds.size, gap: geometry.size.height - bounds.maxY, lastID: lastID)
                 } action: { viewport in
                     // Only a viewport resize, never a change in lazy estimates, can move the reader.
                     defer { previousViewport = viewport }
-                    guard let previousViewport, previousViewport.size != viewport.size else { return }
-                    if previousViewport.gap <= 1 || previousViewport.size.height == 0 {
+                    guard let previousViewport, previousViewport.lastID != nil,
+                          previousViewport.size != viewport.size else { return }
+                    if previousViewport.lastID != lastID || previousViewport.gap <= 1 || previousViewport.size.height == 0 {
                         resizeAnchor = .bottom
-                    } else if previousViewport.size.width != viewport.size.width,
-                              tailHeight >= previousViewport.size.height + previousViewport.gap {
+                    } else if tailHeight >= previousViewport.size.height + previousViewport.gap,
+                              tailHeight > viewport.size.height {
                         // Align the same point in the target and viewport as before reflow.
-                        let y = 1 - previousViewport.gap / (tailHeight - previousViewport.size.height)
-                        resizeAnchor = UnitPoint(x: 0.5, y: y)
+                        let offset = tailHeight - previousViewport.size.height - previousViewport.gap
+                        resizeAnchor = UnitPoint(x: 0.5, y: min(1, offset / (tailHeight - viewport.size.height)))
                     } else {
                         return
                     }
+                    // A height change doesn't invalidate line wrapping or the measured pages.
+                    if previousViewport.size.width != viewport.size.width { layoutWidth = viewport.size.width }
                     anchorSize = viewport.size
                 }
             }
-            // A different thread or wrapping width invalidates estimated row heights.
-            .id(messages.first?.threadId)
-            .id(anchorSize.width)
-            .overlay {
-                if messages.isEmpty { emptyState }
-            }
-            .onChange(of: messages.last?.id, initial: true) { _, id in
+            .overlay { if messages.isEmpty { emptyState } }
+            .onChange(of: lastID) { _, id in
                 if id != nil { proxy.scrollTo(Target.bottom, anchor: .bottom) }
             }
-            .onChange(of: anchorSize) {
-                proxy.scrollTo(Target.bottom, anchor: resizeAnchor)
+            .onChange(of: anchorSize, initial: true) {
+                proxy.scrollTo(Target.bottom, anchor: previousViewport?.lastID == lastID ? resizeAnchor : .bottom)
             }
         }
+        .id(messages.first?.threadId)
+        .id(layoutWidth)
     }
 
     private var emptyState: some View {
