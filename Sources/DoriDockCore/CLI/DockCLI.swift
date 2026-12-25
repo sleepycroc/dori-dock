@@ -36,6 +36,13 @@ public struct DockCLI: Sendable {
         case ["--version"]: return .success(DoriDock.version)
         default: break
         }
+        if arguments.first == "api" {
+            do {
+                return .success(try APICommand(arguments.dropFirst()).run(paths: paths, omo: omo, emit: emit))
+            } catch {
+                return APIOutput.failure(error, fallback: runtimeMessage(error))
+            }
+        }
         do {
             let (id, command) = try Command.parse(arguments)
             let settings = SettingsStore(paths: paths, locations: .init())

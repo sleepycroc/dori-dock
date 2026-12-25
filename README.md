@@ -127,6 +127,42 @@ dori-dock --version
 
 `REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--thread none` (a lane with no thread) is skipped with a note and exits 0. `history` prints the latest `N` messages of a thread (default 50), oldest first, one per line as `<ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]`; it is read-only and works with both deliveries. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
 
+### API for external clients
+
+```text
+dori-dock api version
+dori-dock api profiles
+dori-dock api threads --dori ID [--query Q] [--status working|waiting|done]
+dori-dock api messages --dori ID --thread REF [--limit N]
+dori-dock api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]
+dori-dock api mark-seen --dori ID --thread REF
+dori-dock api watch --dori ID [--interval SECONDS]
+```
+
+Each stdout line is one JSON object with `"api":1`. Changes are additive-only within version 1:
+ignore unknown fields. Timestamps are ISO 8601 UTC; absent titles, dates and lane fields are `null`.
+Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
+`usage` exits 64; `not_found`, `delivery` and `internal` exit 1.
+
+- `version` returns `app` (the app version). `profiles` returns `profiles` with `id`, `name` and `selected`.
+- `threads` syncs lanes and returns `threads` in activity order, using the app’s title search.
+  Each thread has `id`, `title`, `displayTitle`, `status`, `createdAt`, `updatedAt`, `finishedAt`,
+  `lastSeenAt`, `laneKey`, `laneStatus` and `unseenDone`.
+- `messages` returns `thread` and the latest `messages` (default 200), oldest first, without marking seen.
+  Messages have `id`, `role`, `text`, `source`, `createdAt`, `laneKey`, `evidence` and `segments`.
+  Segments are `{"type":"text","text":"..."}` or `{"type":"file","path":"...","exists":true}`.
+  Missing managed copies have `exists:false`; other missing paths remain text.
+- `send` requires text or files. Use `{attach:2}` to place the second copy inline; unused files
+  follow the text in argument order. The source defaults to `text`. The result has `threadId`,
+  `messageId` and the current thread `status`. Reuse the same `--message-id` UUID on retries
+  within a profile: the original send wins, including its thread and copies. Without `--thread`
+  the supplied UUID also identifies the new thread.
+- `mark-seen` returns the updated `thread`.
+- `watch` syncs before `{"api":1,"event":"ready"}`, then on store notifications and every
+  5 seconds by default. It emits `thread.changed` with `thread` for new threads and changes to
+  status, activity, title, finish or seen time, followed by `thread.done` with `thread` for a new
+  finish. It does not replay prior completions. Stop the process to unsubscribe.
+
 ## Agent skills
 
 This repository ships two agent skills under `skills/` for running work through a Dori on omo:

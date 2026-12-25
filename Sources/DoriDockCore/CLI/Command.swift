@@ -29,6 +29,16 @@ enum Command {
       --help
       --version
 
+    API for external clients (JSON, additive-only within version 1):
+      api version
+      api profiles
+      api threads --dori ID [--query Q] [--status working|waiting|done]
+      api messages --dori ID --thread REF [--limit N]
+      api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]
+      api mark-seen --dori ID --thread REF
+      api watch --dori ID [--interval SECONDS]
+    Use {attach:N} in text for inline files (1-based). Watch streams one JSON object per line.
+
     REF is dock:<id> or <id>. Send prints the thread ID.
     --thread none skips an unlinked lane with a note on stderr and exits successfully.
     History prints the latest N messages (default 50), oldest first, one per line, and changes nothing.
