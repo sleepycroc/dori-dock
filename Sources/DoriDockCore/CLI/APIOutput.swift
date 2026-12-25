@@ -45,91 +45,79 @@ enum APIOutput {
     }
 
     struct Copies {
-        private let prefixes: Set<String>
-        private let byFolder: [String: [String]]
+        private let indexed: Set<Data>
+        private let maxSpaces: Int
+        private static let closers = ")]>\"'`.,;:!?"
+        private let maxClosingSuffix: Int
 
         init(paths: DockPaths, profileId: String) throws {
-            let directory = paths.attachmentsDirectory(profileId).absoluteURL
-            let prefix = directory.path + "/"
-            prefixes = [prefix, "file://" + prefix, directory.absoluteString]
-            let indexed = try AttachmentStore(paths: paths, profileId: profileId).indexedPaths()
-            byFolder = Dictionary(grouping: indexed.filter { $0.hasPrefix(prefix) }) {
-                String($0.dropFirst(prefix.count).prefix { $0 != "/" })
-            }
+            let prefix = paths.attachmentsDirectory(profileId).absoluteURL.path + "/"
+            let copies = try AttachmentStore(paths: paths, profileId: profileId).indexedPaths()
+                .filter { $0.hasPrefix(prefix) }
+            indexed = Set(copies.map { Data($0.utf8) })
+            maxSpaces = copies.lazy.map { $0.filter(\.isWhitespace).count }.max() ?? 0
+            maxClosingSuffix = copies.lazy.map { $0.reversed().prefix(while: Self.closers.contains).count }.max() ?? 0
         }
 
-        private func endsToken(_ rest: Substring) -> Bool {
-            guard let next = rest.first, !next.isWhitespace else { return true }
-            return ".,;:!?)]}>\"'".contains(next) && (rest.dropFirst().first?.isWhitespace ?? true)
-        }
-
-        private func match(in input: Substring) -> (path: String, end: String.Index)? {
-            guard let prefix = prefixes.first(where: { input.hasPrefix($0) }) else { return nil }
-            let folder = input.dropFirst(prefix.count).prefix { $0 != "/" }
-            guard let paths = byFolder[String(folder)] else { return nil }
-            let isURL = prefix.hasPrefix("file://")
-            var longest: (path: String, end: String.Index)?
-            for path in paths {
-                let forms = isURL
-                    ? ["file://" + path, URL(fileURLWithPath: path, isDirectory: false).absoluteString]
-                    : [path]
-                for form in forms where input.hasPrefix(form) && input.utf8.starts(with: form.utf8) {
-                    let end = input.index(input.startIndex, offsetBy: form.count)
-                    if end > (longest?.end ?? input.startIndex) { longest = (path, end) }
-                }
-            }
-            return longest
-        }
-
-        func split(_ text: String) -> [[String: Any]] {
-            var result: [[String: Any]] = []
-            var start = text.startIndex
-            var search = start
-            while search < text.endIndex {
-                var lower = search
-                search = text.index(after: search)
-                guard text[lower] == "/" || text[lower] == "f" else { continue }
-                if let previous = text[..<lower].last,
-                   !previous.isWhitespace && !"\"'`[({<=".contains(previous) { continue }
-                guard let (path, end) = match(in: text[lower...]),
-                      !MessageFiles.isRegularFile(path) else { continue }
-
-                var upper = end
-                // Consume only the wrapper the sender uses for inline spaced copies.
-                if lower > start, text[lower] == "/", path.contains(where: \.isWhitespace) {
-                    let wrapped = AttachmentStore.inlinePath(URL(fileURLWithPath: path))
-                    let before = text.index(before: lower)
-                    if text[before...].hasPrefix(wrapped) {
-                        lower = before
-                        upper = text.index(before, offsetBy: wrapped.count)
+        private func matches(in text: String) -> [(range: Range<String.Index>, path: String)] {
+            guard !indexed.isEmpty else { return [] }
+            let words = text.split(whereSeparator: \.isWhitespace)
+            var result: [(Range<String.Index>, String)] = []
+            var next = 0
+            for i in words.indices where i >= next {
+                let first = words[i].drop { "([<\"'`".contains($0) }
+                let url = first.hasPrefix("file://")
+                guard url || first.first == "/" else { continue }
+                // Every additional word needs at least one whitespace character in the indexed path.
+                spans: for j in (i...min(i + maxSpaces, words.count - 1)).reversed() {
+                    var core = text[first.startIndex..<words[j].endIndex]
+                    while let last = core.last, Self.closers.contains(last) { core.removeLast() }
+                    // Strip greedily, but a closer can belong to the indexed name itself (e.g. "plan (1)").
+                    let suffix = text[core.endIndex..<words[j].endIndex].prefix(maxClosingSuffix)
+                    for end in Array(suffix.indices) + [suffix.endIndex] {
+                        let token = text[first.startIndex..<end]
+                        let path = url ? String(token.dropFirst("file://".count)).removingPercentEncoding : String(token)
+                        guard let path, indexed.contains(Data(path.utf8)) else { continue }
+                        result.append((first.startIndex..<end, path))
+                        next = j + 1
+                        break spans
                     }
                 }
-                guard endsToken(text[upper...]) else { continue }
-                if start < lower { result.append(["type": "text", "text": String(text[start..<lower])]) }
-                result.append(["type": "file", "path": path, "exists": false])
-                start = upper
-                search = upper
             }
-            if result.isEmpty || start < text.endIndex {
-                result.append(["type": "text", "text": String(text[start...])])
+            return result
+        }
+
+        func segments(in text: String) -> [[String: Any]] {
+            var result: [[String: Any]] = []
+            func appendUnmanaged(_ remainder: Substring) {
+                guard !remainder.isEmpty else { return }
+                let parts = MessageFiles.segments(in: String(remainder), home: NSHomeDirectory()) { path in
+                    !indexed.contains(Data(path.utf8)) && MessageFiles.isRegularFile(path)
+                }
+                for part in parts {
+                    switch part {
+                    case .text(let value): result.append(["type": "text", "text": value])
+                    case .file(let file):
+                        result.append(["type": "file", "path": file.path, "exists": true])
+                    }
+                }
             }
+            var start = text.startIndex
+            for (range, path) in matches(in: text) {
+                appendUnmanaged(text[start..<range.lowerBound])
+                result.append(["type": "file", "path": path, "exists": FileManager.default.fileExists(atPath: path)])
+                start = range.upperBound
+            }
+            appendUnmanaged(text[start...])
             return result
         }
     }
 
     static func message(_ message: DockMessage, copies: Copies) -> [String: Any] {
-        let parts = MessageFiles.segments(in: message.text, home: NSHomeDirectory())
-        let segments = parts.flatMap { part -> [[String: Any]] in
-            switch part {
-            case .text(let value): return copies.split(value)
-            case .file(let file):
-                return [["type": "file", "path": file.path, "exists": true]]
-            }
-        }
         return [
             "id": message.id, "role": message.role.rawValue, "text": message.text,
             "source": message.source.rawValue, "createdAt": timestamp(message.createdAt),
-            "laneKey": message.laneKey as Any, "evidence": message.evidence, "segments": segments,
+            "laneKey": message.laneKey as Any, "evidence": message.evidence, "segments": copies.segments(in: message.text),
         ]
     }
 }

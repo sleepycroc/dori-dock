@@ -80,7 +80,7 @@ struct APICommandTests {
         #expect(message["id"] as? String == sent["messageId"] as? String)
         let parts = try #require(message["segments"] as? [Object])
         #expect(parts.compactMap { $0["type"] as? String } == ["text", "file", "text", "file"])
-        #expect(parts.compactMap { $0["text"] as? String } == ["before ", " after /missing-plain-text\n"])
+        #expect(parts.compactMap { $0["text"] as? String } == ["before <", "> after /missing-plain-text\n"])
         let copies = parts.compactMap { $0["path"] as? String }
         try #require(copies.count == 2)
         #expect(copies.allSatisfy { $0.hasPrefix(paths.attachmentsDirectory(id).path + "/") })

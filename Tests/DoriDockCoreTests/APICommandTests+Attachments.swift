@@ -3,6 +3,78 @@ import Foundation
 import Testing
 
 extension APICommandTests {
+    @Test func indexedTokenCasesBeforeAndAfterMovingCopies() throws {
+        defer { cleanUp() }
+        let store = try AttachmentStore(paths: paths, profileId: id)
+        func copy(_ name: String) throws -> String {
+            let source = home.appendingPathComponent(name)
+            try Data([1]).write(to: source)
+            return try store.importFile(at: source).path
+        }
+        let photo = try copy("photo.png")
+        let plan = try copy("project plan.pdf")
+        let numbered = try copy("project plan (1).pdf")
+        let bare = try copy("project plan (1)")
+        let readme = try copy("README")
+        let unicode = try copy("café  notes.pdf")
+        let url = URL(fileURLWithPath: numbered).absoluteString
+        let encoded = url.replacingOccurrences(of: "(1)", with: "%281%29")
+        let service = try ThreadService(profile: profile, paths: paths)
+        let existing = home.appendingPathComponent("photo.png").path
+        let rows: [(name: String, input: String, before: String, path: String?, after: String)] = [
+            ("R1 {attach:1} is ready", "\(photo) is ready", "", photo, " is ready"),
+            ("R1 See P.", "See \(photo).", "See ", photo, "."),
+            ("R2 project plan.pdf", plan, "", plan, ""),
+            ("R3 appended project plan (1)", "Please review\n\(bare)", "Please review\n", bare, ""),
+            ("R3 README is ready", "\(readme) is ready", "", readme, " is ready"),
+            ("R3 version", "\(photo) is ready for v2.0", "", photo, " is ready for v2.0"),
+            ("R4 backup", "/x/backup\(photo)", "", nil, ""),
+            ("R4 suffix", "\(photo).bak", "", nil, ""),
+            ("R4 encoded plan", URL(fileURLWithPath: plan).absoluteString, "", plan, ""),
+            ("R4 raw URL", "file://\(plan)", "", plan, ""),
+            ("R4 generated URL and prose", "\(url) is ready", "", numbered, " is ready"),
+            ("R5 raw project plan (1).pdf", numbered, "", numbered, ""),
+            ("R5 %281%29", encoded, "", numbered, ""),
+            ("R5 Foundation URL", url, "", numbered, ""),
+            ("R5 localhost is not an absolute remainder", "file://localhost\(encoded.dropFirst("file://".count))", "", nil, ""),
+            ("R5 Markdown label is not an opener", "[plan](\(numbered)).", "", nil, ""),
+            ("R5 (see P).", "(see \(numbered)).", "(see ", numbered, ")."),
+            ("R5 comma", "\(photo), then text", "", photo, ", then text"),
+            ("R5 quoted", "\"\(photo)\"", "\"", photo, "\""),
+            ("R5 backticks", "`\(numbered)`", "`", numbered, "`"),
+            ("R5 nested", "([<\(photo)>])!?", "([<", photo, ">])!?"),
+            ("R5 wrapped suffix", "<\(photo)>.bak", "", nil, ""),
+            ("R5 backup equals", "/x/backup=\(photo)", "", nil, ""),
+            ("R5 equals", "=\(photo)", "", nil, ""),
+            ("R5 missing non-managed", "\(home.path)/missing", "", nil, ""),
+            ("R5 exact whitespace", unicode, "", unicode, ""),
+            ("R5 collapsed whitespace", unicode.replacingOccurrences(of: "  ", with: " "), "", nil, ""),
+            ("R5 UTF-8 URL", URL(fileURLWithPath: unicode).absoluteString, "", unicode, ""),
+            ("R5 non-indexed existing", existing, "", existing, ""),
+        ]
+        for row in rows { try service.reply(threadId: "tokens", text: row.input) }
+        for present in [true, false] {
+            if !present {
+                for path in [photo, plan, numbered, bare, readme, unicode] {
+                    try FileManager.default.removeItem(atPath: path)
+                }
+            }
+            let messages = try #require(try api("messages", "--thread", "tokens")["messages"] as? [Object])
+            try #require(messages.count == rows.count)
+            for (row, message) in zip(rows, messages) {
+                var expected: [Object] = []
+                if let path = row.path {
+                    if !row.before.isEmpty { expected.append(["type": "text", "text": row.before]) }
+                    expected.append(["type": "file", "path": path, "exists": present || path == existing])
+                    if !row.after.isEmpty { expected.append(["type": "text", "text": row.after]) }
+                } else {
+                    expected = [["type": "text", "text": row.input]]
+                }
+                #expect(message["segments"] as? NSArray == expected as NSArray, "\(row.name), present=\(present)")
+            }
+        }
+    }
+
     @Test func missingCopiesRequireCompletePathOrFileURLTokens() throws {
         defer { cleanUp() }
         let source = home.appendingPathComponent("project plan.pdf")
@@ -80,7 +152,8 @@ extension APICommandTests {
             let ready = [file, ["type": "text", "text": " is ready"]] as NSArray
             let punctuated = [["type": "text", "text": "See "], file, ["type": "text", "text": "."]] as NSArray
             let version = [file, ["type": "text", "text": " is ready for v2.0"]] as NSArray
-            let expected: [NSArray] = [ready, [file] as NSArray, ready, punctuated, version]
+            let wrapped = [["type": "text", "text": "<"], file, ["type": "text", "text": "> is ready"]] as NSArray
+            let expected: [NSArray] = [filename.contains(" ") ? wrapped : ready, [file] as NSArray, ready, punctuated, version]
             #expect(messages.compactMap { $0["segments"] as? NSArray } == expected)
             let owner = try #require(try api("messages", "--thread", appended)["messages"] as? [Object])
             let copy: Object = ["type": "file", "path": second, "exists": exists]
@@ -100,10 +173,10 @@ extension APICommandTests {
         try (lines[0] + lines[1]).write(to: directory.appendingPathComponent(".index.jsonl"))
         let plain = "\n\(folder.path)/unknown.pdf\n\(home.path)/missing.pdf"
         let service = try ThreadService(profile: profile, paths: paths)
-        try service.reply(threadId: "prefix", text: "=\(long), \(short)\(plain)")
+        try service.reply(threadId: "prefix", text: "See \(long), \(short)\(plain)")
         let messages = try #require(try api("messages", "--thread", "prefix")["messages"] as? [Object])
         let expected: [Object] = [
-            ["type": "text", "text": "="], ["type": "file", "path": long, "exists": false],
+            ["type": "text", "text": "See "], ["type": "file", "path": long, "exists": false],
             ["type": "text", "text": ", "], ["type": "file", "path": short, "exists": false],
             ["type": "text", "text": plain],
         ]
