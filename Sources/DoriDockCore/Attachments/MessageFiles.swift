@@ -42,7 +42,7 @@ public enum MessageFiles {
     private static let maxBytes = 1024
     private static let maxFollowingWords = 8
     private static let maxRemovals = 3
-    private static let punctuation = ".,:;!?)]'\""
+    static let punctuation = ".,:;!?)]'\""
 
     public enum Segment: Equatable, Sendable {
         case text(String)
@@ -56,6 +56,12 @@ public enum MessageFiles {
 
     public static func segments(
         in text: String, home: String, fileExists: (String) -> Bool = isRegularFile
+    ) -> [Segment] {
+        segments(in: text, home: home, exactCopy: { _ in nil }, fileExists: fileExists)
+    }
+
+    static func segments(
+        in text: String, home: String, exactCopy: (Substring) -> String?, fileExists: (String) -> Bool
     ) -> [Segment] {
         guard text.contains("/") else { return [.text(text)] }
         var result: [Segment] = []
@@ -93,6 +99,12 @@ public enum MessageFiles {
                 if let wrapped = wrappedPath(in: rest), let path = resolve(wrapped.path) {
                     append(path, replacing: position..<wrapped.end)
                     rest = rest[wrapped.end...].drop(while: \.isWhitespace)
+                    continue
+                }
+                if let path = exactCopy(rest) {
+                    let end = rest.index(position, offsetBy: path.count)
+                    append(path, replacing: position..<end)
+                    rest = rest[end...].drop(while: \.isWhitespace)
                     continue
                 }
                 let word = rest.prefix { !$0.isWhitespace }

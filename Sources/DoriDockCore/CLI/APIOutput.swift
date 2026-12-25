@@ -46,16 +46,36 @@ enum APIOutput {
 
     static func message(_ message: DockMessage, directory: URL) -> [String: Any] {
         let prefix = directory.absoluteURL.path + "/"
-        let parts = MessageFiles.segments(in: message.text, home: NSHomeDirectory()) { path in
+        // Each copy has its own UUID directory. Resolve its actual filename before
+        // considering longer candidates that might merely include surrounding prose.
+        func exactCopy(_ rest: Substring) -> String? {
+            guard rest.hasPrefix(prefix) else { return nil }
+            let folder = rest.dropFirst(prefix.count).prefix(while: { $0 != "/" })
+            guard UUID(uuidString: String(folder)) != nil else { return nil }
+            let parent = prefix + folder
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else { return nil }
+            return names.compactMap { name -> String? in
+                let path = parent + "/" + name
+                guard rest.hasPrefix(path), MessageFiles.isRegularFile(path) else { return nil }
+                if let next = rest.dropFirst(path.count).first,
+                   !next.isWhitespace && !MessageFiles.punctuation.contains(next) { return nil }
+                return path
+            }.max { $0.count < $1.count }
+        }
+        let inline = message.rawInput?.contains("{attach:") == true
+            || message.rawInput?.contains(MessageDraft.marker) == true
+        let parts = MessageFiles.segments(in: message.text, home: NSHomeDirectory(), exactCopy: exactCopy) { path in
             if MessageFiles.isRegularFile(path) { return true }
             guard path.hasPrefix(prefix) else { return false }
             let components = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
             guard components.count == 2, UUID(uuidString: String(components[0])) != nil,
                   !["", ".", ".."].contains(String(components[1])) else { return false }
             // Longest-path probing must not turn prose after a missing inline token into its name.
-            return !components[1].contains(where: \.isWhitespace)
-                || message.text.split(whereSeparator: \.isNewline).contains { $0 == path }
-                || ["<", "\"", "'", "`"].contains { message.text.contains($0 + path + ($0 == "<" ? ">" : $0)) }
+            if !inline, message.role == .owner,
+               message.text.split(whereSeparator: \.isNewline).contains(where: { $0 == path }) { return true }
+            if let last = path.last, !MessageFiles.punctuation.contains(last),
+               !components[1].contains(where: \.isWhitespace) { return true }
+            return ["<", "\"", "'", "`"].contains { message.text.contains($0 + path + ($0 == "<" ? ">" : $0)) }
         }
         let segments = parts.map { part -> [String: Any] in
             switch part {
