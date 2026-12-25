@@ -189,10 +189,12 @@ final class HistoryLanding {
         let messages = site.messages
         let lowest = lowestDisplayed(in: messages)
         if let awaited = progress.awaited {
-            // No row at all means the request overshot. Any other row means it has not been applied yet, unless
-            // the row the page began at is gone too: then the request moved the view elsewhere.
-            let left = progress.page.map { !displayed.contains(messages[$0.row].id) } ?? false
-            guard displayed.contains(awaited) || lowest == nil || left else { return repeatPage(at: site) }
+            // No row at all means the request went past the end. Rows above the one the page began at mean that
+            // the stack threw the view back, and the landing goes on from there. Any other row means that the
+            // request has not been applied yet, or that it went too far, which the stack undoes in a later pass.
+            // Rows the request skipped say nothing about where the view will rest, even with the newest in place.
+            let thrownBack = lowest.flatMap { lowest in progress.page.map { lowest < $0.row } } ?? false
+            guard displayed.contains(awaited) || lowest == nil || thrownBack else { return repeatPage(at: site) }
             progress.awaited = nil
             progress.page = nil
         }
