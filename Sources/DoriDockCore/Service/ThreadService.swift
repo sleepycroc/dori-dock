@@ -24,6 +24,7 @@ public struct ThreadService: Sendable {
     private let profile: DoriProfile
     private let locations: ProfileLocations
     private let writer: InboundWriter
+    private let files: AttachmentStore
     private let omo: OmoClient
     private let now: @Sendable () -> Date
     private let makeId: @Sendable () -> String
@@ -41,6 +42,7 @@ public struct ThreadService: Sendable {
         self.makeId = makeId
         store = try ThreadStore(profileId: profile.id, paths: paths)
         writer = InboundWriter(paths: paths)
+        files = try AttachmentStore(paths: paths, profileId: profile.id)
     }
 
     private func bareId(_ reference: String) throws -> String {
@@ -56,9 +58,9 @@ public struct ThreadService: Sendable {
     @discardableResult
     public func send(
         text: String, source: InputSource, threadId: String? = nil, rawInput: String? = nil,
-        mode: LeadSendMode? = nil
+        mode: LeadSendMode? = nil, attachments: [PendingAttachment] = []
     ) throws -> String {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ThreadServiceError.emptyText
         }
         let date = now()
@@ -70,21 +72,15 @@ public struct ThreadService: Sendable {
         } else {
             thread = DockThread(id: makeId(), createdAt: date, updatedAt: date)
         }
-        let message = DockMessage(
-            id: makeId(), threadId: thread.id, role: .owner, text: text,
-            rawInput: rawInput ?? text, source: source, createdAt: date
-        )
-        // Deliver first so a failed delivery never leaves a message that looks delivered.
-        let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane)
-        switch profile.delivery {
-        case .inboundFile:
-            guard mode == nil else { throw ThreadServiceError.sendModeNeedsOmoThread }
-            try writer.append(line)
-        case .omoThread(let target, let profileMode, let environment):
-            try omo.send(
-                line.encoded(), to: target, mode: mode ?? profileMode, idempotencyKey: message.id,
-                environment: environment
+        let message = try files.withCopies(attachments) { copies in
+            let body = copies.isEmpty ? text : AttachmentStore.messageText(typed: text, attachments: copies)
+            let message = DockMessage(
+                id: makeId(), threadId: thread.id, role: .owner, text: body,
+                rawInput: rawInput ?? text, source: source, createdAt: date
             )
+            let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)
+            try deliver(line, messageId: message.id, mode: mode)
+            return message
         }
         if threadId == nil { try store.createThread(thread) }
         try store.appendMessage(message)
@@ -92,6 +88,19 @@ public struct ThreadService: Sendable {
             try store.updateStatus(id: thread.id, status: .working, at: date)
         }
         return thread.id
+    }
+
+    private func deliver(_ line: InboundLine, messageId: String, mode: LeadSendMode?) throws {
+        switch profile.delivery {
+        case .inboundFile:
+            guard mode == nil else { throw ThreadServiceError.sendModeNeedsOmoThread }
+            try writer.append(line)
+        case .omoThread(let target, let profileMode, let environment):
+            try omo.send(
+                line.encoded(), to: target, mode: mode ?? profileMode, idempotencyKey: messageId,
+                environment: environment
+            )
+        }
     }
 
     public func reply(threadId: String, text: String, laneKey: String? = nil) throws {

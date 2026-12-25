@@ -15,7 +15,8 @@ public struct ConversationDrafts: Sendable {
         get { entries[Target(profileId: profileId, threadId: threadId)] ?? MessageDraft() }
         set {
             let target = Target(profileId: profileId, threadId: threadId)
-            entries[target] = newValue.text.isEmpty && !newValue.reviewing && newValue.mode == nil ? nil : newValue
+            let empty = newValue.text.isEmpty && newValue.attachments.isEmpty
+            entries[target] = empty && !newValue.busy && !newValue.reviewing && newValue.mode == nil ? nil : newValue
         }
     }
 }
@@ -25,9 +26,13 @@ public struct MessageDraft: Sendable {
         public let text: String
         public let source: InputSource
         public let rawInput: String
+        public let attachments: [PendingAttachment]
     }
 
     public var text = ""
+    public var attachments: [PendingAttachment] = []
+    /// Both composers share the same lock while resolving a drop or delivering the draft.
+    public var busy = false
     /// The send mode chosen for this message only; nil uses the profile's mode.
     public var mode: LeadSendMode?
     public private(set) var source: InputSource = .text
@@ -36,7 +41,9 @@ public struct MessageDraft: Sendable {
     public init() {}
 
     public var reviewing: Bool { rawInput != nil }
-    public var canSubmit: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    public var canSubmit: Bool {
+        !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     public mutating func review() {
         guard canSubmit, !reviewing else { return }
@@ -55,7 +62,8 @@ public struct MessageDraft: Sendable {
     /// The draft stays as it is until the caller clears it after a successful send.
     public var submission: Submission? {
         guard let rawInput, canSubmit else { return nil }
-        return Submission(text: text.trimmingCharacters(in: .whitespacesAndNewlines), source: source, rawInput: rawInput)
+        return Submission(text: text.trimmingCharacters(in: .whitespacesAndNewlines), source: source,
+                          rawInput: rawInput, attachments: attachments)
     }
 
     public mutating func cancel() {

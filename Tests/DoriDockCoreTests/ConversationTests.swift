@@ -124,6 +124,19 @@ struct ConversationTests {
         #expect(drafts["two", "shared"].text == "different Dori")
     }
 
+    @Test func attachmentOnlyDraftSurvivesSwitchingUntilCleared() {
+        var drafts = ConversationDrafts()
+        let image = PendingAttachment.image(Data([1, 2, 3]))
+        drafts["one", nil].attachments.append(image)
+        #expect(!drafts["one", "other"].canSubmit)
+        #expect(!drafts["two", nil].canSubmit)
+        #expect(drafts["one", nil].canSubmit)
+        drafts["one", nil].review()
+        #expect(drafts["one", nil].submission?.attachments == [image])
+        drafts["one", nil].cancel()
+        #expect(!drafts["one", nil].canSubmit)
+    }
+
     @Test func messageModeStaysWithItsDraftUntilTheDraftIsCleared() {
         var drafts = ConversationDrafts()
         drafts["one", nil].mode = .followUp

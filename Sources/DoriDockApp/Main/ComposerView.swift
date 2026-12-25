@@ -1,5 +1,6 @@
 import DoriDockCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Binds the composer to the selected Dori and thread, keeping a separate draft per target.
 struct ThreadComposer: View {
@@ -37,7 +38,6 @@ struct ComposerView: View {
     @Environment(AppModel.self) private var model
     @Binding var draft: MessageDraft
     @State private var speech: SpeechRecognizer?
-    @State private var sending = false
     @State private var focused = false
 
     private var listening: Bool {
@@ -48,11 +48,21 @@ struct ComposerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             hint
+            if !draft.attachments.isEmpty {
+                AttachmentChips(attachments: $draft.attachments)
+                    .disabled(draft.busy)
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                micButton
+                Button("Attach files", systemImage: "paperclip", action: chooseFiles)
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .help("Attach files")
+                    .disabled(draft.busy)
+                micButton.disabled(draft.busy)
                 ComposerTextView(text: $draft.text, focused: $focused, maxLines: compact ? 4 : 8,
-                                 enabled: !listening && !sending, onSubmit: { send(alternate: false) },
-                                 onAlternateSubmit: { send(alternate: true) })
+                                 enabled: !listening && !draft.busy, onSubmit: { send(alternate: false) },
+                                 onAlternateSubmit: { send(alternate: true) }, onAttach: attach)
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
                             Text(placeholder)
@@ -62,7 +72,7 @@ struct ComposerView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                if (listening || !draft.text.isEmpty) && !sending {
+                if (listening || !draft.text.isEmpty) && !draft.busy {
                     Button(action: discard) {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
@@ -82,6 +92,8 @@ struct ComposerView: View {
             )
         }
         .padding(compact ? 10 : 14)
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
         .onAppear { focused = true }
         .onChange(of: speech?.session.state) { _, state in
             if case .captured(let text) = state {
@@ -97,7 +109,7 @@ struct ComposerView: View {
         threadId == nil ? "Ask \(profile.name) something new…" : "Reply to \(profile.name)…"
     }
 
-    private var canSend: Bool { draft.canSubmit && !listening && !sending }
+    private var canSend: Bool { draft.canSubmit && !listening && !draft.busy }
 
     @ViewBuilder
     private var hint: some View {
@@ -132,18 +144,18 @@ struct ComposerView: View {
     private var sendModeControl: some View {
         if case .omoThread(_, let mode, _) = profile.delivery {
             SendModeMenu(defaultMode: mode, choice: $draft.mode)
-                .disabled(sending)
+                .disabled(draft.busy)
         }
     }
 
     @ViewBuilder
     private var sendControl: some View {
-        if sending {
+        if draft.busy {
             ProgressView()
                 .controlSize(.small)
                 .frame(width: 22, height: 24)
-                .help("Sending…")
-                .accessibilityLabel("Sending")
+                .help("Preparing message…")
+                .accessibilityLabel("Preparing message")
         } else {
             Button { send(alternate: false) } label: {
                 Image(systemName: "arrow.up.circle.fill")
@@ -163,23 +175,54 @@ struct ComposerView: View {
     }
 
     private func send(alternate: Bool) {
-        guard canSend, model.canSend(to: profile, threadId: threadId) else { return }
+        guard canSend else { return }
         draft.review()
         guard let submission = draft.submission else { return }
         let mode = profile.delivery.sendMode(choice: draft.mode, alternate: alternate)
-        sending = true
+        draft.busy = true
         Task {
+            defer { draft.busy = false }
+            guard model.canSend(to: profile, threadId: threadId) else {
+                return
+            }
             let sent = await model.send(
                 text: submission.text, source: submission.source, rawInput: submission.rawInput,
-                threadId: threadId, mode: mode
+                threadId: threadId, mode: mode, attachments: submission.attachments
             )
-            sending = false
             if sent != nil { draft.cancel() }
         }
     }
 
+    private func attach(_ items: [PendingAttachment]) {
+        guard !draft.busy else { return }
+        draft.attachments.append(contentsOf: items)
+        focused = true
+    }
+
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK { attach(panel.urls.map(PendingAttachment.file)) }
+    }
+
+    private func dropFiles(_ providers: [NSItemProvider]) -> Bool {
+        guard !draft.busy, !providers.isEmpty else { return false }
+        draft.busy = true
+        Task {
+            let files = await ComposerPasteboard.droppedFiles(providers)
+            draft.busy = false
+            if files.count == providers.count {
+                attach(files)
+            } else {
+                model.lastError = "Could not read the dropped files. Use Attach files to choose them again."
+            }
+        }
+        return true
+    }
+
     private func discard() {
-        guard !sending else { return }
+        guard !draft.busy else { return }
         speech?.cancel()
         draft.cancel()
     }
