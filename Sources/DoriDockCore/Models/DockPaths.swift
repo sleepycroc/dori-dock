@@ -27,6 +27,10 @@ public struct DockPaths: Sendable, Equatable {
         profileDirectory(profileId).appendingPathComponent("store.sqlite")
     }
 
+    public func attachmentsDirectory(_ profileId: String) -> URL {
+        profileDirectory(profileId).appendingPathComponent("attachments", isDirectory: true)
+    }
+
     /// The file the Dori lead watches with `dori-dock inbound` for `INBOUND` lines.
     public func inboundFile(_ profileId: String) -> URL {
         profileDirectory(profileId).appendingPathComponent("inbound.log")

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import DoriDockCore
 import SwiftUI
 
 /// A vertically growing SwiftUI text field lays out its whole text on every keystroke and stalls
@@ -11,6 +12,7 @@ struct ComposerTextView: NSViewRepresentable {
     let enabled: Bool
     let onSubmit: () -> Void
     let onAlternateSubmit: () -> Void
+    let onAttach: ([PendingAttachment]) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -20,6 +22,9 @@ struct ComposerTextView: NSViewRepresentable {
         let scrollView = ComposerScrollView()
         let textView = scrollView.textView
         textView.delegate = context.coordinator
+        textView.onAttach = { [weak coordinator = context.coordinator] items in
+            coordinator?.parent.onAttach(items)
+        }
         textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
             coordinator?.focusChanged(focused)
         }
@@ -177,9 +182,32 @@ final class ComposerScrollView: NSScrollView {
 }
 
 final class ComposerNSTextView: NSTextView {
+    var onAttach: (([PendingAttachment]) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
     private var pendingFocus = false
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        [.fileURL] + super.readablePasteboardTypes + [.png, .tiff]
+    }
+
+    override func paste(_ sender: Any?) {
+        guard isEditable else { return }
+        let items = ComposerPasteboard.attachments(from: .general)
+        if items.isEmpty {
+            super.paste(sender)
+        } else {
+            onAttach?(items)
+        }
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard isEditable else { return false }
+        let items = ComposerPasteboard.attachments(from: sender.draggingPasteboard)
+        guard !items.isEmpty else { return super.performDragOperation(sender) }
+        onAttach?(items)
+        return true
+    }
 
     /// Command-Return arrives as a key equivalent, before the text system sees it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

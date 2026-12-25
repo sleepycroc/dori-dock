@@ -1,0 +1,84 @@
+import Foundation
+
+public enum PendingAttachment: Equatable, Sendable {
+    case file(URL)
+    case image(Data)
+
+    public var name: String {
+        switch self {
+        case .file(let url): url.lastPathComponent
+        case .image: "pasted-image.png"
+        }
+    }
+}
+
+public struct AttachmentStore: Sendable {
+    private let directory: URL
+
+    public init(paths: DockPaths, profileId: String) throws {
+        guard !["", ".", ".."].contains(profileId), !profileId.contains("/"), !profileId.utf8.contains(0) else {
+            throw ThreadStoreError.invalidProfileId
+        }
+        directory = paths.attachmentsDirectory(profileId).absoluteURL
+    }
+
+    public func importFile(at source: URL) throws -> URL {
+        guard source.isFileURL, MessageFiles.isRegularFile(source.path) else {
+            throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: source])
+        }
+        let name = source.lastPathComponent
+        return try save(name: name.isEmpty ? "attachment" : name) { destination in
+            try FileManager.default.copyItem(at: source, to: destination)
+        }
+    }
+
+    public func importImageData(_ data: Data, suggestedName: String) throws -> URL {
+        let name = (suggestedName as NSString).lastPathComponent
+        return try save(name: name.lowercased().hasSuffix(".png") ? name : "pasted-image.png") {
+            try data.write(to: $0, options: .atomic)
+        }
+    }
+
+    private func save(name: String, write: (URL) throws -> Void) throws -> URL {
+        guard !name.contains(where: \.isNewline), !name.utf8.contains(0) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let destination = folder.appendingPathComponent(name, isDirectory: false)
+        do {
+            try write(destination)
+            return destination
+        } catch {
+            try FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    // Once delivery succeeds the receiver owns a reference, even if recording history later fails.
+    func withCopies<Result>(_ attachments: [PendingAttachment], deliver: ([URL]) throws -> Result) throws -> Result {
+        var copies: [URL] = []
+        do {
+            for attachment in attachments {
+                switch attachment {
+                case .file(let source): copies.append(try importFile(at: source))
+                case .image(let data): copies.append(try importImageData(data, suggestedName: attachment.name))
+                }
+            }
+            return try deliver(copies)
+        } catch {
+            var cleanupError: Error?
+            for copy in copies {
+                do { try FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+                catch { cleanupError = error }
+            }
+            throw cleanupError ?? error
+        }
+    }
+
+    public static func messageText(typed: String, attachments: [URL]) -> String {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ((text.isEmpty ? [] : [text]) + attachments.map(\.absoluteURL.path)).joined(separator: "\n")
+    }
+}

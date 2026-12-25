@@ -12,15 +12,18 @@ public struct InboundLine: Sendable {
     public let doriId: String
     private let message: DockMessage
     private let lane: LaneLink?
+    private let skillText: String
 
-    public init(doriId: String, message: DockMessage, lane: LaneLink? = nil) {
+    public init(doriId: String, message: DockMessage, lane: LaneLink? = nil, typed: String? = nil) {
         self.doriId = doriId
         self.message = message
         self.lane = lane
+        // Appended attachment paths are not skill requests.
+        skillText = typed ?? message.text
     }
 
     private var skill: Substring? {
-        let words = message.text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "_" }
+        let words = skillText.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "_" }
         return words.last { $0 == "wis" || $0 == "wym" }
     }
 
