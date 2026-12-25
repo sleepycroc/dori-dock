@@ -102,9 +102,10 @@ enum APICommand {
             let app = try service(id)
             let thread = try app.requireThread(ref)
             let messages = try app.store.messages(threadId: thread.id).suffix(limit)
+            let copies = try APIOutput.Copies(paths: paths, profileId: id)
             return try APIOutput.line([
                 "thread": APIOutput.thread(thread),
-                "messages": messages.map { APIOutput.message($0, directory: paths.attachmentsDirectory(id)) },
+                "messages": messages.map { APIOutput.message($0, copies: copies) },
             ])
         case let .markSeen(id, ref):
             let app = try service(id)

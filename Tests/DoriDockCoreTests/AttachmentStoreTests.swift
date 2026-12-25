@@ -207,14 +207,15 @@ final class AttachmentStoreTests: XCTestCase {
             XCTAssertTrue($0 is InboundError)
         }
         let folders = try FileManager.default.contentsOfDirectory(atPath: paths.attachmentsDirectory("work").path)
-        XCTAssertEqual(folders, [previous.deletingLastPathComponent().lastPathComponent])
+        XCTAssertEqual(folders.sorted(), [".index.jsonl", previous.deletingLastPathComponent().lastPathComponent])
         XCTAssertEqual(try Data(contentsOf: previous), bytes)
     }
 
     func testPartialImportRollsBackBeforeWritingInbound() throws {
         let app = try service()
         XCTAssertThrowsError(try app.send(text: "", source: .text, attachments: [.image(bytes), .file(root)]))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: paths.attachmentsDirectory("work").path), [])
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: paths.attachmentsDirectory("work").path)
+        XCTAssertEqual(remaining, [".index.jsonl"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.inboundFile("work").path))
     }
 }

@@ -4,11 +4,11 @@ import SQLite3
 import Testing
 
 struct APICommandTests {
-    private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private let id = UUID().uuidString.lowercased()
-    private var paths: DockPaths { DockPaths(root: home) }
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let id = UUID().uuidString.lowercased()
+    var paths: DockPaths { DockPaths(root: home) }
     private var cli: DockCLI { DockCLI(paths: paths) }
-    private var profile: DoriProfile {
+    var profile: DoriProfile {
         DoriProfile(id: id, name: "Work", workingDirectory: home.path,
                     configPath: home.path + "/config.json", stateDirOverride: home.path + "/state")
     }
@@ -17,12 +17,12 @@ struct APICommandTests {
         try SettingsStore(paths: paths, locations: .init()).save(DockSettings(profiles: [profile]))
     }
 
-    private func cleanUp() {
+    func cleanUp() {
         do { try FileManager.default.removeItem(at: home) }
         catch { Issue.record(error) }
     }
 
-    private typealias Object = [String: Any]
+    typealias Object = [String: Any]
 
     private func decode(_ line: String) throws -> Object {
         let result = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? Object)
@@ -30,7 +30,7 @@ struct APICommandTests {
         return result
     }
 
-    private func api(_ command: String, _ args: String...) throws -> Object {
+    func api(_ command: String, _ args: String...) throws -> Object {
         let result = cli.run(["api", command, "--dori", id] + args)
         try #require(result.exitCode == 0, "\(result.stderr)")
         #expect(result.stderr.isEmpty)
@@ -91,32 +91,6 @@ struct APICommandTests {
         let updated = try #require(latest["segments"] as? [Object])
         #expect(updated.compactMap { $0["exists"] as? Bool } == [false, true])
         #expect(updated.compactMap { $0["path"] as? String } == copies)
-    }
-
-    @Test(arguments: ["photo.png", "project plan.pdf"])
-    func managedCopyWinsOverTrailingProseAndPunctuation(filename: String) throws {
-        defer { cleanUp() }
-        let source = home.appendingPathComponent(filename)
-        try Data([1]).write(to: source)
-        let sent = try api("send", "--text", "{attach:1} is ready", "--attach", source.path)
-        let target = try #require(sent["threadId"] as? String)
-        let directory = paths.attachmentsDirectory(id)
-        let folder = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path).first)
-        let path = directory.appendingPathComponent(folder).appendingPathComponent(filename).path
-        let service = try ThreadService(profile: profile, paths: paths)
-        try service.reply(threadId: target, text: path)
-        try service.reply(threadId: target, text: "\(path) is ready")
-        try service.reply(threadId: target, text: "See \(path).")
-        for exists in [true, false] {
-            if !exists { try FileManager.default.removeItem(atPath: path) }
-            let messages = try #require(try api("messages", "--thread", target)["messages"] as? [Object])
-            try #require(messages.count == 4)
-            let file: Object = ["type": "file", "path": path, "exists": exists]
-            let ready = [file, ["type": "text", "text": " is ready"]] as NSArray
-            let punctuated = [["type": "text", "text": "See "], file, ["type": "text", "text": "."]] as NSArray
-            let expected: [NSArray] = [ready, [file] as NSArray, ready, punctuated]
-            #expect(messages.compactMap { $0["segments"] as? NSArray } == expected)
-        }
     }
 
     private func sql(_ statement: String) throws {

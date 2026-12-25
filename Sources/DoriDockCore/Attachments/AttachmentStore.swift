@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A token and its undo record share ownership. A normal file URL never grants deletion rights.
@@ -82,11 +83,42 @@ public struct AttachmentStore: Sendable {
         let destination = folder.appendingPathComponent(copyName, isDirectory: false)
         do {
             try write(destination)
+            var line = try JSONEncoder().encode(IndexEntry(path: destination.path))
+            line.append(0x0A)
+            try withIndex(appending: true) { try $0.write(contentsOf: line) }
             return destination
         } catch {
             try FileManager.default.removeItem(at: folder)
             throw error
         }
+    }
+
+    private struct IndexEntry: Codable {
+        let path: String
+    }
+
+    private func withIndex<Result>(appending: Bool, body: (FileHandle) throws -> Result) throws -> Result {
+        let file = directory.appendingPathComponent(".index.jsonl")
+        let mode = appending ? O_WRONLY | O_APPEND | O_CREAT : O_RDONLY
+        let fd = open(file.path, mode | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard flock(fd, appending ? LOCK_EX : LOCK_SH) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try body(FileHandle(fileDescriptor: fd, closeOnDealloc: false))
+    }
+
+    func indexedPaths() throws -> Set<String> {
+        let data: Data
+        do {
+            data = try withIndex(appending: false) { try $0.readToEnd() ?? Data() }
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return []
+        }
+        let decoder = JSONDecoder()
+        return try Set(data.split(separator: 0x0A).map { try decoder.decode(IndexEntry.self, from: $0).path })
     }
 
     // Once delivery succeeds the receiver owns a reference, even if recording history later fails.
@@ -111,7 +143,7 @@ public struct AttachmentStore: Sendable {
         }
     }
 
-    private static func inlinePath(_ copy: URL) -> String {
+    static func inlinePath(_ copy: URL) -> String {
         let path = copy.absoluteURL.path
         guard path.contains(where: \.isWhitespace) else { return path }
         // The data directory can contain delimiters even when the copy name is safe.
