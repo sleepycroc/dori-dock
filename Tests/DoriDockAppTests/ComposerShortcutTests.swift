@@ -69,8 +69,14 @@ struct ComposerShortcutTests {
         #expect(coordinator.parent.draft.attachments.isEmpty)
     }
 
-    @Test func shiftReturnInsertsNewlineWithoutSending() throws {
-        view.keyDown(with: try key(kVK_Return, "\r", .shift))
+    private func returnKey(_ code: Int, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+        if code == kVK_ANSI_KeypadEnter { return try key(code, "\u{03}", flags.union(.numericPad)) }
+        return try key(code, "\r", flags)
+    }
+
+    @Test(arguments: [kVK_Return, kVK_ANSI_KeypadEnter])
+    func shiftReturnInsertsNewlineWithoutSending(code: Int) throws {
+        view.keyDown(with: try returnKey(code, .shift))
         #expect(coordinator.parent.draft.text == "\n")
     }
 
@@ -82,10 +88,11 @@ struct ComposerShortcutTests {
         #expect(view.string.isEmpty)
     }
 
-    @Test func commandReturnUsesAlternateSend() throws {
+    @Test(arguments: [kVK_Return, kVK_ANSI_KeypadEnter])
+    func commandReturnUsesAlternateSend(code: Int) throws {
         var sent = false
         view.onCommandReturn = { sent = true }
-        let event = try key(kVK_Return, "\r", .command)
+        let event = try returnKey(code, .command)
         #expect(view.performKeyEquivalent(with: event))
         #expect(sent)
     }
@@ -100,14 +107,15 @@ struct ComposerShortcutTests {
         #expect(view.string == "한")
     }
 
-    @Test func editingShortcutsRespectInputSourceAndComposition() throws {
+    @Test(arguments: [NSEvent.ModifierFlags.command, [.command, .capsLock, .numericPad, .function]])
+    func editingShortcutsRespectInputSourceAndComposition(flags: NSEvent.ModifierFlags) throws {
         let cases: [(Int, String, ComposerShortcut)] = [
             (kVK_ANSI_X, "ㅌ", .cut), (kVK_ANSI_C, "ㅊ", .copy),
             (kVK_ANSI_V, "ㅍ", .paste), (kVK_ANSI_A, "ㅁ", .selectAll),
             (kVK_ANSI_Y, "z", .undo), (kVK_Return, "\r", .alternateSubmit)
         ]
         for (code, character, action) in cases {
-            let event = try key(code, character, .command)
+            let event = try key(code, character, flags)
             #expect(ComposerShortcut.match(event, composing: false) == action)
             #expect(ComposerShortcut.match(event, composing: true) == nil)
         }

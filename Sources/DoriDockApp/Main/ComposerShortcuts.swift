@@ -7,13 +7,13 @@ enum ComposerShortcut {
     static func match(_ event: NSEvent, composing: Bool) -> Self? {
         guard !composing else { return nil }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let editingFlags = flags.subtracting(.capsLock)
+            .subtracting([.capsLock, .numericPad, .function])
         let code = Int(event.keyCode)
         if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
             if flags == .command { return .alternateSubmit }
-            return editingFlags == .shift ? .newline : nil
+            return flags == .shift ? .newline : nil
         }
-        guard editingFlags == .command || editingFlags == [.command, .shift] else { return nil }
+        guard flags == .command || flags == [.command, .shift] else { return nil }
         // Prefer the layout's letter, falling back to physical keys for non-Latin input.
         let letter = event.charactersIgnoringModifiers?.lowercased()
         let key: String?
