@@ -127,6 +127,7 @@ public struct DockCLI: Sendable {
             switch store {
             case .invalidProfileId: "Invalid profile ID for thread storage"
             case .missingThread(let id): "Thread '\(id)' does not exist"
+            case .missingMessage(let id): "Message '\(id)' does not exist in this thread"
             case .sqlite(_, let message): "Thread database error: \(message)"
             case .walUnavailable: "Cannot enable write-ahead logging for the thread database"
             case .invalidRow: "Cannot read a record in the thread database"

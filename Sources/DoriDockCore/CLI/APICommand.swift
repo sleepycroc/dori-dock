@@ -3,7 +3,7 @@ import Foundation
 enum APICommand {
     case version, profiles
     case threads(String, String, ThreadStatus?)
-    case messages(String, String, Int)
+    case messages(String, String, before: String?, limit: Int)
     case send(String, APISend)
     case markSeen(String, String)
     case watch(String, TimeInterval)
@@ -47,7 +47,7 @@ enum APICommand {
             guard let limit = Int(take("--limit") ?? "200"), limit > 0 else {
                 throw UsageError(message: "--limit must be a positive integer")
             }
-            self = try .messages(required("--dori"), required("--thread"), limit)
+            self = try .messages(required("--dori"), required("--thread"), before: take("--before"), limit: limit)
         case "send":
             let id = try SendJournal.canonicalID(take("--message-id") ?? UUID().uuidString)
             guard let source = InputSource(rawValue: take("--source") ?? "text"), source != .cli else {
@@ -98,14 +98,23 @@ enum APICommand {
                 (status == nil || status == $0.status) && $0.matches(query)
             }
             return try APIOutput.line(["threads": threads.map(APIOutput.thread)])
-        case let .messages(id, ref, limit):
+        case let .messages(id, ref, before, limit):
             let app = try service(id)
             let thread = try app.requireThread(ref)
-            let messages = try app.store.messages(threadId: thread.id).suffix(limit)
+            var history = try app.store.messages(threadId: thread.id)[...]
+            if let before {
+                guard let end = history.firstIndex(where: { $0.id == before }) else {
+                    throw ThreadStoreError.missingMessage(before)
+                }
+                history = history[..<end]
+            }
+            let page = history.suffix(limit)
+            let hasMore = page.count < history.count
             let copies = try APIOutput.Copies(paths: paths, profileId: id)
             return try APIOutput.line([
                 "thread": APIOutput.thread(thread),
-                "messages": messages.map { APIOutput.message($0, copies: copies) },
+                "messages": page.map { APIOutput.message($0, copies: copies) },
+                "hasMore": hasMore, "nextBefore": (hasMore ? page.first?.id : nil) as Any,
             ])
         case let .markSeen(id, ref):
             let app = try service(id)

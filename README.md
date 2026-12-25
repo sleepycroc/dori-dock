@@ -133,7 +133,7 @@ dori-dock --version
 dori-dock api version
 dori-dock api profiles
 dori-dock api threads --dori ID [--query Q] [--status working|waiting|done]
-dori-dock api messages --dori ID --thread REF [--limit N]
+dori-dock api messages --dori ID --thread REF [--limit N] [--before MESSAGE_ID]
 dori-dock api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]
 dori-dock api mark-seen --dori ID --thread REF
 dori-dock api watch --dori ID [--interval SECONDS]
@@ -152,6 +152,9 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   Messages have `id`, `role`, `text`, `source`, `createdAt`, `laneKey`, `evidence` and `segments`.
   Segments are `{"type":"text","text":"..."}` or `{"type":"file","path":"...","exists":true}`.
   Missing managed copies have `exists:false`; other missing paths remain text.
+  `hasMore` says whether the thread has older messages. If so, `nextBefore` is the `--before` value that
+  returns the page of messages just before this one, otherwise it is `null`. A `--before` ID that is not in
+  the thread is `not_found`.
 - `send` requires text or files. Use `{attach:2}` to place the second copy inline; unused files
   follow the text in argument order. The source defaults to `text`. The result has `threadId`,
   `messageId` and the current thread `status`. Reuse the same `--message-id` UUID on retries

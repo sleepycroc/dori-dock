@@ -18,7 +18,8 @@ enum APIOutput {
         case ThreadServiceError.invalidThread(let ref):
             code = "usage"
             message = "Invalid thread reference '\(ref)'"
-        case SettingsValidationError.unknownProfile, ThreadStoreError.missingThread:
+        case SettingsValidationError.unknownProfile, ThreadStoreError.missingThread,
+             ThreadStoreError.missingMessage:
             code = "not_found"
         case is InboundError, is OmoError:
             code = "delivery"
