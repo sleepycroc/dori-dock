@@ -63,6 +63,40 @@ final class AttachmentStoreTests: XCTestCase {
         return try ThreadService(profile: profile, paths: paths)
     }
 
+    func testWrapperConflictsInDataFolderKeepBothSentImagesInOrder() throws {
+        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: root.path)
+        let images = [bytes, Data([7])]
+        for (folder, quote) in [("Work > Inbox", "\""), ("Work > \"Inbox\"", "'"), ("Work > \"Inbox's\"", "`")] {
+            let home = root.appendingPathComponent(folder)
+            let paths = DockPaths(environment: ["DORI_DOCK_HOME": home.path])
+            let app = try ThreadService(profile: profile, paths: paths)
+            let id = try app.send(text: "\u{FFFC} \u{FFFC}", source: .text, attachments: images.map(PendingAttachment.image))
+            let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
+            let json = try XCTUnwrap(line.components(separatedBy: " owner ").last)
+            let text = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+            XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [text])
+            let parts = MessageFiles.segments(in: text, home: home.path)
+            guard parts.count == 3, case .file(let first) = parts[0], case .file(let last) = parts[2] else {
+                XCTFail("Missing image tokens under \(folder)")
+                continue
+            }
+            XCTAssertEqual([first.token, last.token], ["[image1]", "[image2]"])
+            let copies = [first.path, last.path]
+            XCTAssertEqual(text, copies.map { quote + $0 + quote }.joined(separator: " "))
+            XCTAssertEqual(try copies.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }, images)
+        }
+    }
+
+    func testWrapperConflictsUseEncodedFileURLWhenEveryDelimiterOccurs() {
+        let url = root.appendingPathComponent("Work > \"Inbox's\" `files`/photo.png")
+        let text = AttachmentStore.messageText(typed: "\u{FFFC}", attachments: [url])
+        XCTAssertEqual(text, url.absoluteString)
+        let parts = MessageFiles.segments(in: text, home: root.path) { $0 == url.path }
+        guard parts.count == 1, case .file(let file) = parts.first else { return XCTFail("Missing image token") }
+        XCTAssertEqual(file.path, url.path)
+        XCTAssertEqual(file.token, "[image1]")
+    }
+
     func testAttachmentOnlySendDeliversCopiesAndRecordsTheSamePaths() throws {
         let app = try service()
         let source = root.appendingPathComponent("my file.pdf")

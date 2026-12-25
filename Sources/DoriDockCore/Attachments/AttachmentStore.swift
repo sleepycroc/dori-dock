@@ -111,6 +111,17 @@ public struct AttachmentStore: Sendable {
         }
     }
 
+    private static func inlinePath(_ copy: URL) -> String {
+        let path = copy.absoluteURL.path
+        guard path.contains(where: \.isWhitespace) else { return path }
+        // The data directory can contain delimiters even when the copy name is safe.
+        if !path.contains(">") { return "<\(path)>" }
+        for quote in ["\"", "'", "`"] where !path.contains(quote) {
+            return quote + path + quote
+        }
+        return URL(fileURLWithPath: path, isDirectory: false).absoluteString
+    }
+
     public static func messageText(typed: String, attachments: [URL]) -> String {
         let parts = typed.components(separatedBy: MessageDraft.marker)
         guard parts.count > 1 else {
@@ -121,13 +132,8 @@ public struct AttachmentStore: Sendable {
         var result = parts[0]
         for (index, part) in parts.dropFirst().enumerated() {
             if attachments.indices.contains(index) {
-                let path = attachments[index].absoluteURL.path
                 if result.last?.isWhitespace == false { result += " " }
-                if path.contains(where: \.isWhitespace) {
-                    result += "<\(path)>"
-                } else {
-                    result += path
-                }
+                result += inlinePath(attachments[index])
                 if part.first?.isWhitespace == false { result += " " }
             }
             result += part
