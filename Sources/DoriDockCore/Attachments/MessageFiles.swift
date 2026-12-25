@@ -27,10 +27,10 @@ public struct FileReference: Equatable, Sendable {
 }
 
 public enum MessageFiles {
-    private static let maxBytes = Int(PATH_MAX)
+    private static let maxBytes = 1024
     private static let maxFollowingWords = 8
-    private static let maxLookups = 10
-    private static let punctuation = ".,:;)]!?"
+    private static let maxRemovals = 3
+    private static let punctuation = ".,:;!?)]'\""
 
     public enum Segment: Equatable, Sendable {
         case text(String)
@@ -88,12 +88,9 @@ public enum MessageFiles {
                 let word = rest.prefix { !$0.isWhitespace }
                 rest = rest[word.endIndex...].drop(while: \.isWhitespace)
                 guard startsPath(word), word.utf8.count <= maxBytes else { continue }
-                let candidates = pathCandidates(from: word, following: rest)
-                for candidate in candidates {
-                    guard let path = resolve(candidate) else { continue }
-                    append(path, replacing: position..<candidate.endIndex)
-                    rest = line[candidate.endIndex...].drop(while: \.isWhitespace)
-                    break
+                if let match = longestPath(from: word, following: rest, resolve: resolve) {
+                    append(match.path, replacing: position..<match.end)
+                    rest = line[match.end...].drop(while: \.isWhitespace)
                 }
             }
         }
@@ -105,40 +102,29 @@ public enum MessageFiles {
         word.hasPrefix("/") || word.hasPrefix("~/") || word.hasPrefix("file://")
     }
 
-    private static func pathCandidates(from word: Substring, following: Substring) -> [Substring] {
+    private static func longestPath(
+        from word: Substring, following: Substring, resolve: (Substring) -> String?
+    ) -> (path: String, end: String.Index)? {
         var ends = [word.endIndex]
         var rest = following
-        var followedByPath = false
         for _ in 0..<maxFollowingWords {
-            guard !rest.isEmpty else { break }
-            if startsPath(rest) || wrappedPath(in: rest) != nil {
-                followedByPath = true
-                break
-            }
+            guard !rest.isEmpty, !startsPath(rest), wrappedPath(in: rest) == nil else { break }
             let next = rest.prefix { !$0.isWhitespace }
             guard word.base.utf8.distance(from: word.startIndex, to: next.endIndex) <= maxBytes else { break }
             ends.append(next.endIndex)
             rest = rest[next.endIndex...].drop(while: \.isWhitespace)
         }
 
-        // Budget from shortest to longest so a long sentence cannot crowd out the file.
-        // Reverse once to try the longest end and its literal punctuation first.
-        var candidates: [Substring] = []
-        for end in ends {
-            var path = word.base[word.startIndex..<end]
-            var variants = [path]
-            while let last = path.last, punctuation.contains(last), variants.count < maxLookups {
-                path.removeLast()
-                variants.append(path)
+        for end in ends.reversed() {
+            var candidate = word.base[word.startIndex..<end]
+            if let path = resolve(candidate) { return (path, end) }
+            for _ in 0..<maxRemovals {
+                guard let last = candidate.last, punctuation.contains(last) else { break }
+                candidate.removeLast()
+                if let path = resolve(candidate) { return (path, candidate.endIndex) }
             }
-            // Between paths, treat a punctuated run of plain words as prose, but
-            // retain filename components such as " (1).png" before the next path.
-            if followedByPath, end != word.endIndex, variants.count > 1,
-               path[word.endIndex...].allSatisfy({ $0.isWhitespace || $0.isLetter }) { break }
-            guard candidates.count + variants.count <= maxLookups else { break }
-            candidates.append(contentsOf: variants.reversed())
         }
-        return candidates.reversed()
+        return nil
     }
 
     private static func wrappedPath(in input: Substring) -> (path: Substring, end: String.Index)? {

@@ -3,6 +3,65 @@ import Foundation
 import XCTest
 
 final class MessageFilesTests: XCTestCase {
+    func testSpacedPathBeforeCommaAndAnotherFileWinsOverItsPrefix() {
+        let files: Set = ["/home/Road Map", "/clip.mp4"]
+        for existing in [files, files.union(["/home/Road"])] {
+            let parts = MessageFiles.segments(
+                in: "See /home/Road Map, /clip.mp4", home: "/home", fileExists: existing.contains
+            )
+            guard parts.count == 4, case .file(let map) = parts[1], case .file(let clip) = parts[3] else {
+                return XCTFail("Expected two files separated by a comma, got \(parts)")
+            }
+            XCTAssertEqual(parts[0], .text("See "))
+            XCTAssertEqual(parts[2], .text(", "))
+            XCTAssertEqual([map.path, clip.path], ["/home/Road Map", "/clip.mp4"])
+            XCTAssertEqual([map.token, clip.token], ["[file1]", "[video1]"])
+        }
+    }
+
+    func testCommasWithinImageNameDoNotExhaustLookups() {
+        let path = "/home/April, May, June, July, August, September.png"
+        let files: Set = [path]
+        let parts = MessageFiles.segments(in: path, home: "/home", fileExists: files.contains)
+        guard parts.count == 1, case .file(let image) = parts.first else {
+            return XCTFail("Expected one image, got \(parts)")
+        }
+        XCTAssertEqual(image.path, path)
+        XCTAssertEqual(image.token, "[image1]")
+    }
+
+    func testTenThousandWordsExerciseAllNineEndsAndThreeRemovals() {
+        let files = Set<String>()
+        let starts = 1_000
+        let longest = "/missing...." + String(repeating: " word....", count: 8)
+        let chunk = longest + " word.... "
+        let line = String(repeating: chunk, count: starts)
+        var lookups = 0
+        var triedLongest = false
+        let parts = MessageFiles.segments(in: line, home: "/home") { path in
+            lookups += 1
+            if path == longest { triedLongest = true }
+            return files.contains(path)
+        }
+        XCTAssertEqual(parts, [.text(line)])
+        XCTAssertTrue(triedLongest)
+        XCTAssertLessThanOrEqual(lookups, 9 * 4 * starts)
+    }
+
+    func testMissingPathsOn56KiBLineStopAfterThreeRemovals() {
+        let files = Set<String>()
+        let chunk = "/missing......  "
+        let starts = 56 * 1024 / chunk.utf8.count
+        let line = String(repeating: chunk, count: starts)
+        var lookups = 0
+        let parts = MessageFiles.segments(in: line, home: "/home") { path in
+            lookups += 1
+            return files.contains(path)
+        }
+        XCTAssertEqual(parts, [.text(line)])
+        XCTAssertLessThanOrEqual(lookups, 4 * starts)
+    }
+
     func testAdjacentWrappedFilesKeepBothTokens() {
         for text in ["[a](/x.png)[b](/y.png)", "</x.png></y.png>"] {
             let parts = MessageFiles.segments(in: text, home: "/home") { ["/x.png", "/y.png"].contains($0) }
@@ -43,7 +102,7 @@ final class MessageFilesTests: XCTestCase {
 
     func testLongLineBoundsLookupsPerPathStart() {
         let starts = 10
-        for prefix in ["/missing ", "/missing... "] {
+        for (prefix, firstWordVariants) in [("/missing ", 1), ("/missing... ", 4)] {
             let chunk = prefix + String(repeating: "word ", count: 999)
             let line = String(repeating: chunk, count: starts)
             var lookups = 0
@@ -52,7 +111,7 @@ final class MessageFilesTests: XCTestCase {
                 return false
             }
             XCTAssertEqual(parts, [.text(line)])
-            XCTAssertLessThanOrEqual(lookups, 10 * starts)
+            XCTAssertLessThanOrEqual(lookups, (firstWordVariants + 8) * starts)
         }
     }
 
@@ -130,7 +189,7 @@ final class MessageFilesTests: XCTestCase {
         XCTAssertEqual(parts.last, .text(" Notes now."))
     }
 
-    func testMissingPathsCostAtMostOneLookupPerWord() {
+    func testMissingPathsOnlyTryExtraVariantsForPunctuatedEnds() {
         let line = "/one two... /three four! ~/five six."
         var lookups = 0
         let parts = MessageFiles.segments(in: line, home: "/home") { _ in
@@ -138,7 +197,8 @@ final class MessageFilesTests: XCTestCase {
             return false
         }
         XCTAssertEqual(parts, [.text(line)])
-        XCTAssertLessThanOrEqual(lookups, 6)
+        // Each start has one raw first word, then a word ending in "...", "!" or ".".
+        XCTAssertLessThanOrEqual(lookups, (1 + 4) + (1 + 2) + (1 + 2))
     }
 
     func testTrailingPunctuationStaysInText() {
