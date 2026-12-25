@@ -20,8 +20,8 @@ struct ProfileActions: View {
                 switch profile.delivery {
                 case .inboundFile:
                     Text("Inbound: \(paths.inboundFile(profile.id).path)")
-                case .omoThread(let thread, let mode, _):
-                    Text("Delivers with omo thread send to \(thread) (\(mode.title))")
+                case .omoThread(let thread, _):
+                    Text("Delivers with omo thread send to \(thread)")
                 }
             }
             .foregroundStyle(.secondary)

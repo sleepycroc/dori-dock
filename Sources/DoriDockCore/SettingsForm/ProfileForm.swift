@@ -18,7 +18,6 @@ public struct ProfileForm: Sendable, Equatable {
     public var leadSession: String
     public var delivery: DeliveryChoice
     public var omoThread: String
-    public var sendMode: LeadSendMode
     /// KEY=value pairs separated by whitespace.
     public var omoEnvironment: String
 
@@ -34,12 +33,10 @@ public struct ProfileForm: Sendable, Equatable {
         case nil, .inboundFile:
             delivery = .inboundFile
             omoThread = ""
-            sendMode = .steer
             omoEnvironment = ""
-        case .omoThread(let thread, let mode, let environment):
+        case .omoThread(let thread, let environment):
             delivery = .omoThread
             omoThread = thread
-            sendMode = mode
             omoEnvironment = environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         }
     }
@@ -50,7 +47,7 @@ public struct ProfileForm: Sendable, Equatable {
         case .inboundFile: .inboundFile
         case .omoThread:
             .omoThread(
-                thread: omoThread.trimmingCharacters(in: .whitespacesAndNewlines), mode: sendMode,
+                thread: omoThread.trimmingCharacters(in: .whitespacesAndNewlines),
                 environment: parsedEnvironment
             )
         }

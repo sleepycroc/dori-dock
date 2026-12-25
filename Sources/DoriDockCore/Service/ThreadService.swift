@@ -3,8 +3,6 @@ import Foundation
 public enum ThreadServiceError: Error, Equatable {
     case emptyText
     case invalidThread(String)
-    /// A send mode was given for a profile that delivers through its inbound file.
-    case sendModeNeedsOmoThread
 }
 
 public enum ThreadSyncIssue: Sendable, Equatable {
@@ -54,11 +52,10 @@ public struct ThreadService: Sendable {
     }
 
     /// Returns the bare thread ID. Supply rawInput when the owner edited a draft.
-    /// A mode overrides the profile's send mode and needs omo delivery.
     @discardableResult
     public func send(
         text: String, source: InputSource, threadId: String? = nil, rawInput: String? = nil,
-        mode: LeadSendMode? = nil, attachments: [PendingAttachment] = []
+        attachments: [PendingAttachment] = []
     ) throws -> String {
         guard !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ThreadServiceError.emptyText
@@ -79,7 +76,7 @@ public struct ThreadService: Sendable {
                 rawInput: rawInput ?? text, source: source, createdAt: date
             )
             let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)
-            try deliver(line, messageId: message.id, mode: mode)
+            try deliver(line, messageId: message.id)
             return message
         }
         if threadId == nil { try store.createThread(thread) }
@@ -90,14 +87,13 @@ public struct ThreadService: Sendable {
         return thread.id
     }
 
-    private func deliver(_ line: InboundLine, messageId: String, mode: LeadSendMode?) throws {
+    private func deliver(_ line: InboundLine, messageId: String) throws {
         switch profile.delivery {
         case .inboundFile:
-            guard mode == nil else { throw ThreadServiceError.sendModeNeedsOmoThread }
             try writer.append(line)
-        case .omoThread(let target, let profileMode, let environment):
+        case .omoThread(let target, let environment):
             try omo.send(
-                line.encoded(), to: target, mode: mode ?? profileMode, idempotencyKey: messageId,
+                line.encoded(), to: target, idempotencyKey: messageId,
                 environment: environment
             )
         }

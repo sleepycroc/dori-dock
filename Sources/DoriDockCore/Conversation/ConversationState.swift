@@ -16,7 +16,7 @@ public struct ConversationState: Sendable {
         try store.validate(loaded)
         let previous = selectedProfile?.id
         settings = loaded
-        // Editing the selected profile (for example its send mode) keeps its conversation open.
+        // Editing the selected profile keeps its conversation open.
         if selectedProfile?.id != previous { replaceThreads([]) }
     }
 

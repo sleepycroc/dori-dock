@@ -65,8 +65,6 @@ struct ProfileEditor: View {
             TextField("omo environment", text: $form.omoEnvironment, prompt: Text("Optional, e.g. OMO_GPT_ACCOUNT=personal"))
             feedback(.omoEnvironment)
             deliveryCaption("Variables for the omo command, for a lead on another omo account.")
-            sendModePicker
-            deliveryCaption("\(form.sendMode.summary). Switch it anytime next to the message field.")
         }
     }
 
@@ -74,14 +72,6 @@ struct ProfileEditor: View {
         HStack {
             TextField("omo thread", text: $form.omoThread, prompt: Text("Thread value from omo thread list"))
             OmoThreadPicker(selection: $form.omoThread, environment: form.parsedEnvironment)
-        }
-    }
-
-    private var sendModePicker: some View {
-        Picker("Send mode", selection: $form.sendMode) {
-            ForEach(LeadSendMode.allCases, id: \.self) { mode in
-                Label(mode.title, systemImage: mode.symbol).tag(mode)
-            }
         }
     }
 

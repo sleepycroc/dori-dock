@@ -51,21 +51,20 @@ struct FakeOmo {
 struct OmoClientTests {
     private static let notFound = #"{"kind":"error","error":{"code":"not_found","message":"No visible thread"}}"#
 
-    @Test(arguments: [(LeadSendMode.steer, "auto"), (.followUp, "follow_up")])
-    func sendPassesModeKeyTargetAndTextAsSeparateArguments(mode: LeadSendMode, omoMode: String) throws {
+    @Test func sendPassesAutoModeKeyTargetAndTextAsSeparateArguments() throws {
         let omo = try FakeOmo()
         defer { omo.remove() }
         let text = #"INBOUND dock work t 1970-01-01T00:00:00Z owner "--json $(date)""#
-        try omo.client.send(text, to: "lead-1", mode: mode, idempotencyKey: "m1")
+        try omo.client.send(text, to: "lead-1", idempotencyKey: "m1")
         #expect(try omo.arguments() == [
-            "thread", "send", "--all-scope", "--json", "--mode", omoMode, "--idempotency-key", "m1", "lead-1", text,
+            "thread", "send", "--all-scope", "--json", "--mode", "auto", "--idempotency-key", "m1", "lead-1", text,
         ])
     }
 
     @Test func profileEnvironmentReachesOmoForSendAndList() throws {
         let omo = try FakeOmo(stdout: #"{"kind":"ok","threads":[]}"#)
         defer { omo.remove() }
-        try omo.client.send("x", to: "lead", mode: .steer, idempotencyKey: "k", environment: ["OMO_GPT_ACCOUNT": "dock-test"])
+        try omo.client.send("x", to: "lead", idempotencyKey: "k", environment: ["OMO_GPT_ACCOUNT": "dock-test"])
         #expect(omo.environment()?.contains("OMO_GPT_ACCOUNT=dock-test") == true)
         #expect(omo.environment()?.contains { $0.hasPrefix("HOME=") } == true)
         _ = try omo.client.threads(environment: ["DOCK_TEST_ACCOUNT": "list"])
@@ -76,12 +75,12 @@ struct OmoClientTests {
         let rejected = try FakeOmo(exitStatus: 1, stdout: Self.notFound, stderr: "omo thread send: not_found\n")
         defer { rejected.remove() }
         #expect(throws: OmoError.failed(command: "send", reason: "No visible thread")) {
-            try rejected.client.send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+            try rejected.client.send("x", to: "lead", idempotencyKey: "k")
         }
         let usage = try FakeOmo(exitStatus: 2, stdout: "", stderr: "thread tui: probe\nomo thread send: expects 2 argument(s)\n\n")
         defer { usage.remove() }
         #expect(throws: OmoError.failed(command: "send", reason: "omo thread send: expects 2 argument(s)")) {
-            try usage.client.send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+            try usage.client.send("x", to: "lead", idempotencyKey: "k")
         }
         let silent = try FakeOmo(exitStatus: 3, stdout: "")
         defer { silent.remove() }
@@ -109,7 +108,7 @@ struct OmoClientTests {
         defer { home.remove() }
 
         try OmoClient(environment: ["PATH": onPath.folder.path], homeDirectory: home.root.path)
-            .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+            .send("x", to: "lead", idempotencyKey: "k")
         #expect(try home.arguments()?.last == "x")
         #expect(home.environment() != nil)
         #expect(try onPath.arguments() == nil)
@@ -129,7 +128,7 @@ struct OmoClientTests {
         }
 
         try OmoClient(environment: ["PATH": "/nonexistent:\(onPath.folder.path)"], homeDirectory: home.root.path)
-            .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+            .send("x", to: "lead", idempotencyKey: "k")
         #expect(try onPath.arguments()?.last == "x")
         #expect(try home.arguments() == nil)
     }
@@ -137,7 +136,7 @@ struct OmoClientTests {
     @Test func sendWithoutAnyOmoReportsItMissing() {
         #expect(throws: OmoError.executableNotFound) {
             try OmoClient(environment: ["PATH": "/nonexistent"], homeDirectory: "/nonexistent")
-                .send("x", to: "lead", mode: .steer, idempotencyKey: "k")
+                .send("x", to: "lead", idempotencyKey: "k")
         }
     }
 }

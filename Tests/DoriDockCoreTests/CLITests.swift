@@ -178,20 +178,25 @@ struct CLITests {
         #expect(updated["private"] as? String == "keep")
     }
 
-    @Test func omoProfileSendsWithChosenModeReportsOmoFailuresAndDropsTheMonitor() throws {
+    @Test func omoProfileSendsWithAutoReportsOmoFailuresAndDropsTheMonitor() throws {
         defer { cleanUp() }
         let profile = DoriProfile(
             id: id, name: "Work", workingDirectory: home.path, configPath: config.path,
-            delivery: .omoThread(thread: "lead-1", mode: .steer)
+            delivery: .omoThread(thread: "lead-1")
         )
         try SettingsStore(paths: paths, locations: .init()).add(profile)
         let omo = try FakeOmo()
         defer { omo.remove() }
         let cli = DockCLI(paths: paths, omo: omo.client)
-        let sent = cli.run(["send", "--dori", id, "--text", "hi", "--mode", "follow-up"])
+        let rejected = cli.run(["send", "--dori", id, "--text", "hi", "--mode", "follow-up"])
+        #expect(rejected.exitCode == 64)
+        #expect(rejected.stdout.isEmpty)
+        #expect(rejected.stderr == "dori-dock: Unexpected argument --mode")
+        #expect(try omo.arguments() == nil)
+        let sent = cli.run(["send", "--dori", id, "--text", "hi"])
         try #require(sent.exitCode == 0)
         let arguments = try #require(try omo.arguments())
-        #expect(arguments[5] == "follow_up")
+        #expect(arguments[5] == "auto")
         #expect(arguments[8] == "lead-1")
         #expect(arguments[9].hasPrefix("INBOUND dock \(id) \(sent.stdout) "))
         #expect(cli.run(["send", "--dori", id, "--thread", sent.stdout, "--text", "more"]).exitCode == 0)

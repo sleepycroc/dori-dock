@@ -21,12 +21,12 @@ struct SettingsFormTests {
 
     @Test func deliveryChoiceBuildsTheProfileDelivery() {
         let profile = DoriProfile(
-            id: "work", name: "Work", workingDirectory: "~", delivery: .omoThread(thread: "lead", mode: .followUp)
+            id: "work", name: "Work", workingDirectory: "~", delivery: .omoThread(thread: "lead")
         )
         var form = ProfileForm(profile)
         #expect(form.profile == profile)
         form.omoThread = " lead-2 \n"
-        #expect(form.profile.delivery == .omoThread(thread: "lead-2", mode: .followUp))
+        #expect(form.profile.delivery == .omoThread(thread: "lead-2"))
         form.delivery = .inboundFile
         #expect(form.profile.delivery == .inboundFile)
         #expect(ProfileForm().profile.delivery == .inboundFile)
@@ -36,7 +36,7 @@ struct SettingsFormTests {
     @Test func omoEnvironmentParsesSavesAndRejectsMalformedPairs() throws {
         let profile = DoriProfile(
             id: "work", name: "Work", workingDirectory: "~",
-            delivery: .omoThread(thread: "lead", mode: .steer, environment: ["B": "2", "OMO_GPT_ACCOUNT": "personal"])
+            delivery: .omoThread(thread: "lead", environment: ["B": "2", "OMO_GPT_ACCOUNT": "personal"])
         )
         var form = ProfileForm(profile)
         #expect(form.omoEnvironment == "B=2 OMO_GPT_ACCOUNT=personal")
@@ -57,7 +57,7 @@ struct SettingsFormTests {
         }
         #expect(SettingsValidationError.invalidOmoEnvironment("work").formField == .omoEnvironment)
         form.omoEnvironment = " "
-        #expect(form.profile.delivery == .omoThread(thread: "lead", mode: .steer))
+        #expect(form.profile.delivery == .omoThread(thread: "lead"))
     }
 
     @Test func storeFailuresIdentifyTheFieldWithoutChangingSavedProfiles() throws {

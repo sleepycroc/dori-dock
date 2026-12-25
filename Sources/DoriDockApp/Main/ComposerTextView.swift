@@ -11,7 +11,6 @@ struct ComposerTextView: NSViewRepresentable {
     let maxLines: Int
     let enabled: Bool
     let onSubmit: () -> Void
-    let onAlternateSubmit: () -> Void
     let onError: (String) -> Void
     let onExpand: (ComposerAttachment) -> Void
 
@@ -32,9 +31,6 @@ struct ComposerTextView: NSViewRepresentable {
         }
         textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
             coordinator?.focusChanged(focused)
-        }
-        textView.onCommandReturn = { [weak coordinator = context.coordinator] in
-            coordinator?.parent.onAlternateSubmit()
         }
         return scrollView
     }
@@ -228,7 +224,6 @@ final class ComposerNSTextView: NSTextView {
 
     var onError: ((String) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
-    var onCommandReturn: (() -> Void)?
     var keyboardSource: (ComposerNSTextView) -> String? = { $0.inputContext?.selectedKeyboardInputSource }
     var sourceLanguages: @MainActor (String) -> [String] = ComposerNSTextView.languages
     private(set) var handlingComposition = false

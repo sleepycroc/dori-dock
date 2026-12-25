@@ -7,21 +7,16 @@ struct OmoDeliveryTests {
     private var paths: DockPaths { DockPaths(root: home) }
 
     private func omoService(
-        _ omo: FakeOmo, mode: LeadSendMode = .steer, environment: [String: String] = [:]
+        _ omo: FakeOmo, environment: [String: String] = [:]
     ) throws -> ThreadService {
         let profile = DoriProfile(
             id: "work", name: "Work", workingDirectory: "~", stateDirOverride: "~/state",
-            delivery: .omoThread(thread: "lead-thread", mode: mode, environment: environment)
+            delivery: .omoThread(thread: "lead-thread", environment: environment)
         )
         return try ThreadService(
             profile: profile, paths: paths, locations: ProfileLocations(homeDirectory: home.path),
             omo: omo.client, now: { Date(timeIntervalSince1970: 100) }
         )
-    }
-
-    private func inboundService() throws -> ThreadService {
-        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~", stateDirOverride: "~/state")
-        return try ThreadService(profile: profile, paths: paths, locations: ProfileLocations(homeDirectory: home.path))
     }
 
     private func cleanUp() {
@@ -33,16 +28,16 @@ struct OmoDeliveryTests {
         defer { cleanUp() }
         let omo = try FakeOmo()
         defer { omo.remove() }
-        let app = try omoService(omo, mode: .followUp)
+        let app = try omoService(omo)
         let id = try app.send(text: "build \"all\"", source: .text)
         let message = try #require(try app.store.messages(threadId: id).first)
         #expect(try omo.arguments() == [
-            "thread", "send", "--all-scope", "--json", "--mode", "follow_up", "--idempotency-key", message.id,
+            "thread", "send", "--all-scope", "--json", "--mode", "auto", "--idempotency-key", message.id,
             "lead-thread", #"INBOUND dock work \#(id) 1970-01-01T00:01:40Z owner "build \"all\"""#,
         ])
         #expect(message.text == "build \"all\"")
         #expect(!FileManager.default.fileExists(atPath: paths.inboundFile("work").path))
-        try app.send(text: "now", source: .voice, threadId: "dock:\(id)", mode: .steer)
+        try app.send(text: "now", source: .voice, threadId: "dock:\(id)")
         #expect(try omo.arguments()?[5] == "auto")
         #expect(try app.store.messages(threadId: id).map(\.text) == ["build \"all\"", "now"])
     }
@@ -71,28 +66,5 @@ struct OmoDeliveryTests {
         #expect(try app.store.threads().map(\.id) == ["existing"])
         #expect(try app.store.messages(threadId: "existing") == history)
         #expect(try app.store.thread(id: "existing")?.status == .waiting)
-    }
-
-    @Test func messageModeUsesTheChoiceThenTheProfileAndTheShortcutFlipsIt() {
-        let omo = LeadDelivery.omoThread(thread: "lead", mode: .steer)
-        #expect(omo.sendMode(choice: nil, alternate: false) == .steer)
-        #expect(omo.sendMode(choice: nil, alternate: true) == .followUp)
-        #expect(omo.sendMode(choice: .followUp, alternate: false) == .followUp)
-        #expect(omo.sendMode(choice: .followUp, alternate: true) == .steer)
-        for choice in [nil, LeadSendMode.steer, .followUp] {
-            for alternate in [false, true] {
-                #expect(LeadDelivery.inboundFile.sendMode(choice: choice, alternate: alternate) == nil)
-            }
-        }
-    }
-
-    @Test func sendModeNeedsOmoDelivery() throws {
-        defer { cleanUp() }
-        let app = try inboundService()
-        #expect(throws: ThreadServiceError.sendModeNeedsOmoThread) {
-            try app.send(text: "go", source: .text, mode: .followUp)
-        }
-        #expect(try app.store.threads().isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: paths.inboundFile("work").path))
     }
 }

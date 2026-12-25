@@ -208,20 +208,15 @@ struct ConversationTests {
         #expect(draft.rawInput == nil)
     }
 
-    @Test func messageModeStaysWithItsDraftUntilTheDraftIsCleared() {
+    @Test func clearingANewMessageLeavesTheReplyDraftIntact() {
         var drafts = ConversationDrafts()
-        drafts["one", nil].mode = .followUp
         drafts["one", "t"].text = "reply"
-        #expect(drafts["one", nil].mode == .followUp)
-        #expect(drafts["one", "t"].mode == nil)
-        #expect(drafts["two", nil].mode == nil)
         drafts["one", nil].text = "ship it"
         drafts["one", nil].review()
         #expect(drafts["one", nil].submission?.text == "ship it")
-        #expect(drafts["one", nil].mode == .followUp)
         drafts["one", nil].cancel()
-        #expect(drafts["one", nil].mode == nil)
         #expect(drafts["one", nil].text.isEmpty)
+        #expect(drafts["one", "t"].text == "reply")
     }
 
     @Test func voiceSharesTheDraftAndCancelDiscardsIt() {

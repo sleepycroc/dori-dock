@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum ComposerShortcut {
-    case undo, redo, cut, copy, paste, selectAll, confirm, submit, alternateSubmit, newline
+    case undo, redo, cut, copy, paste, selectAll, confirm, submit, newline
 
     static func match(_ event: NSEvent, composing: Bool, korean: @autoclosure () -> Bool = false) -> Self? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -16,7 +16,7 @@ enum ComposerShortcut {
                 }
                 if flags.isEmpty { return .submit }
             }
-            if flags == .command { return .alternateSubmit }
+            if flags == .command { return .submit }
             return flags == .shift ? .newline : nil
         }
         guard !composing else { return nil }
@@ -97,7 +97,6 @@ extension ComposerNSTextView {
         case .selectAll: selectAll(nil)
         case .confirm: break
         case .submit: doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        case .alternateSubmit: onCommandReturn?()
         case .newline: insertNewlineIgnoringFieldEditor(nil)
         }
         return true

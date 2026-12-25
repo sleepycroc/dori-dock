@@ -15,7 +15,7 @@ public struct ConversationDrafts: Sendable {
         get { entries[Target(profileId: profileId, threadId: threadId)] ?? MessageDraft() }
         set {
             let target = Target(profileId: profileId, threadId: threadId)
-            entries[target] = newValue.isEmpty && !newValue.busy && newValue.mode == nil ? nil : newValue
+            entries[target] = newValue.isEmpty && !newValue.busy ? nil : newValue
         }
     }
 }
@@ -82,8 +82,6 @@ public struct MessageDraft: Sendable {
     }
     /// Both composers share the same lock while resolving a drop or delivering the draft.
     public var busy = false
-    /// The send mode chosen for this message only; nil uses the profile's mode.
-    public var mode: LeadSendMode?
     public private(set) var source: InputSource = .text
     public private(set) var rawInput: String?
 
