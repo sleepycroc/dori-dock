@@ -19,6 +19,12 @@ public struct InboundLine: Sendable {
         self.lane = lane
     }
 
+    private var skill: Substring? {
+        let words = message.text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "_" }
+        return words.last { $0 == "wis" || $0 == "wym" }
+    }
+
+    /// After the JSON string, reopen= precedes skill=, and the last standalone skill word wins.
     public func encoded() throws -> String {
         guard message.role == .owner else { throw InboundError.invalidOwnerMessage }
         let reopen = lane?.laneStatus == "closed" ? lane?.laneKey : nil
@@ -28,7 +34,8 @@ public struct InboundLine: Sendable {
             }
         }
         let json = String(decoding: try JSONEncoder().encode(message.text), as: UTF8.self)
-        let suffix = reopen.map { " reopen=\($0)" } ?? ""
+        var suffix = reopen.map { " reopen=\($0)" } ?? ""
+        if let skill { suffix += " skill=\(skill)" }
         return "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format()) owner \(json)\(suffix)"
     }
 }

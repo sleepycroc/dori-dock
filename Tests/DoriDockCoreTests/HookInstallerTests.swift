@@ -48,6 +48,14 @@ struct HookInstallerTests {
         #expect(try Data(contentsOf: file) == Data(json.utf8))
     }
 
+    @Test func instructionsDescribeSkillTagsAndThreadRouting() {
+        let lines = LeadInstructions.generate(profile: profile, cliPath: cli).components(separatedBy: "\n")
+        #expect(lines.contains(
+            "Read each line as INBOUND dock <id> <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>][ skill=<wis|wym>]."
+        ))
+        #expect(lines.contains { $0.contains("skill=<name>") && $0.contains("--thread dock:<threadId>") })
+    }
+
     @Test func monitorAndCommandsQuoteTheCLIPath() {
         let instructions = LeadInstructions.generate(profile: profile, cliPath: "/tmp/owner's dock/dori-dock")
         let commands = instructions.components(separatedBy: "\n")
