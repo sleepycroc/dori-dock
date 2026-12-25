@@ -40,13 +40,13 @@ public struct AttachmentStore: Sendable {
     }
 
     private func save(name: String, write: (URL) throws -> Void) throws -> URL {
-        guard !name.contains(where: \.isNewline), !name.utf8.contains(0) else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
+        // Only rename the copy. Delimiters in the original name can terminate a wrapped path early.
+        let unsafe = CharacterSet(charactersIn: "<>\"'`").union(.newlines).union(.controlCharacters)
+        let copyName = name.components(separatedBy: unsafe).joined(separator: "_")
         let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        let destination = folder.appendingPathComponent(name, isDirectory: false)
+        let destination = folder.appendingPathComponent(copyName, isDirectory: false)
         do {
             try write(destination)
             return destination
@@ -90,7 +90,7 @@ public struct AttachmentStore: Sendable {
                 let path = attachments[index].absoluteURL.path
                 if result.last?.isWhitespace == false { result += " " }
                 if path.contains(where: \.isWhitespace) {
-                    result += path.contains(">") ? "\"\(path)\"" : "<\(path)>"
+                    result += "<\(path)>"
                 } else {
                     result += path
                 }

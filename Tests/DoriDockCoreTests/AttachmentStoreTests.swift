@@ -115,6 +115,35 @@ final class AttachmentStoreTests: XCTestCase {
         XCTAssertTrue(second.path.hasSuffix("/pasted-image.png"))
     }
 
+    func testUnsafeNamesAreSanitizedOnlyOnCopiesAndKeepTokenOrder() throws {
+        let app = try service()
+        let source = root.appendingPathComponent("a >\"b.png")
+        let clip = root.appendingPathComponent("<'`\t.mov")
+        for url in [source, clip] { try bytes.write(to: url) }
+        let id = try app.send(text: "see \u{FFFC} and \u{FFFC} then \u{FFFC}", source: .text,
+                              attachments: [.file(source), .image(bytes), .file(clip)])
+        let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
+        let json = try XCTUnwrap(line.components(separatedBy: " owner ").last)
+        let text = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+        XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [text])
+        let files = MessageFiles.segments(in: text, home: root.path).compactMap { segment -> FileReference? in
+            guard case .file(let file) = segment else { return nil }
+            return file
+        }
+        XCTAssertEqual(files.map(\.token), ["[image1]", "[image2]", "[video1]"])
+        XCTAssertEqual(files.map { ($0.path as NSString).lastPathComponent }, ["a __b.png", "pasted-image.png", "____.mov"])
+        let first = try XCTUnwrap(files.first)
+        XCTAssertTrue(text.hasPrefix("see <\(first.path)> and "))
+        XCTAssertTrue(first.path.hasPrefix(paths.attachmentsDirectory("work").path + "/"))
+        for url in [source, clip] { XCTAssertEqual(try Data(contentsOf: url), bytes) }
+    }
+
+    func testUnsafeNamesWithLineBreaksKeepTheirExtension() throws {
+        let store = try AttachmentStore(paths: paths, profileId: "work")
+        let copy = try store.importImageData(bytes, suggestedName: "my\nimage\u{2028}.png")
+        XCTAssertEqual(copy.lastPathComponent, "my_image_.png")
+    }
+
     func testFailedDeliveryRemovesOnlyThisSendsCopies() throws {
         let app = try service()
         let store = try AttachmentStore(paths: paths, profileId: "work")
