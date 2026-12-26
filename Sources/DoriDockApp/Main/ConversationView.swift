@@ -8,24 +8,16 @@ struct ConversationView: View {
     var compact = false
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: compact ? 10 : 14) {
-                    ForEach(messages) { message in
-                        MessageRow(profile: profile, message: message, compact: compact)
-                            .equatable()
-                            .id(message.id)
-                    }
-                }
-                .padding(compact ? 12 : 20)
-            }
-            .overlay {
-                if messages.isEmpty { emptyState }
-            }
-            .onChange(of: messages.last?.id, initial: true) { _, id in
-                if let id { proxy.scrollTo(id, anchor: .bottom) }
+        Group {
+            if EagerHistory.fits(messages) {
+                EagerHistory(profile: profile, messages: messages, compact: compact)
+            } else {
+                LazyHistory(profile: profile, messages: messages, compact: compact)
             }
         }
+        // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own view.
+        .id(messages.first?.threadId)
+        .overlay { if messages.isEmpty { emptyState } }
     }
 
     private var emptyState: some View {
@@ -42,7 +34,7 @@ struct ConversationView: View {
 }
 
 /// Equatable so an unchanged message skips its body, which parses markdown and lays out long text.
-private struct MessageRow: View, Equatable {
+struct MessageRow: View, Equatable {
     let profile: DoriProfile
     let message: DockMessage
     let compact: Bool
