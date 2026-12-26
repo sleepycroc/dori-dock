@@ -28,7 +28,19 @@ public final class ThreadStore: @unchecked Sendable {
         """
 
     public func createThread(_ thread: DockThread) throws {
-        try write("INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        try insert(thread, ifAbsent: false)
+    }
+
+    func ensureThread(_ thread: DockThread) throws -> DockThread {
+        if let existing = try self.thread(id: thread.id) { return existing }
+        try insert(thread, ifAbsent: true)
+        guard let stored = try self.thread(id: thread.id) else { throw ThreadStoreError.missingThread(thread.id) }
+        return stored
+    }
+
+    private func insert(_ thread: DockThread, ifAbsent: Bool) throws {
+        let conflict = ifAbsent ? " ON CONFLICT(id) DO NOTHING" : ""
+        try write("INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\(conflict)", [
             .text(thread.id), .text(thread.title), .text(thread.status.rawValue),
             .date(thread.createdAt), .date(thread.updatedAt), .text(thread.lane?.laneKey),
             .text(thread.lane?.laneStatus), .text(thread.lane?.session), .date(thread.lastSeenAt),
@@ -112,6 +124,12 @@ public final class ThreadStore: @unchecked Sendable {
     public func hasMessage(id: String) throws -> Bool {
         try lock.withLock {
             try database.query("SELECT 1 FROM messages WHERE id = ?", [.text(id)]) { _ in true }.first ?? false
+        }
+    }
+
+    func threadForMessage(_ id: String) throws -> String? {
+        try lock.withLock {
+            try database.query("SELECT thread_id FROM messages WHERE id = ?", [.text(id)]) { $0.text(0) }.first ?? nil
         }
     }
 

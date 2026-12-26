@@ -184,10 +184,6 @@ private struct EvidenceLink: View {
     }
 
     private func reveal() {
-        let locations = ProfileLocations()
-        let base = URL(fileURLWithPath: locations.expand(profile.workingDirectory), isDirectory: true)
-        let url = URL(string: value)
-        let file = url?.isFileURL == true ? url : URL(fileURLWithPath: locations.expand(value), relativeTo: base)
-        if let file { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        NSWorkspace.shared.activateFileViewerSelecting([ProfileLocations().evidenceFile(value, for: profile)])
     }
 }

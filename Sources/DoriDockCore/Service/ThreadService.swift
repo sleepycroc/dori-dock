@@ -22,6 +22,7 @@ public struct ThreadService: Sendable {
     private let profile: DoriProfile
     private let locations: ProfileLocations
     private let writer: InboundWriter
+    private let directory: URL
     private let files: AttachmentStore
     private let omo: OmoClient
     private let now: @Sendable () -> Date
@@ -40,6 +41,7 @@ public struct ThreadService: Sendable {
         self.makeId = makeId
         store = try ThreadStore(profileId: profile.id, paths: paths)
         writer = InboundWriter(paths: paths)
+        directory = paths.profileDirectory(profile.id)
         files = try AttachmentStore(paths: paths, profileId: profile.id)
     }
 
@@ -51,49 +53,71 @@ public struct ThreadService: Sendable {
         return id
     }
 
+    func requireThread(_ reference: String) throws -> DockThread {
+        let id = try bareId(reference)
+        guard let thread = try store.thread(id: id) else { throw ThreadStoreError.missingThread(id) }
+        return thread
+    }
+
     /// Returns the bare thread ID. Supply rawInput when the owner edited a draft.
     @discardableResult
     public func send(
         text: String, source: InputSource, threadId: String? = nil, rawInput: String? = nil,
-        attachments: [PendingAttachment] = []
+        attachments: [PendingAttachment] = [], messageId: String? = nil
     ) throws -> String {
         guard !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ThreadServiceError.emptyText
         }
-        let date = now()
-        let thread: DockThread
-        if let threadId {
-            let id = try bareId(threadId)
-            guard let existing = try store.thread(id: id) else { throw ThreadStoreError.missingThread(id) }
-            thread = existing
-        } else {
-            thread = DockThread(id: makeId(), createdAt: date, updatedAt: date)
+        let journal = try messageId.map { try SendJournal(directory: directory, id: $0) }
+        return try withExtendedLifetime(journal) {
+            if let journal, let existing = try store.threadForMessage(journal.id) { return existing }
+            if let journal, let pending = try journal.load() {
+                if let append = pending.inbound {
+                    try writer.recover(append, profileId: profile.id) { offset in
+                        try journal.save(pending.message, inbound: .init(offset: offset, bytes: append.bytes))
+                    }
+                }
+                return try journal.record(pending.message, in: store)
+            }
+            let date = now()
+            let thread = try threadId.map(requireThread)
+                ?? DockThread(id: journal?.id ?? makeId(), createdAt: date, updatedAt: date)
+            let message = try files.withCopies(attachments) { copies in
+                let body = copies.isEmpty ? text : AttachmentStore.messageText(typed: text, attachments: copies)
+                let message = DockMessage(
+                    id: journal?.id ?? makeId(), threadId: thread.id, role: .owner, text: body,
+                    rawInput: rawInput ?? text, source: source, createdAt: date
+                )
+                let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)
+                do { try deliver(line, message: message, journal: journal) }
+                catch {
+                    try journal?.clear()
+                    throw error
+                }
+                return message
+            }
+            if let journal { return try journal.record(message, in: store) }
+            if threadId == nil { try store.createThread(thread) }
+            try store.appendMessage(message)
+            if thread.status != .working {
+                try store.updateStatus(id: thread.id, status: .working, at: date)
+            }
+            return thread.id
         }
-        let message = try files.withCopies(attachments) { copies in
-            let body = copies.isEmpty ? text : AttachmentStore.messageText(typed: text, attachments: copies)
-            let message = DockMessage(
-                id: makeId(), threadId: thread.id, role: .owner, text: body,
-                rawInput: rawInput ?? text, source: source, createdAt: date
-            )
-            let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)
-            try deliver(line, messageId: message.id)
-            return message
-        }
-        if threadId == nil { try store.createThread(thread) }
-        try store.appendMessage(message)
-        if thread.status != .working {
-            try store.updateStatus(id: thread.id, status: .working, at: date)
-        }
-        return thread.id
     }
 
-    private func deliver(_ line: InboundLine, messageId: String) throws {
+    private func deliver(_ line: InboundLine, message: DockMessage, journal: SendJournal?) throws {
         switch profile.delivery {
         case .inboundFile:
-            try writer.append(line)
+            guard let journal else { return try writer.append(line) }
+            try writer.append(line) { offset, bytes in
+                try journal.save(message, inbound: .init(offset: offset, bytes: bytes))
+            }
         case .omoThread(let target, let environment):
+            // An interrupted omo call has no local receipt to query. Never dispatch it twice.
+            try journal?.save(message, inbound: nil)
             try omo.send(
-                line.encoded(), to: target, idempotencyKey: messageId,
+                line.encoded(), to: target, idempotencyKey: message.id,
                 environment: environment
             )
         }
@@ -152,9 +176,7 @@ public struct ThreadService: Sendable {
 
     /// The latest messages, oldest first. Reading them does not mark the thread seen.
     public func history(threadId: String, limit: Int) throws -> [DockMessage] {
-        let id = try bareId(threadId)
-        guard try store.thread(id: id) != nil else { throw ThreadStoreError.missingThread(id) }
-        return try store.messages(threadId: id).suffix(limit)
+        try store.messages(threadId: requireThread(threadId).id).suffix(limit)
     }
 
     public func markSeen(threadId: String) throws {
@@ -198,10 +220,7 @@ public struct ThreadService: Sendable {
                 continue
             }
             var currentStatus: ThreadStatus?
-            let existing = try store.thread(id: id)
-            if existing == nil {
-                try store.createThread(DockThread(id: id, createdAt: date, updatedAt: date))
-            }
+            let existing = try store.ensureThread(DockThread(id: id, createdAt: date, updatedAt: date))
             for lane in records {
                 switch reader.reports(laneKey: lane.key) {
                 case .failure(let error):
@@ -224,10 +243,10 @@ public struct ThreadService: Sendable {
                 }
             }
             let link = LaneLink(laneKey: current.key, laneStatus: current.status.rawValue, session: current.session)
-            if existing?.lane != link {
+            if existing.lane != link {
                 try store.updateLane(id: id, lane: link, at: date)
             }
-            if let status = currentStatus, existing?.status != status {
+            if let status = currentStatus, existing.status != status {
                 try store.updateStatus(id: id, status: status, at: date)
             }
         }
