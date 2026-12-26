@@ -117,15 +117,19 @@ struct HistoryVisibilityTests {
             host.layoutSubtreeIfNeeded()
             let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
             let document = try #require(scroll.documentView)
-            let deadline = ContinuousClock.now + .seconds(1)
             var previous = snapshot(scroll, document: document)
             var stable = 0
+            // The wait is bounded in passes, not in time: a busy machine makes every pass slower, and that must not
+            // fail a history that does come to rest. A landing takes fewer than ten passes, plus the five that
+            // confirm it.
+            var passes = 0
             repeat {
                 await pass()
+                passes += 1
                 let current = snapshot(scroll, document: document)
                 stable = current == previous ? stable + 1 : 0
                 previous = current
-            } while stable < 5 && ContinuousClock.now < deadline
+            } while stable < 5 && passes < 120
             #expect(stable >= 5, "Unsettled viewport: \(label)")
             #expect(!previous.rows.isEmpty, "Blank viewport: \(label)")
             let hole = previous.largestHole(padding: padding)
