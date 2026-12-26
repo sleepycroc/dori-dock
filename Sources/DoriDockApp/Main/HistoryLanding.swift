@@ -1,164 +1,161 @@
-import DoriDockCore
-import SwiftUI
+import AppKit
 
-/// Brings the newest message of a lazy history to the bottom of its scroll view.
+/// Brings a lazy history to rest where it belongs: on its newest message when one arrives, and otherwise where the
+/// reader left it.
 ///
-/// A lazy stack knows the frame of a row only while it displays that row. A scroll to any other row lands on an
-/// estimate, which can stop short of the row or past the end of the history, where nothing is displayed. So at
-/// most one request made here is estimated, on a stack that has shown nothing else yet, and every later one
-/// targets a row the stack displays.
+/// A lazy stack knows the frame of a row only while it displays that row, so the height of its content is partly an
+/// estimate, and so is the place of every row it does not display. The end of the content is the one place that
+/// needs no row to aim at. To show the newest message the landing scrolls there, lets the stack measure what it then
+/// displays, and does so again until the newest row is displayed and ends at the bottom of the viewport. It moves
+/// the scroll view itself, as a reader does, so nothing it asked for is still waiting to be carried out when the
+/// reader scrolls.
 @MainActor
 final class HistoryLanding {
-    /// One scroll view and lazy stack. A thread gets a new one whenever its history is rebuilt.
-    struct Identity: Hashable {
-        let thread: String?
-        let generation: Int
-    }
-
-    /// The history a landing acts on.
-    struct Site {
-        let identity: Identity
-        let messages: [DockMessage]
-        let proxy: ScrollViewProxy
-        /// Replaces the scroll view and its lazy stack with new ones.
-        let renew: () -> Void
-        /// Updates the view as it is, which makes the lazy stack measure its content again.
-        let refresh: () -> Void
-    }
-
-    /// What a displayed row reports about itself.
-    struct Row: Equatable {
+    /// What the newest row reports about itself while the stack lays it out.
+    struct Newest: Equatable {
         let id: String
-        let height: CGFloat
-        /// Bottom edge within the history, for the newest row only.
-        var end: CGFloat?
-        /// Distance from that edge up to the bottom of the viewport, for the newest row only.
-        var gap: CGFloat?
+        /// Bottom edge within the history.
+        let end: CGFloat
+        /// Distance from that edge up to the bottom of the viewport.
+        let gap: CGFloat?
     }
 
-    private struct Progress {
-        /// Whether the stack has reported its rows since the landing began.
-        var reported = false
-        /// Row the latest request should bring into view. Until the stack displays it, that request has not been applied.
-        var awaited: String?
-        var page: (row: Int, offset: CGFloat, attempts: Int)?
-        var finals = 0
-        var reached = -1
-        var jumped = false
-        /// Whether the stack is still on the estimates the jump left it with.
-        var settling = false
-        var reaimed = false
-        var returned = false
-        /// How many times the landing has paged on from a row it had already paged past.
-        var retreats = 0
-        /// Whether the landing is waiting for the view to be updated.
-        var refreshing = false
+    /// Where the view is being taken.
+    private enum Aim: Equatable {
+        /// To the newest row, at the bottom of the viewport.
+        case newest
+        /// To an offset the stack chose, which the content was still too short for.
+        case offset(CGFloat)
+        /// To any row at all, from a place where the stack displays none.
+        case anyRow
     }
 
-    /// Height of the scroll view's visible area.
-    var viewport: CGFloat = 0
+    /// What a scroll view shows of its content.
+    private struct Place {
+        let offset: CGFloat
+        let viewport: CGFloat
+        /// The offset that shows the end of the content.
+        let end: CGFloat
 
-    /// Beyond this many rows from the newest message, exact pages alone would take too long.
-    static let reach = 12
-    /// How many times a request is made before the landing stops waiting for its result.
-    private static let attempts = 3
+        var atEnd: Bool { offset >= end - 0.5 }
+        var pastEnd: Bool { offset > end + 0.5 }
 
-    private var goal: String?
-    /// The history being landed in. A history that is being torn down can still report after its replacement.
-    private var identity: Identity?
-    /// Whether the stack has displayed nothing but its first rows.
-    private var fresh = false
-    private var progress = Progress()
+        @MainActor
+        init?(_ scroll: NSScrollView) {
+            guard let document = scroll.documentView else { return nil }
+            let visible = scroll.documentVisibleRect
+            offset = visible.minY
+            viewport = visible.height
+            end = max(document.frame.height - visible.height, 0)
+        }
+    }
+
+    /// How long the landing works toward one aim before it leaves the view where it is.
+    private static let patience: Duration = .milliseconds(1500)
+    /// The most that one pass counts toward that, so that a pause in the view's updates does not use it up.
+    private static let longestPass: Duration = .milliseconds(100)
+    /// How many passes the content gets to grow before an offset beyond its end is given up.
+    private static let growth = 3
+
+    private weak var scroll: NSScrollView?
+    /// Asks for another update of the view, after which the landing takes its next step.
+    private var update: () -> Void = {}
+    private var newest: String?
+    private var aim: Aim?
     private var displayed = Set<String>()
-    private var heights: [String: CGFloat] = [:]
-    /// How far the end of the newest row is above the bottom of the viewport, as last reported by that row.
-    private var newestGap: (row: String, gap: CGFloat)?
-    private var offset: CGFloat = 0
-    /// Whether the reader has just scrolled down to the end of the content, which no landing has answered yet.
+    private var measured: Newest?
+    /// Whether the landing itself is moving the view.
+    private var moving = false
+    /// How many passes in a row have found the view as the aim wants it, or have waited for the content to grow.
+    private var passes = 0
+    private var spent: Duration = .zero
+    private var latest: ContinuousClock.Instant?
+    /// Offset the scroll view last moved to.
+    private var seen: CGFloat = 0
+    /// Whether the reader has scrolled down to the end of the content, which no landing has answered yet.
     private var arrived = false
-    /// How many landings have begun at the end of the content since one last ended at the bottom.
-    private var endLandings = 0
-    private var site: Site?
     private var scheduled = false
 
-    /// Starts bringing `newest` to the bottom, in place of any landing still under way.
-    func land(on newest: String?, fresh: Bool, at site: Site) {
-        goal = newest
-        self.fresh = fresh
-        progress = Progress()
-        arrived = false
-        if identity != site.identity {
-            // Nothing measured in another scroll view says anything about this one.
-            identity = site.identity
-            displayed = []
-            heights = [:]
-            newestGap = nil
-        }
-        guard let newest else { return }
-        if #available(macOS 15, *) {
-            // Rows already on display show where the reader is. If the newest message is far from there,
-            // this stack has been scrolled and would handle a jump unpredictably. A new one does not.
-            if !fresh, let lowest = lowestDisplayed(in: site.messages), isFar(from: lowest, in: site.messages) {
-                goal = nil
-                site.renew()
-                return
-            }
-            advance(at: site)
-        } else {
-            // Aiming at the top of the row does not depend on its estimated height.
-            site.proxy.scrollTo(newest, anchor: .top)
-        }
+    /// Starts bringing `newest` to the bottom, in place of anything else under way.
+    func land(on newest: String?, update: @escaping () -> Void) {
+        self.newest = newest
+        self.update = update
+        begin(newest == nil ? nil : .newest)
+        schedule()
     }
 
-    /// Whether `site` is the history this object was last asked to land in.
-    func isCurrent(_ site: Site) -> Bool {
-        site.identity == identity
+    func attach(_ scroll: NSScrollView) {
+        self.scroll = scroll
+        seen = scroll.documentVisibleRect.minY
+        schedule()
     }
 
-    /// Records the rows the stack displays after a layout pass and takes the next step of the landing.
-    func rowsDisplayed(_ rows: [String], at site: Site) {
-        guard isCurrent(site) else { return }
+    /// Records the rows the stack displays after a layout pass.
+    func rowsDisplayed(_ rows: [String]) {
         displayed = Set(rows)
-        progress.reported = true
-        advance(at: site)
+        if rows.isEmpty, aim == nil { schedule() }
     }
 
-    func scrolled(to offset: CGFloat, atEnd: Bool, at site: Site) {
-        guard isCurrent(site) else { return }
-        // Only a move down to the end asks for the newest message. Content that shrinks under a reader who is
-        // scrolling up also leaves the view at the end, but with an offset that did not grow.
-        if goal == nil { arrived = atEnd && offset > self.offset }
-        self.offset = offset
-        advance(at: site)
+    /// Stands in for the report of the displayed rows where the system has none.
+    func appeared(_ row: String) {
+        guard #unavailable(macOS 15) else { return }
+        displayed.insert(row)
     }
 
-    /// Takes the next step of a landing that waited for the view to be updated.
-    func refreshed(at site: Site) {
-        guard isCurrent(site) else { return }
-        progress.refreshing = false
-        advance(at: site)
+    func disappeared(_ row: String) {
+        guard #unavailable(macOS 15) else { return }
+        displayed.remove(row)
     }
 
-    func rowMeasured(_ row: Row, at site: Site) {
-        heights[row.id] = row.height
-        guard let gap = row.gap, isCurrent(site) else { return }
-        newestGap = (row.id, gap)
-        advance(at: site)
+    func measured(_ row: Newest) {
+        measured = row
     }
 
-    /// Finishes the landing where the system cannot report the displayed rows.
-    func appeared(_ row: String, at site: Site) {
-        guard #unavailable(macOS 15), row == goal, isCurrent(site) else { return }
-        goal = nil
-        site.proxy.scrollTo(row, anchor: .bottom)
+    /// Takes the next step after the update the landing asked for.
+    func updated() {
+        if aim != nil { schedule() }
     }
 
-    private func advance(at site: Site) {
-        guard goal != nil || arrived else { return }
-        self.site = site
+    /// Looks at where the scroll view has just moved to, whoever moved it.
+    func scrolled() {
+        guard let scroll, let place = Place(scroll) else { return }
+        let step = place.offset - seen
+        seen = place.offset
+        guard !moving else { return }
+        if place.pastEnd {
+            // Only the stack moves the view past the end. It does so to keep its rows in place when one above them
+            // turns out taller, before the content has grown by as much, and the scroll view then cuts that short.
+            if aim != .newest {
+                begin(.offset(place.offset))
+                schedule()
+            }
+        } else if case .offset(let offset) = aim {
+            // A move up that stops at the end is that cut. Any other move is the reader's, on from there.
+            if step > 0 || !place.atEnd { aim = .offset(offset + step) }
+        } else if step < -0.5, !place.atEnd {
+            // Content that shrinks leaves the view at its new end. Nothing but the reader moves it up to anywhere
+            // else, and the reader's scrolling comes first.
+            aim = nil
+            arrived = false
+        } else if aim == nil, step > 0.5, place.atEnd {
+            // Only a move down to the end asks for the newest message.
+            arrived = true
+            schedule()
+        }
+    }
+
+    private func begin(_ aim: Aim?) {
+        self.aim = aim
+        arrived = false
+        passes = 0
+        spent = .zero
+        latest = nil
+    }
+
+    private func schedule() {
         guard !scheduled else { return }
         scheduled = true
-        // One decision per layout pass, made after everything in that pass has reported.
+        // One decision per update of the view, made once everything in that update has reported.
         Task { @MainActor in
             self.scheduled = false
             self.decide()
@@ -166,156 +163,71 @@ final class HistoryLanding {
     }
 
     private func decide() {
-        guard let site, let newest = site.messages.last?.id else { return }
-        if goal == nil, arrived {
+        guard let scroll, let newest, let place = Place(scroll) else { return }
+        var settled = displayed.contains(newest) && place.atEnd
+        if #available(macOS 15, *), place.end > 0 {
+            // The content is cut to the newest row there, so the two end at the same place.
+            settled = settled && measured?.id == newest && abs(measured?.gap ?? .infinity) <= 1
+        }
+        let blank = displayed.isEmpty && place.offset > 0
+        guard let aim else {
+            if arrived, !settled {
+                // The end of the scroll view is where the newest message belongs, but the stack can report a height
+                // that ends on older rows. A reader who scrolls to that end has asked for the newest message.
+                begin(.newest)
+                schedule()
+            } else if blank {
+                // A view at rest shows rows. The next pass tells whether these are only late.
+                begin(.anyRow)
+                update()
+            }
             arrived = false
-            // The end of the scroll view is where the newest message belongs, but the stack can report a height
-            // that ends on older rows. A reader who scrolls to that end has asked for the newest message.
-            let settled = gap(of: newest).map { abs($0) <= 1 } ?? false
-            guard !settled, endLandings < Self.attempts else { return }
-            endLandings += 1
-            goal = newest
-            fresh = false
-            progress = Progress()
-            progress.reported = true
-            if !displayed.contains(newest) {
-                // No request can scroll past the reported end. An update of the view makes the stack measure its
-                // content again, which puts the rows beyond that end back in reach.
-                progress.refreshing = true
-                return site.refresh()
-            }
-        }
-        guard let goal, goal == newest, !progress.refreshing else { return }
-        let messages = site.messages
-        let lowest = lowestDisplayed(in: messages)
-        if let awaited = progress.awaited {
-            // No row at all means the request went past the end. Rows above the one the page began at mean that
-            // the stack threw the view back, and the landing goes on from there. Any other row means that the
-            // request has not been applied yet, or that it went too far, which the stack undoes in a later pass.
-            // Rows the request skipped say nothing about where the view will rest, even with the newest in place.
-            let thrownBack = lowest.flatMap { lowest in progress.page.map { lowest < $0.row } } ?? false
-            guard displayed.contains(awaited) || lowest == nil || thrownBack else { return repeatPage(at: site) }
-            progress.awaited = nil
-            progress.page = nil
-        }
-        if displayed.contains(goal) {
-            // A displayed row has a measured frame, so this request is exact, but an earlier one can still overtake
-            // it. The landing ends once the row itself reports its end at the bottom of the viewport.
-            let aligned = gap(of: goal).map { abs($0) <= 0.5 } ?? false
-            guard !aligned, progress.finals < Self.attempts else {
-                self.goal = nil
-                if aligned { endLandings = 0 }
-                return
-            }
-            progress.finals += 1
-            site.proxy.scrollTo(goal, anchor: .bottom)
             return
         }
-        guard let lowest else { return recover(toward: goal, at: site) }
-        let far = isFar(from: lowest, in: messages)
-        if far, !fresh {
-            self.goal = nil
-            site.renew()
-        } else if far, !progress.jumped {
-            progress.jumped = true
-            progress.settling = true
-            progress.reached = max(progress.reached, lowest)
-            site.proxy.scrollTo(goal, anchor: .top)
-        } else if progress.settling {
-            // The next request after a jump makes the stack estimate every row again. Pinning a displayed row
-            // to the top takes that change before any page depends on a frame.
-            progress.settling = false
-            progress.awaited = messages[lowest].id
-            site.proxy.scrollTo(messages[lowest].id, anchor: .top)
-        } else if lowest > progress.reached {
-            progress.reached = lowest
-            page(past: lowest, attempt: 0, at: site)
-        } else if progress.retreats < Self.attempts {
-            // A request can leave the view on a row the landing has already paged past, with the newest row out
-            // of view again. The landing pages on from there, and it never ends while that row is not displayed.
-            progress.retreats += 1
-            page(past: lowest, attempt: 0, at: site)
+        let now = ContinuousClock.now
+        spent += min(latest.map { now - $0 } ?? .zero, Self.longestPass)
+        latest = now
+        var done = spent >= Self.patience
+        switch aim {
+        case .offset(let offset):
+            passes += 1
+            if offset <= place.end + 0.5 {
+                move(scroll, to: offset)
+                done = true
+            } else if passes >= Self.growth {
+                done = true
+            }
+        case .anyRow, .newest:
+            if blank {
+                // No row is displayed, so the view is past every row the stack has placed. They start again
+                // further up.
+                passes = 0
+                move(scroll, to: max(place.offset - place.viewport, 0))
+            } else if aim == .anyRow {
+                done = true
+            } else if settled {
+                // One more pass confirms the place, because the stack can still move its rows in the pass after
+                // a scroll.
+                passes += 1
+                done = done || passes > 1
+            } else {
+                passes = 0
+                if !place.atEnd { move(scroll, to: place.end) }
+            }
         }
-    }
-
-    /// How far the end of `row` is above the bottom of the viewport, if the row is displayed and has reported it.
-    private func gap(of row: String) -> CGFloat? {
-        guard displayed.contains(row), let newestGap, newestGap.row == row else { return nil }
-        return newestGap.gap
-    }
-
-    private func lowestDisplayed(in messages: [DockMessage]) -> Int? {
-        messages.indices.last { displayed.contains(messages[$0].id) }
-    }
-
-    private func isFar(from row: Int, in messages: [DockMessage]) -> Bool {
-        messages.count - 1 - row > Self.reach
-    }
-
-    /// Scrolls so that the rows after a displayed row fill the viewport.
-    private func page(past index: Int, attempt: Int, at site: Site) {
-        let row = site.messages[index].id
-        let next = site.messages[index + 1].id
-        progress.awaited = next
-        guard let height = heights[row], abs(height - viewport) > 1 else {
-            return site.proxy.scrollTo(next, anchor: .top)
-        }
-        progress.page = (index, offset, attempt)
-        // An anchor of y puts the row's top `y * (height - viewport)` above the viewport's. This one leaves the last
-        // point of the row in view, because a request that would hide its own target is not carried out.
-        site.proxy.scrollTo(row, anchor: UnitPoint(x: 0.5, y: (height - 1) / (height - viewport)))
-    }
-
-    /// Asks for the latest page again if the view moved without reaching the awaited row, which means
-    /// that an earlier request overtook it.
-    private func repeatPage(at site: Site) {
-        guard let page = progress.page, page.attempts < Self.attempts, abs(offset - page.offset) > 0.5,
-              displayed.contains(site.messages[page.row].id) else { return }
-        self.page(past: page.row, attempt: page.attempts + 1, at: site)
-    }
-
-    /// Nothing is displayed, so the latest request went past the real end of the history.
-    private func recover(toward goal: String, at site: Site) {
-        // Until a report arrives for this landing, an empty set only means that nothing has reported yet.
-        guard progress.reported else { return }
-        if !progress.reaimed {
-            // The stack has just measured the rows it overshot, so aiming at the newest one again is exact.
-            progress.reaimed = true
-            site.proxy.scrollTo(goal, anchor: .bottom)
-        } else if !progress.returned {
-            // Start over from the last row a page began at, or from the first row.
-            progress.returned = true
-            let origin = max(progress.reached, 0)
-            progress.reached = origin - 1
-            site.proxy.scrollTo(site.messages[origin].id, anchor: .top)
-        }
-    }
-}
-
-private struct HistoryScroll: Equatable {
-    let offset: CGFloat
-    /// Whether the offset shows the end of the content.
-    let atEnd: Bool
-}
-
-extension View {
-    /// Reports what a scroll view displays after each layout pass: the rows of its scroll target layout, its
-    /// vertical offset, and whether that offset shows the end of its content.
-    @ViewBuilder
-    func onHistoryChange(
-        rows: @escaping ([String]) -> Void, scroll: @escaping (_ offset: CGFloat, _ atEnd: Bool) -> Void
-    ) -> some View {
-        if #available(macOS 15, *) {
-            // The threshold is a fraction of the row, and a row taller than the viewport only ever shows a small one.
-            onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001, rows)
-                .onScrollGeometryChange(for: HistoryScroll.self) { geometry in
-                    let end = geometry.contentSize.height - geometry.containerSize.height
-                    return HistoryScroll(offset: geometry.contentOffset.y, atEnd: geometry.contentOffset.y >= end - 1)
-                } action: { _, new in
-                    scroll(new.offset, new.atEnd)
-                }
+        if done {
+            self.aim = nil
         } else {
-            self
+            update()
         }
+    }
+
+    private func move(_ scroll: NSScrollView, to offset: CGFloat) {
+        // The visible part starts below the clip view's own origin where the scroll view has insets.
+        let inset = scroll.documentVisibleRect.minY - scroll.contentView.bounds.minY
+        moving = true
+        scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: offset - inset))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        moving = false
     }
 }

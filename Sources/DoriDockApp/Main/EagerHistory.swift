@@ -10,9 +10,8 @@ struct EagerHistory: View {
     let messages: [DockMessage]
     let compact: Bool
 
-    /// The longest thread that is laid out whole. A new lazy history reaches the newest row of a thread this short
-    /// only by paging through every row, which takes as long as laying them all out.
-    private static let longest = HistoryLanding.reach + 2
+    /// The longest thread that is laid out whole.
+    private static let longest = 14
     /// The most lines of text that are laid out in one pass. A row costs more per line the longer it is, and
     /// this much text in a few long rows takes up to 0.4 seconds at the panel's width.
     private static let budget = 300
@@ -51,6 +50,5 @@ struct EagerHistory: View {
                 if let newest { proxy.scrollTo(newest, anchor: .bottom) }
             }
         }
-        .id(messages.first?.threadId)
     }
 }

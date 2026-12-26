@@ -13,65 +13,69 @@ struct LazyHistory: View {
     @State private var landing = HistoryLanding()
     /// Bottom edge of the newest row within the history, while that row is displayed.
     @State private var end: CGFloat?
-    /// Counts the scroll views built for this thread.
-    @State private var generation = 0
     /// Counts the updates a landing has asked for, which change nothing else in the view.
-    @State private var refreshes = 0
+    @State private var updates = 0
 
     var body: some View {
         let padding: CGFloat = compact ? 12 : 20
         let newest = messages.last?.id
-        let identity = HistoryLanding.Identity(thread: messages.first?.threadId, generation: generation)
-        ScrollViewReader { proxy in
-            let site = HistoryLanding.Site(identity: identity, messages: messages, proxy: proxy,
-                                           renew: { generation += 1 }, refresh: { refreshes += 1 })
-            ScrollView {
-                StableWidth(end: end) {
-                    LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
-                        ForEach(messages) { message in
-                            MessageRow(profile: profile, message: message, compact: compact)
-                                .equatable()
-                                .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
-                                    width - 2 * padding
-                                }
-                                // The newest row carries the bottom padding, so its own end is the end of the history.
-                                .padding(.bottom, message.id == newest ? padding : 0)
-                                .onGeometryChange(for: HistoryLanding.Row.self) { geometry in
-                                    var row = HistoryLanding.Row(id: message.id, height: geometry.size.height)
-                                    if message.id == newest {
-                                        row.end = geometry.frame(in: .named(Space.history)).maxY
-                                        row.gap = geometry.bounds(of: .scrollView).map { $0.maxY - row.height }
-                                    }
-                                    return row
-                                } action: { row in
-                                    landing.rowMeasured(row, at: site)
-                                    // Only a report of the displayed rows can say when this edge stops being current.
-                                    if #available(macOS 15, *), let edge = row.end, landing.isCurrent(site) { end = edge }
-                                }
-                                .id(message.id)
-                                .onAppear { landing.appeared(message.id, at: site) }
-                        }
+        ScrollView {
+            StableWidth(end: end) {
+                LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
+                    ForEach(messages) { message in
+                        MessageRow(profile: profile, message: message, compact: compact)
+                            .equatable()
+                            .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
+                                width - 2 * padding
+                            }
+                            // The newest row carries the bottom padding, so its own end is the end of the history.
+                            .padding(.bottom, message.id == newest ? padding : 0)
+                            .onGeometryChange(for: HistoryLanding.Newest?.self) { geometry in
+                                guard message.id == newest else { return nil }
+                                return HistoryLanding.Newest(
+                                    id: message.id, end: geometry.frame(in: .named(Space.history)).maxY,
+                                    gap: geometry.bounds(of: .scrollView).map { $0.maxY - geometry.size.height })
+                            } action: { row in
+                                guard let row else { return }
+                                landing.measured(row)
+                                // Only a report of the displayed rows can say when this edge stops being current.
+                                if #available(macOS 15, *) { end = row.end }
+                            }
+                            .id(message.id)
+                            .onAppear { landing.appeared(message.id) }
+                            .onDisappear { landing.disappeared(message.id) }
                     }
-                    .scrollTargetLayout()
-                    .coordinateSpace(.named(Space.history))
                 }
-                .padding([.horizontal, .top], padding)
+                .scrollTargetLayout()
+                .coordinateSpace(.named(Space.history))
             }
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { landing.viewport = $0 }
-            .onHistoryChange { rows in
-                if let newest, !rows.contains(newest) { end = nil }
-                landing.rowsDisplayed(rows, at: site)
-            } scroll: { offset, atEnd in
-                landing.scrolled(to: offset, atEnd: atEnd, at: site)
-            }
-            .onChange(of: refreshes) { landing.refreshed(at: site) }
-            .onChange(of: newest, initial: true) { previous, newest in
-                end = nil
-                // The first call reports the value the view appeared with as both of its arguments.
-                landing.land(on: newest, fresh: previous == newest, at: site)
+            .padding([.horizontal, .top], padding)
+            .background(alignment: .top) {
+                ScrollViewFinder { landing.attach($0) } scrolled: { landing.scrolled() }
+                    .frame(width: 0, height: 0)
             }
         }
-        // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own.
-        .id(identity)
+        .onDisplayedRowsChange { rows in
+            if let newest, !rows.contains(newest) { end = nil }
+            landing.rowsDisplayed(rows)
+        }
+        .onChange(of: updates) { landing.updated() }
+        .onChange(of: newest, initial: true) { _, newest in
+            end = nil
+            landing.land(on: newest) { updates &+= 1 }
+        }
+    }
+}
+
+private extension View {
+    /// Reports the rows of a scroll target layout that a scroll view displays after each layout pass.
+    @ViewBuilder
+    func onDisplayedRowsChange(_ action: @escaping ([String]) -> Void) -> some View {
+        if #available(macOS 15, *) {
+            // The threshold is a fraction of the row, and a row taller than the viewport only ever shows a small one.
+            onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001, action)
+        } else {
+            self
+        }
     }
 }

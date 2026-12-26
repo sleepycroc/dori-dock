@@ -15,6 +15,8 @@ struct ConversationView: View {
                 LazyHistory(profile: profile, messages: messages, compact: compact)
             }
         }
+        // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own view.
+        .id(messages.first?.threadId)
         .overlay { if messages.isEmpty { emptyState } }
     }
 

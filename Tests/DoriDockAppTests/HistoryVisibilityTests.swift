@@ -78,56 +78,6 @@ struct HistoryVisibilityTests {
         return Snapshot(viewport: viewport, document: document.bounds, rows: rows)
     }
 
-    enum Scenario: Hashable, CaseIterable {
-        case append, scroll, resize, height, deepWidth, tallFirst, seam, returnToEnd
-        /// Opens a thread of this many messages, then switches to another one of the same length.
-        case shortSwitch(Int)
-        /// Opens a short thread and adds to it until it is no longer laid out whole.
-        case shortAppend
-        /// Switches from a short thread to a long one and back.
-        case crossSwitch
-
-        static let allCases: [Scenario] = [
-            .append, .scroll, .resize, .height, .deepWidth, .tallFirst, .seam, .returnToEnd, .shortAppend, .crossSwitch,
-        ] + [12, 13, 14, 15, 20].map(Scenario.shortSwitch)
-
-        var moves: Int {
-            switch self {
-            case .append, .shortSwitch, .shortAppend, .crossSwitch: 0
-            case .returnToEnd: 15
-            case .scroll: 40
-            case .resize, .height: 3
-            case .deepWidth: 28
-            case .tallFirst: 12
-            case .seam: 80
-            }
-        }
-
-        var counts: ClosedRange<Int> {
-            switch self {
-            case .tallFirst: 110...112
-            case .seam: 300...301
-            case .shortSwitch(let count): count...count
-            case .shortAppend: 13...15
-            case .crossSwitch: 12...12
-            case .returnToEnd: 98...98
-            case .append, .scroll, .resize, .height, .deepWidth: 98...101
-            }
-        }
-
-        func resized(_ size: CGSize) -> CGSize? {
-            switch self {
-            case .resize: CGSize(width: size.width + 100, height: size.height)
-            case .height: CGSize(width: size.width, height: size.height - 16)
-            case .deepWidth: CGSize(width: size.width + 5, height: size.height)
-            case .append, .scroll, .tallFirst, .seam, .returnToEnd, .shortSwitch, .shortAppend, .crossSwitch: nil
-            }
-        }
-
-        /// How many messages the thread that the test switches to at the end has.
-        var otherCount: Int { self == .crossSwitch ? 98 : counts.lowerBound }
-    }
-
     @Test(.serialized, arguments: [false, true], Scenario.allCases)
     func historyFillsViewportOnOpenScrollAppendAndSwitch(compact: Bool, scenario: Scenario) async throws {
         _ = NSApplication.shared
@@ -147,14 +97,22 @@ struct HistoryVisibilityTests {
         host.layoutSubtreeIfNeeded()
         let counts = scenario.counts
         let messages = (0..<max(counts.upperBound, scenario.otherCount)).map { index in
-            let lines = scenario == .tallFirst ? (index == 0 ? 32 : 1) : (index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1))
-            var text = String(repeating: "**Update** \(index) with details on the pending work.\n", count: lines)
+            var text = String(repeating: "**Update** \(index) with details on the pending work.\n",
+                              count: scenario.lines(at: index))
             if scenario == .tallFirst { text.removeLast() }
             return DockMessage(id: "\(index)", threadId: "thread", role: .owner,
                                text: text, source: .text, createdAt: .now)
         }
         let padding: CGFloat = compact ? 12 : 20
         let spacing: CGFloat = compact ? 10 : 14
+        /// One update of the view, as a running app makes for each frame.
+        func pass() async {
+            await Task.yield()
+            turnRunLoop()
+            host.layoutSubtreeIfNeeded()
+            window.display()
+            CATransaction.flush()
+        }
         func settle(_ label: String) async throws -> Snapshot {
             host.layoutSubtreeIfNeeded()
             let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
@@ -163,11 +121,7 @@ struct HistoryVisibilityTests {
             var previous = snapshot(scroll, document: document)
             var stable = 0
             repeat {
-                await Task.yield()
-                turnRunLoop()
-                host.layoutSubtreeIfNeeded()
-                window.display()
-                CATransaction.flush()
+                await pass()
                 let current = snapshot(scroll, document: document)
                 stable = current == previous ? stable + 1 : 0
                 previous = current
@@ -204,18 +158,33 @@ struct HistoryVisibilityTests {
                 }
                 let skipped = Set((seen.min() ?? 0)...(seen.max() ?? 0)).subtracting(seen)
                 #expect(skipped.isEmpty, "Skipped messages \(skipped.sorted())")
-                if let changed = scenario.resized(size) {
+                for changed in scenario.resizes(of: size) {
                     for target in [changed, size] {
                         window.setContentSize(target)
                         let resized = try await settle("resize \(target)")
                         try resized.expectSamePosition(as: state)
                     }
                 }
-                if scenario == .returnToEnd {
-                    // A scroller sets the offset directly, here to the end of the document as the scroll view reports it.
+                if scenario == .returnToEnd || scenario.reversal != nil {
+                    // A scroller sets the offset directly, here to the end of the document as the scroll view reports
+                    // it.
                     scroll.contentView.scroll(to: CGPoint(x: 0, y: state.document.maxY - state.viewport.height))
                     scroll.reflectScrolledClipView(scroll.contentView)
+                }
+                if scenario == .returnToEnd {
                     try await settle("return to end").expectBottom(messages[count - 1].id, padding: padding)
+                }
+                if let passes = scenario.reversal {
+                    // The reader turns back while the view is still on its way to the newest message.
+                    for _ in 0..<passes { await pass() }
+                    let document = try #require(scroll.documentView)
+                    scroll.contentView.scroll(to: CGPoint(x: 0, y: scroll.documentVisibleRect.minY - 120))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    let moved = snapshot(scroll, document: document)
+                    let shifts = try await settle("reverse at end").shifts(from: moved)
+                    #expect(!shifts.isEmpty && shifts.allSatisfy { abs($0) <= 2 },
+                            "Snapped back after reversing at the end")
+                    return
                 }
                 if scenario == .height || scenario == .deepWidth { return }
             }
@@ -225,9 +194,39 @@ struct HistoryVisibilityTests {
                         text: message.text.replacingOccurrences(of: "**Update** ", with: "**Update** other-"),
                         source: .text, createdAt: message.createdAt)
         }
-        host.rootView = ConversationView(profile: profile, messages: other, compact: compact)
+        let shown = scenario.replies ? Array(other.dropLast()) : other
+        host.rootView = ConversationView(profile: profile, messages: shown, compact: compact)
         let switched = try await settle("thread switch")
-        switched.expectBottom(try #require(other.last).id, padding: padding)
+        switched.expectBottom(try #require(shown.last).id, padding: padding)
+        if scenario.replies {
+            host.rootView = ConversationView(profile: profile, messages: other, compact: compact)
+            var state = try await settle("reply")
+            state.expectBottom(try #require(other.last).id, padding: padding)
+            let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+            for step in 1...6 {
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: state.viewport.minY - 120))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                let next = try await settle("climb \(step)")
+                #expect(next.bottomGap > state.bottomGap, "Snapped back on climb \(step)")
+                // A row that turns out taller above the viewport must not move the rows the reader is looking at.
+                let shifts = next.shifts(from: state)
+                #expect(!shifts.isEmpty && shifts.allSatisfy { abs($0 - 120) <= 2 }, "Jumped on climb \(step)")
+                state = next
+            }
+        }
+        if scenario == .rewrapped {
+            // The other thread's lines are longer: they wrap at the panel's width and not once it is wider.
+            let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+            for step in 1...3 {
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: scroll.documentVisibleRect.minY - 120))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                _ = try await settle("up \(step) before the rewrap")
+            }
+            for target in [CGSize(width: size.width + 100, height: size.height), size] {
+                window.setContentSize(target)
+                _ = try await settle("rewrap \(target)")
+            }
+        }
         if scenario == .crossSwitch {
             let first = Array(messages.prefix(counts.lowerBound))
             host.rootView = ConversationView(profile: profile, messages: first, compact: compact)
