@@ -14,6 +14,9 @@ import AppKit
 /// While the reader scrolls, the stack can move the rows on display, or put others in their place. The landing then
 /// scrolls as far as the stack moved them, which leaves them where the reader had them.
 ///
+/// After a far move the stack can also leave out rows that belong in the viewport. The landing then asks for
+/// another update, in which the stack lays them out.
+///
 /// It moves the scroll view itself, as a reader does, so nothing it asked for is still waiting to be carried out
 /// when the reader scrolls.
 @MainActor
@@ -89,9 +92,9 @@ final class HistoryLanding {
     private var scheduled = false
 
     /// Starts bringing the last of `rows` to the bottom, in place of anything else under way.
-    func land(on rows: [String], spacing: CGFloat, update: @escaping () -> Void) {
+    func land(on rows: [String], in layout: HistoryRows.Layout, update: @escaping () -> Void) {
         self.rows.list(rows)
-        self.rows.spacing = spacing
+        self.rows.layout = layout
         self.update = update
         landing = !rows.isEmpty
         reading = nil
@@ -111,14 +114,17 @@ final class HistoryLanding {
         schedule()
     }
 
-    /// Stands in for the report of the displayed rows where the system has none.
+    /// Notes a row the stack has laid out, which also stands in for the report of the displayed rows where the
+    /// system has none.
     func appeared(_ row: String) {
+        rows.layOut(row)
         guard #unavailable(macOS 15) else { return }
         rows.show(row)
         schedule()
     }
 
     func disappeared(_ row: String) {
+        rows.discard(row)
         guard #unavailable(macOS 15) else { return }
         rows.hide(row)
         schedule()
@@ -195,7 +201,7 @@ final class HistoryLanding {
         let now = ContinuousClock.now
         spent += min(latest.map { now - $0 } ?? .zero, Self.longestPass)
         latest = now
-        let step: Step
+        var step: Step
         if rows.displayed.isEmpty, place.offset > 0 {
             // No row is displayed, so the view is past every row the stack has placed. They start again further
             // up. A view at rest gets one more pass first, in which its rows may only be late.
@@ -214,11 +220,18 @@ final class HistoryLanding {
         }
         moves.removeAll()
         cut = 0
-        guard step != .rest, spent < Self.patience else {
+        if step == .rest || spent >= Self.patience {
             landing = false
             reading = Reading(noted: place.offset, offset: place.offset, tops: rows.tops)
-            rest()
-            return
+            // After a far move the stack can leave out rows that belong in the viewport, and it lays them out in
+            // its next update. A view that is missing rows is not at rest yet.
+            let open = rows.uncovered(in: place.offset..<place.offset + place.viewport)
+            guard step == .rest, open > rows.layout.spacing + 0.5, spent < Self.patience else {
+                rest()
+                return
+            }
+            passes = 0
+            step = .wait
         }
         if case .move(let offset) = step { move(scroll, to: offset) }
         update()

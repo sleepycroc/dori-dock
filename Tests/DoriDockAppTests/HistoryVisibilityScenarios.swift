@@ -45,10 +45,12 @@ extension HistoryVisibilityTests {
         case climbed(Shape, Int)
         /// Scrolls up in a thread whose lines wrap in the panel, then widens the window so that they no longer do.
         case rewrapped
+        /// Drags the scroller up a long thread in stages, each to a place the history has not laid out yet.
+        case dragged
 
         static let allCases: [Scenario] = [
             .append, .scroll, .resize, .height, .deepWidth, .tallFirst, .seam, .returnToEnd, .shortAppend, .crossSwitch,
-            .shortResize, .reverseAtEnd(2), .reverseAtEnd(3), .climbed(.shortStart(65), 19), .rewrapped,
+            .shortResize, .reverseAtEnd(2), .reverseAtEnd(3), .climbed(.shortStart(65), 19), .rewrapped, .dragged,
         ] + [12, 13, 14, 15, 18, 20, 25].map { .switched(.mixed, $0) } + [16, 19].map { .switched(.everyThird, $0) }
             + [17, 18, 21].map { .switched(.shortStart(65), $0) }
             + [.mixed, .tallBeforeReply, .mixedTallBeforeReply].map { .climbed($0, 18) }
@@ -56,7 +58,7 @@ extension HistoryVisibilityTests {
 
         var moves: Int {
             switch self {
-            case .append, .switched, .shortAppend, .crossSwitch, .rewrapped, .climbed: 0
+            case .append, .switched, .shortAppend, .crossSwitch, .rewrapped, .climbed, .dragged: 0
             case .returnToEnd, .reverseAtEnd: 15
             case .scroll: 40
             case .resize, .height, .shortResize: 3
@@ -74,7 +76,7 @@ extension HistoryVisibilityTests {
             case .rewrapped: 18...18
             case .shortAppend: 13...15
             case .crossSwitch, .shortResize: 12...12
-            case .returnToEnd, .reverseAtEnd: 98...98
+            case .returnToEnd, .reverseAtEnd, .dragged: 98...98
             case .append, .scroll, .resize, .height, .deepWidth: 98...101
             }
         }
@@ -89,7 +91,7 @@ extension HistoryVisibilityTests {
             case .shortResize: [wider, lower]
             case .deepWidth: [CGSize(width: size.width + 5, height: size.height)]
             case .append, .scroll, .tallFirst, .seam, .returnToEnd, .switched, .shortAppend, .crossSwitch,
-                 .reverseAtEnd, .climbed, .rewrapped: []
+                 .reverseAtEnd, .climbed, .rewrapped, .dragged: []
             }
         }
 
@@ -99,7 +101,7 @@ extension HistoryVisibilityTests {
             case .tallFirst: index == 0 ? 32 : 1
             case .switched(let shape, let count), .climbed(let shape, let count): shape.lines(at: index, replyAt: count)
             case .append, .scroll, .resize, .height, .deepWidth, .seam, .returnToEnd, .shortAppend, .crossSwitch,
-                 .shortResize, .reverseAtEnd, .rewrapped:
+                 .shortResize, .reverseAtEnd, .rewrapped, .dragged:
                 Shape.mixed.lines(at: index, replyAt: 0)
             }
         }
@@ -115,7 +117,7 @@ extension HistoryVisibilityTests {
             case .crossSwitch: 98
             case .climbed: counts.lowerBound + 1
             case .append, .scroll, .resize, .height, .deepWidth, .tallFirst, .seam, .returnToEnd, .switched, .shortAppend,
-                 .shortResize, .reverseAtEnd, .rewrapped:
+                 .shortResize, .reverseAtEnd, .rewrapped, .dragged:
                 counts.lowerBound
             }
         }
@@ -124,6 +126,11 @@ extension HistoryVisibilityTests {
         /// the panel to see the history move its rows and scroll by as much itself, within the content it has.
         var climbs: Int {
             if case .climbed(.shortStart(5), _) = self { 17 } else { 6 }
+        }
+
+        /// The parts of the scrollable range that the reader drags the scroller to, one after another.
+        var stops: [CGFloat] {
+            self == .dragged ? [0.95, 0.8, 0.55, 0.2, 0.05] : []
         }
 
         /// Whether the last message of that thread arrives only after the switch.

@@ -64,7 +64,9 @@ struct LazyHistory: View {
         .onChange(of: updates) { landing.updated() }
         .onChange(of: newest, initial: true) { _, newest in
             end = nil
-            landing.land(on: messages.map(\.id), spacing: spacing) { updates &+= 1 }
+            landing.land(on: messages.map(\.id), in: HistoryRows.Layout(inset: padding, spacing: spacing)) {
+                updates &+= 1
+            }
         }
     }
 }

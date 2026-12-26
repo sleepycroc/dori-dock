@@ -12,11 +12,20 @@ struct HistoryRows {
         var gap: CGFloat?
     }
 
-    /// Distance between two rows.
-    var spacing: CGFloat = 0
+    /// How the stack sits in the history.
+    struct Layout {
+        /// Distance from the top of the history down to the first row.
+        var inset: CGFloat = 0
+        /// Distance between two rows.
+        var spacing: CGFloat = 0
+    }
+
+    var layout = Layout()
     private var order: [String] = []
     private var places: [String: Int] = [:]
     private(set) var displayed = Set<String>()
+    /// The rows the stack has laid out. Those on display are among them, but the list of those can miss one.
+    private var laidOut = Set<String>()
     private var reports: [String: Report] = [:]
 
     var newest: String? { order.last }
@@ -28,6 +37,14 @@ struct HistoryRows {
 
     mutating func display(_ rows: some Sequence<String>) {
         displayed = Set(rows)
+    }
+
+    mutating func layOut(_ row: String) {
+        laidOut.insert(row)
+    }
+
+    mutating func discard(_ row: String) {
+        laidOut.remove(row)
     }
 
     mutating func show(_ row: String) {
@@ -62,8 +79,26 @@ struct HistoryRows {
               var top = reports[order[near]]?.top else { return nil }
         for between in min(near, place)..<max(near, place) {
             guard let height = reports[order[between]]?.height else { return nil }
-            top += near < place ? height + spacing : -(height + spacing)
+            top += near < place ? height + layout.spacing : -(height + layout.spacing)
         }
         return top
+    }
+
+    /// The longest stretch of `span`, a part of the history, that the rows the stack has laid out leave open
+    /// although other rows belong there. Between two rows that is their spacing.
+    func uncovered(in span: Range<CGFloat>) -> CGFloat {
+        let present = laidOut.union(displayed).compactMap { row -> (place: Int, top: CGFloat, bottom: CGFloat)? in
+            guard let place = places[row], let report = reports[row] else { return nil }
+            return (place, layout.inset + report.top, layout.inset + report.top + report.height)
+        }.sorted { $0.place < $1.place }
+        guard let first = present.first, let last = present.last else { return 0 }
+        // Nothing belongs above the first row of all, or below the last.
+        var edge = first.place == 0 ? first.top : span.lowerBound
+        var longest: CGFloat = 0
+        for row in present {
+            longest = max(longest, min(row.top, span.upperBound) - edge)
+            edge = max(edge, row.bottom)
+        }
+        return last.place == order.count - 1 ? longest : max(longest, span.upperBound - edge)
     }
 }

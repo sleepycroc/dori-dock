@@ -145,6 +145,14 @@ struct HistoryVisibilityTests {
             host.rootView = ConversationView(profile: profile, messages: items, compact: compact)
             var state = try await settle("\(count) messages")
             state.expectBottom(messages[count - 1].id, padding: padding)
+            for stop in scenario.stops {
+                // A scroller sets the offset directly, here to a part of the range that the scroll view reports.
+                let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+                let range = state.document.maxY - state.viewport.height
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: (stop * range).rounded()))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                state = try await settle("drag to \(stop)")
+            }
             if scenario.moves > 0 && count == (scenario == .tallFirst ? counts.upperBound : counts.lowerBound) {
                 let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
                 var seen = Set(state.rows.compactMap { Int($0.id) })
