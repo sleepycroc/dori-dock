@@ -207,12 +207,13 @@ struct HistoryVisibilityTests {
             var state = try await settle("reply")
             state.expectBottom(try #require(other.last).id, padding: padding)
             let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
-            for step in 1...6 {
+            // A reader can scroll up only as far as the history goes.
+            for step in 1...scenario.climbs where state.viewport.minY >= 120 {
                 scroll.contentView.scroll(to: CGPoint(x: 0, y: state.viewport.minY - 120))
                 scroll.reflectScrolledClipView(scroll.contentView)
                 let next = try await settle("climb \(step)")
-                #expect(next.bottomGap > state.bottomGap, "Snapped back on climb \(step)")
-                // A row that turns out taller above the viewport must not move the rows the reader is looking at.
+                // Whatever the history does with the rows above the viewport, the ones the reader is looking at
+                // move by what the reader scrolled. The height it estimates for the rest is free to change.
                 let shifts = next.shifts(from: state)
                 #expect(!shifts.isEmpty && shifts.allSatisfy { abs($0 - 120) <= 2 }, "Jumped on climb \(step)")
                 state = next

@@ -18,10 +18,11 @@ struct LazyHistory: View {
 
     var body: some View {
         let padding: CGFloat = compact ? 12 : 20
+        let spacing: CGFloat = compact ? 10 : 14
         let newest = messages.last?.id
         ScrollView {
             StableWidth(end: end) {
-                LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
+                LazyVStack(alignment: .leading, spacing: spacing) {
                     ForEach(messages) { message in
                         MessageRow(profile: profile, message: message, compact: compact)
                             .equatable()
@@ -30,16 +31,17 @@ struct LazyHistory: View {
                             }
                             // The newest row carries the bottom padding, so its own end is the end of the history.
                             .padding(.bottom, message.id == newest ? padding : 0)
-                            .onGeometryChange(for: HistoryLanding.Newest?.self) { geometry in
-                                guard message.id == newest else { return nil }
-                                return HistoryLanding.Newest(
-                                    id: message.id, end: geometry.frame(in: .named(Space.history)).maxY,
-                                    gap: geometry.bounds(of: .scrollView).map { $0.maxY - geometry.size.height })
-                            } action: { row in
-                                guard let row else { return }
-                                landing.measured(row)
+                            .onGeometryChange(for: HistoryRows.Report.self) { geometry in
+                                let frame = geometry.frame(in: .named(Space.history))
+                                var report = HistoryRows.Report(id: message.id, top: frame.minY, height: frame.height)
+                                if message.id == newest {
+                                    report.gap = geometry.bounds(of: .scrollView).map { $0.maxY - frame.height }
+                                }
+                                return report
+                            } action: { report in
+                                landing.measured(report)
                                 // Only a report of the displayed rows can say when this edge stops being current.
-                                if #available(macOS 15, *) { end = row.end }
+                                if #available(macOS 15, *), report.id == newest { end = report.top + report.height }
                             }
                             .id(message.id)
                             .onAppear { landing.appeared(message.id) }
@@ -62,7 +64,7 @@ struct LazyHistory: View {
         .onChange(of: updates) { landing.updated() }
         .onChange(of: newest, initial: true) { _, newest in
             end = nil
-            landing.land(on: newest) { updates &+= 1 }
+            landing.land(on: messages.map(\.id), spacing: spacing) { updates &+= 1 }
         }
     }
 }

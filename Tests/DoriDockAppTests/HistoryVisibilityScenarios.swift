@@ -3,13 +3,29 @@ import CoreGraphics
 /// What `HistoryVisibilityTests` puts a conversation through.
 extension HistoryVisibilityTests {
     /// Which messages of a thread are long.
-    enum Shape {
+    enum Shape: Hashable {
         /// 65 lines in every seventh message from the second, 15 in every seventh from the fifth.
         case mixed
         /// 65 lines in every third message from the second.
         case everyThird
-        /// 65 lines in every seventh message from the seventh, so the thread starts with six short ones.
-        case shortStart
+        /// This many lines in every seventh message from the seventh, so the thread starts with six short ones.
+        case shortStart(Int)
+        /// One line everywhere, but 65 two messages above the reply and 15 in the reply.
+        case tallBeforeReply
+        /// The mixed shape, but with 65 lines two messages above the reply and 33 in the reply.
+        case mixedTallBeforeReply
+
+        /// How many lines the message at `index` has in a thread that gets its reply at index `reply`.
+        func lines(at index: Int, replyAt reply: Int) -> Int {
+            switch self {
+            case .mixed: index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
+            case .everyThird: index % 3 == 1 ? 65 : 1
+            case .shortStart(let lines): index % 7 == 6 ? lines : 1
+            case .tallBeforeReply: index == reply - 2 ? 65 : (index == reply ? 15 : 1)
+            case .mixedTallBeforeReply:
+                index == reply - 2 ? 65 : (index == reply ? 33 : Shape.mixed.lines(at: index, replyAt: reply))
+            }
+        }
     }
 
     enum Scenario: Hashable, CaseIterable {
@@ -32,9 +48,11 @@ extension HistoryVisibilityTests {
 
         static let allCases: [Scenario] = [
             .append, .scroll, .resize, .height, .deepWidth, .tallFirst, .seam, .returnToEnd, .shortAppend, .crossSwitch,
-            .shortResize, .reverseAtEnd(2), .reverseAtEnd(3), .climbed(.shortStart, 19), .rewrapped,
+            .shortResize, .reverseAtEnd(2), .reverseAtEnd(3), .climbed(.shortStart(65), 19), .rewrapped,
         ] + [12, 13, 14, 15, 18, 20, 25].map { .switched(.mixed, $0) } + [16, 19].map { .switched(.everyThird, $0) }
-            + [17, 18, 21].map { .switched(.shortStart, $0) }
+            + [17, 18, 21].map { .switched(.shortStart(65), $0) }
+            + [.mixed, .tallBeforeReply, .mixedTallBeforeReply].map { .climbed($0, 18) }
+            + [.climbed(.shortStart(5), 26)]
 
         var moves: Int {
             switch self {
@@ -79,11 +97,10 @@ extension HistoryVisibilityTests {
         func lines(at index: Int) -> Int {
             switch self {
             case .tallFirst: index == 0 ? 32 : 1
-            case .switched(.everyThird, _), .climbed(.everyThird, _): index % 3 == 1 ? 65 : 1
-            case .switched(.shortStart, _), .climbed(.shortStart, _): index % 7 == 6 ? 65 : 1
-            case .append, .scroll, .resize, .height, .deepWidth, .seam, .returnToEnd, .switched(.mixed, _), .shortAppend,
-                 .crossSwitch, .shortResize, .reverseAtEnd, .climbed(.mixed, _), .rewrapped:
-                index % 7 == 1 ? 65 : (index % 7 == 4 ? 15 : 1)
+            case .switched(let shape, let count), .climbed(let shape, let count): shape.lines(at: index, replyAt: count)
+            case .append, .scroll, .resize, .height, .deepWidth, .seam, .returnToEnd, .shortAppend, .crossSwitch,
+                 .shortResize, .reverseAtEnd, .rewrapped:
+                Shape.mixed.lines(at: index, replyAt: 0)
             }
         }
 
@@ -101,6 +118,12 @@ extension HistoryVisibilityTests {
                  .shortResize, .reverseAtEnd, .rewrapped:
                 counts.lowerBound
             }
+        }
+
+        /// How many times a reader who got a reply scrolls up, at most. With five-line rows that is far enough in
+        /// the panel to see the history move its rows and scroll by as much itself, within the content it has.
+        var climbs: Int {
+            if case .climbed(.shortStart(5), _) = self { 17 } else { 6 }
         }
 
         /// Whether the last message of that thread arrives only after the switch.
