@@ -19,8 +19,14 @@ struct MessageContent: View {
     }()
 
     private let parsed: Parsed
+    /// Owner messages stay in one Text because long pastes can create hundreds of costly selectable fields.
+    private let splitParagraphs: Bool
 
     init(message: DockMessage) {
+        // Replies with non-ASCII text become expensive at much shorter lengths than ASCII.
+        let bytes = message.text.utf8
+        splitParagraphs = message.role != .owner && bytes.count >= 768
+            && (bytes.count >= 4096 || bytes.contains(where: { $0 >= 128 }))
         let key = message.id as NSString
         if let cached = Self.cache.object(forKey: key), cached.text == message.text {
             parsed = cached
@@ -32,7 +38,23 @@ struct MessageContent: View {
 
     var body: some View {
         if parsed.segments.count == 1, case .text(let text) = parsed.segments.first {
-            Text(markdown(text))
+            let styled = markdown(text)
+            if splitParagraphs, styled.characters.contains(where: \.isNewline) {
+                let lines = styled.characters.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                    .map { AttributedString(styled[$0.startIndex..<$0.endIndex]) }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines.indices, id: \.self) { index in
+                        let line = lines[index]
+                        if line.characters.isEmpty {
+                            Text(" ").hidden().frame(width: 0)
+                        } else {
+                            Text(line).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } else {
+                Text(styled)
+            }
         } else {
             InlineLayout {
                 ForEach(parsed.segments.indices, id: \.self) { index in

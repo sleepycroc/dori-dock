@@ -12,17 +12,22 @@ struct EagerHistory: View {
 
     /// The longest thread that is laid out whole.
     private static let longest = 14
-    /// The most lines of text that are laid out in one pass. A row costs more per line the longer it is, and
-    /// this much text in a few long rows takes up to 0.4 seconds at the panel's width.
-    private static let budget = 300
+    /// Limits the number of lines laid out in one pass so even a few messages with many short lines stay cheap.
+    private static let lineBudget = 300
+    /// Limits total UTF-8 bytes across the thread. Multibyte scripts such as Korean count more,
+    /// reflecting their higher layout cost. The 16 KiB limit keeps the short-thread fixtures from #71 eager.
+    private static let byteBudget = 16 * 1024
 
     /// Whether `messages` are few and short enough to lay out whole.
     static func fits(_ messages: [DockMessage]) -> Bool {
         guard messages.count <= longest else { return false }
         var lines = 0
+        var bytes = 0
         for message in messages {
+            bytes += message.text.utf8.count
+            if bytes > byteBudget { return false }
             lines += message.text.utf8.reduce(1) { $1 == UInt8(ascii: "\n") ? $0 + 1 : $0 }
-            if lines > budget { return false }
+            if lines > lineBudget { return false }
         }
         return true
     }
