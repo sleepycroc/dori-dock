@@ -30,16 +30,29 @@ struct HistoryCostTests {
         #expect(EagerHistory.fits(messages))
     }
 
-    @Test func longReplyLaysOutOneSelectableFieldPerParagraph() {
+    private func selectableFields(in message: DockMessage) -> [String] {
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: MessageContent(message: reply(0)).textSelection(.enabled))
+        let host = NSHostingView(rootView: MessageContent(message: message).textSelection(.enabled).frame(width: 308))
         host.frame.size = host.fittingSize
         host.layoutSubtreeIfNeeded()
         func fields(_ view: NSView) -> [NSTextField] {
             if let field = view as? NSTextField { return [field] }
             return view.subviews.flatMap(fields)
         }
-        let paragraphs = fields(host).filter { $0.isSelectable && $0.stringValue == line }
+        return fields(host).filter(\.isSelectable).map(\.stringValue)
+    }
+
+    @Test func longReplyLaysOutOneSelectableFieldPerParagraph() {
+        let paragraphs = selectableFields(in: reply(0)).filter { $0 == line }
         #expect(paragraphs.count == 32)
+    }
+
+    @Test func fileReplyKeepsInteriorWordsSeparateForWrapping() {
+        let body = String(repeating: "Build checked, run the tests to verify output. Now\n", count: 16)
+        let message = DockMessage(id: "file", threadId: "cost", role: .dori,
+                                  text: "\u{D55C}\n\(body)File <\(#filePath)> here", source: .text, createdAt: .now)
+        let words = selectableFields(in: message)
+        #expect(words.filter { $0 == "output. " }.count == 16)
+        #expect(words.filter { $0 == "Now" }.count == 16)
     }
 }

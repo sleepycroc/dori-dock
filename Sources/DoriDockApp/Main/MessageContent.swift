@@ -81,19 +81,12 @@ struct MessageContent: View {
             if line > 0 {
                 Text(" ").hidden().frame(width: 0).layoutValue(key: LineBreak.self, value: true)
             }
-            // Only the first and last lines can share space with an adjacent file token.
-            let part = parts[line]
-            if splitParagraphs, line > 0, line < parts.count - 1, !part.isEmpty {
-                Text(AttributedString(text[part.startIndex..<part.endIndex]))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                let words = part.split(separator: " ", omittingEmptySubsequences: false)
-                ForEach(words.indices, id: \.self) { index in
-                    let word = words[index]
-                    let end = word.endIndex
-                    let upper = end == part.endIndex ? end : text.characters.index(after: end)
-                    Text(AttributedString(text[word.startIndex..<upper]))
-                }
+            let words = parts[line].split(separator: " ", omittingEmptySubsequences: false)
+            ForEach(words.indices, id: \.self) { index in
+                let word = words[index]
+                let end = word.endIndex
+                let upper = end == parts[line].endIndex ? end : text.characters.index(after: end)
+                Text(AttributedString(text[word.startIndex..<upper]))
             }
         }
     }
