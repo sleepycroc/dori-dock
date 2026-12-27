@@ -12,8 +12,10 @@ struct EagerHistory: View {
 
     /// The longest thread that is laid out whole.
     private static let longest = 14
+    /// Limits the number of lines laid out in one pass so even a few messages with many short lines stay cheap.
     private static let lineBudget = 300
-    /// UTF-8 charges more for scripts such as Korean and bounds work even when long lines wrap.
+    /// Limits total UTF-8 bytes across the thread. Multibyte scripts such as Korean count more,
+    /// reflecting their higher layout cost. The 16 KiB limit keeps the short-thread fixtures from #71 eager.
     private static let byteBudget = 16 * 1024
 
     /// Whether `messages` are few and short enough to lay out whole.

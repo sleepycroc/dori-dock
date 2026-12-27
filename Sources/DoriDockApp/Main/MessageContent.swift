@@ -19,10 +19,10 @@ struct MessageContent: View {
     }()
 
     private let parsed: Parsed
+    /// Owner messages stay in one Text because long pastes can create hundreds of costly selectable fields.
     private let splitParagraphs: Bool
 
     init(message: DockMessage) {
-        // Hundreds of selectable fields can cost more than one Text for a pasted owner message.
         // Replies with non-ASCII text become expensive at much shorter lengths than ASCII.
         let bytes = message.text.utf8
         splitParagraphs = message.role != .owner && bytes.count >= 768
