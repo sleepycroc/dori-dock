@@ -19,8 +19,14 @@ struct MessageContent: View {
     }()
 
     private let parsed: Parsed
+    private let splitParagraphs: Bool
 
     init(message: DockMessage) {
+        // Hundreds of selectable fields can cost more than one Text for a pasted owner message.
+        // Replies with non-ASCII text become expensive at much shorter lengths than ASCII.
+        let bytes = message.text.utf8
+        splitParagraphs = message.role != .owner && bytes.count >= 768
+            && (bytes.count >= 4096 || bytes.contains(where: { $0 >= 128 }))
         let key = message.id as NSString
         if let cached = Self.cache.object(forKey: key), cached.text == message.text {
             parsed = cached
@@ -32,7 +38,23 @@ struct MessageContent: View {
 
     var body: some View {
         if parsed.segments.count == 1, case .text(let text) = parsed.segments.first {
-            Text(markdown(text))
+            let styled = markdown(text)
+            if splitParagraphs, styled.characters.contains(where: \.isNewline) {
+                let lines = styled.characters.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                    .map { AttributedString(styled[$0.startIndex..<$0.endIndex]) }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines.indices, id: \.self) { index in
+                        let line = lines[index]
+                        if line.characters.isEmpty {
+                            Text(" ").hidden().frame(width: 0)
+                        } else {
+                            Text(line).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } else {
+                Text(styled)
+            }
         } else {
             InlineLayout {
                 ForEach(parsed.segments.indices, id: \.self) { index in
@@ -59,12 +81,19 @@ struct MessageContent: View {
             if line > 0 {
                 Text(" ").hidden().frame(width: 0).layoutValue(key: LineBreak.self, value: true)
             }
-            let words = parts[line].split(separator: " ", omittingEmptySubsequences: false)
-            ForEach(words.indices, id: \.self) { index in
-                let word = words[index]
-                let end = word.endIndex
-                let upper = end == parts[line].endIndex ? end : text.characters.index(after: end)
-                Text(AttributedString(text[word.startIndex..<upper]))
+            // Only the first and last lines can share space with an adjacent file token.
+            let part = parts[line]
+            if splitParagraphs, line > 0, line < parts.count - 1, !part.isEmpty {
+                Text(AttributedString(text[part.startIndex..<part.endIndex]))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                let words = part.split(separator: " ", omittingEmptySubsequences: false)
+                ForEach(words.indices, id: \.self) { index in
+                    let word = words[index]
+                    let end = word.endIndex
+                    let upper = end == part.endIndex ? end : text.characters.index(after: end)
+                    Text(AttributedString(text[word.startIndex..<upper]))
+                }
             }
         }
     }
