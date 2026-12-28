@@ -55,11 +55,13 @@ public struct DockCLI: Sendable {
                 try ThreadService(profile: profile, paths: paths, omo: omo)
             }
             switch command {
-            case .reply("none", _, _), .done("none", _, _), .rename("none", _), .send("none", _),
+            case .reply("none", _, _, _), .done("none", _, _), .rename("none", _), .send("none", _),
                  .history("none", _):
                 return CLIResult(exitCode: 0, stdout: "", stderr: "dori-dock: skipping lane with no thread")
-            case let .reply(thread, text, key):
-                try service().reply(threadId: thread, text: text, laneKey: key)
+            case let .reply(thread, text, title, key):
+                let threads = try service()
+                try threads.reply(threadId: thread, text: text, laneKey: key)
+                if let title { try threads.rename(threadId: thread, title: title) }
             case let .done(thread, text, key):
                 try service().done(threadId: thread, text: text, laneKey: key)
             case let .rename(thread, title):

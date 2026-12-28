@@ -133,7 +133,21 @@ struct ThreadServiceTests {
         #expect(messages.map(\.rawInput) == ["bill", nil, "all"])
         let inbox = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
         let prefix = "INBOUND dock work \(id) 1970-01-01T00:01:40Z owner "
-        #expect(inbox == "\(prefix)\"build\"\n\(prefix)\"all\"\n")
+        #expect(inbox == "\(prefix)\"build\" title=missing\n\(prefix)\"all\" title=missing\n")
+    }
+
+    @Test(arguments: ["", " \t\n"])
+    func blankTitleRequestsNamingUntilRename(_ blank: String) throws {
+        defer { cleanUp() }
+        let app = try service()
+        try app.reply(threadId: "t", text: "Ready?")
+        try app.store.updateTitle(id: "t", title: blank)
+        try app.send(text: "build", source: .text, threadId: "t")
+        try app.rename(threadId: "t", title: "Release")
+        try app.send(text: "ship", source: .text, threadId: "t")
+        let inbox = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
+        let prefix = "INBOUND dock work t 1970-01-01T00:01:40Z owner "
+        #expect(inbox == "\(prefix)\"build\" title=missing\n\(prefix)\"ship\"\n")
     }
 
     @Test func invalidSendsLeaveNoMessagesOrInbox() throws {
@@ -159,7 +173,7 @@ struct ThreadServiceTests {
         try app.send(text: "again", source: .text, threadId: "t")
         let inbox = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
         let suffix = status == .closed ? " reopen=job" : ""
-        #expect(inbox == "INBOUND dock work t 1970-01-01T00:01:40Z owner \"again\"\(suffix)\n")
+        #expect(inbox == "INBOUND dock work t 1970-01-01T00:01:40Z owner \"again\"\(suffix) title=missing\n")
     }
 
     @Test func cliCanStartAndNameAConversationWithoutLosingWaitingStatus() throws {

@@ -125,6 +125,26 @@ struct APICommandTests {
     }
 
     @Test(arguments: [false, true])
+    func implicitSendUsesTitleAndLaneOfThreadMatchingMessageID(closed: Bool) throws {
+        defer { cleanUp() }
+        let key = UUID().uuidString.lowercased()
+        let reply = cli.run(["reply", "--dori", id, "--thread", "dock:\(key)", "--text", "Ready?",
+                             "--title", "Release planning", "--key", "job"])
+        try #require(reply.exitCode == 0, "\(reply.stderr)")
+        let store = try ThreadStore(profileId: id, paths: paths)
+        if closed { try store.updateLane(id: key, lane: LaneLink(laneKey: "job", laneStatus: "closed")) }
+
+        let sent = try api("send", "--message-id", key, "--text", "first owner message")
+        #expect(sent["threadId"] as? String == key)
+        let log = try String(contentsOf: paths.inboundFile(id), encoding: .utf8)
+        let suffix = closed ? " reopen=job" : ""
+        #expect(log.hasSuffix(" owner \"first owner message\"\(suffix)\n"))
+        #expect(try store.thread(id: key)?.title == "Release planning")
+        _ = try api("send", "--message-id", key, "--text", "retry")
+        #expect(try String(contentsOf: paths.inboundFile(id), encoding: .utf8) == log)
+    }
+
+    @Test(arguments: [false, true])
     func concurrentAndRepeatedSendsDeliverOneLineAndOneMessage(mixedCase: Bool) async throws {
         defer { cleanUp() }
         let key = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"

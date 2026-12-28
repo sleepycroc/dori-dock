@@ -81,6 +81,7 @@ public struct ThreadService: Sendable {
             }
             let date = now()
             let thread = try threadId.map(requireThread)
+                ?? journal.flatMap { try store.thread(id: $0.id) }
                 ?? DockThread(id: journal?.id ?? makeId(), createdAt: date, updatedAt: date)
             let message = try files.withCopies(attachments) { copies in
                 let body = copies.isEmpty ? text : AttachmentStore.messageText(typed: text, attachments: copies)
@@ -88,7 +89,10 @@ public struct ThreadService: Sendable {
                     id: journal?.id ?? makeId(), threadId: thread.id, role: .owner, text: body,
                     rawInput: rawInput ?? text, source: source, createdAt: date
                 )
-                let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)
+                let line = InboundLine(
+                    doriId: profile.id, message: message, lane: thread.lane, typed: text,
+                    needsTitle: thread.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+                )
                 do { try deliver(line, message: message, journal: journal) }
                 catch {
                     try journal?.clear()

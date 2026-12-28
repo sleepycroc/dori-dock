@@ -5,7 +5,7 @@ struct UsageError: Error {
 }
 
 enum Command {
-    case reply(thread: String, text: String, key: String?)
+    case reply(thread: String, text: String, title: String?, key: String?)
     case done(thread: String, text: String?, key: String?)
     case rename(thread: String, title: String)
     case send(thread: String?, text: String)
@@ -18,7 +18,7 @@ enum Command {
     dori-dock \(DoriDock.version)
     Usage: dori-dock <command> [options]
 
-      reply --dori ID --thread REF --text T [--key K]
+      reply --dori ID --thread REF --text T [--title T] [--key K]
       done --dori ID --thread REF [--text T] [--key K]
       rename --dori ID --thread REF --title T
       send --dori ID [--thread REF] --text T
@@ -91,7 +91,9 @@ enum Command {
         let command: Command
         switch name {
         case "reply":
-            command = try .reply(thread: required("--thread"), text: required("--text"), key: laneKey())
+            command = try .reply(
+                thread: required("--thread"), text: required("--text"), title: value(for: "--title"), key: laneKey()
+            )
         case "done":
             command = try .done(thread: required("--thread"), text: value(for: "--text"), key: laneKey())
         case "rename":

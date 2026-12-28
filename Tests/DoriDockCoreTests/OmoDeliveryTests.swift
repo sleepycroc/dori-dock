@@ -33,7 +33,7 @@ struct OmoDeliveryTests {
         let message = try #require(try app.store.messages(threadId: id).first)
         #expect(try omo.arguments() == [
             "thread", "send", "--all-scope", "--json", "--mode", "auto", "--idempotency-key", message.id,
-            "lead-thread", #"INBOUND dock work \#(id) 1970-01-01T00:01:40Z owner "build \"all\"""#,
+            "lead-thread", #"INBOUND dock work \#(id) 1970-01-01T00:01:40Z owner "build \"all\"" title=missing"#,
         ])
         #expect(message.text == "build \"all\"")
         #expect(!FileManager.default.fileExists(atPath: paths.inboundFile("work").path))
