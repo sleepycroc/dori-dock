@@ -19,6 +19,12 @@ public enum InputSource: String, Codable, Sendable, CaseIterable {
 
 /// One message in a thread.
 public struct DockMessage: Codable, Hashable, Sendable, Identifiable {
+    public struct SlackAuthor: Codable, Hashable, Sendable {
+        public let userId, userName: String
+    }
+
+    /// Absent for requests recorded before schema v4.
+    public internal(set) var slackAuthor: SlackAuthor?
     public var id: String
     public var threadId: String
     public var role: MessageRole

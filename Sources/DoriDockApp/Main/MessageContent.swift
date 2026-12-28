@@ -4,11 +4,13 @@ import SwiftUI
 struct MessageContent: View {
     private final class Parsed {
         let text: String
+        let resolvesFiles: Bool
         let segments: [MessageFiles.Segment]
 
-        init(_ text: String) {
+        init(_ text: String, resolvesFiles: Bool) {
             self.text = text
-            segments = MessageFiles.segments(in: text, home: NSHomeDirectory())
+            self.resolvesFiles = resolvesFiles
+            segments = resolvesFiles ? MessageFiles.segments(in: text, home: NSHomeDirectory()) : [.text(text)]
         }
     }
 
@@ -21,24 +23,31 @@ struct MessageContent: View {
     private let parsed: Parsed
     /// Owner messages stay in one Text because long pastes can create hundreds of costly selectable fields.
     private let splitParagraphs: Bool
+    /// Untrusted external Slack requests render as plain text without markdown link spoofing.
+    private let plainText: Bool
 
     init(message: DockMessage) {
         // Replies with non-ASCII text become expensive at much shorter lengths than ASCII.
         let bytes = message.text.utf8
         splitParagraphs = message.role != .owner && bytes.count >= 768
             && (bytes.count >= 4096 || bytes.contains(where: { $0 >= 128 }))
+        plainText = message.role == .requester
+        // Slack text cannot designate files on the owner's Mac.
+        let resolvesFiles = message.source != .slack
         let key = message.id as NSString
-        if let cached = Self.cache.object(forKey: key), cached.text == message.text {
+        if let cached = Self.cache.object(forKey: key),
+           cached.text == message.text,
+           cached.resolvesFiles == resolvesFiles {
             parsed = cached
         } else {
-            parsed = Parsed(message.text)
+            parsed = Parsed(message.text, resolvesFiles: resolvesFiles)
             Self.cache.setObject(parsed, forKey: key)
         }
     }
 
     var body: some View {
         if parsed.segments.count == 1, case .text(let text) = parsed.segments.first {
-            let styled = markdown(text)
+            let styled = formatted(text)
             if splitParagraphs, styled.characters.contains(where: \.isNewline) {
                 let lines = styled.characters.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
                     .map { AttributedString(styled[$0.startIndex..<$0.endIndex]) }
@@ -62,11 +71,15 @@ struct MessageContent: View {
                     case .file(let file):
                         FileToken(file: file)
                     case .text(let text):
-                        words(in: markdown(text))
+                        words(in: formatted(text))
                     }
                 }
             }
         }
+    }
+
+    private func formatted(_ text: String) -> AttributedString {
+        plainText ? AttributedString(text) : markdown(text)
     }
 
     private func markdown(_ text: String) -> AttributedString {

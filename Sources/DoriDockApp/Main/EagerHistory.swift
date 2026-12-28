@@ -9,6 +9,8 @@ struct EagerHistory: View {
     let profile: DoriProfile
     let messages: [DockMessage]
     let compact: Bool
+    var requesterName: String? = nil
+    let openURL: (URL) -> Void
 
     /// The longest thread that is laid out whole.
     private static let longest = 14
@@ -39,7 +41,8 @@ struct EagerHistory: View {
             ScrollView {
                 VStack(spacing: compact ? 10 : 14) {
                     ForEach(messages) { message in
-                        MessageRow(profile: profile, message: message, compact: compact)
+                        MessageRow(profile: profile, message: message, compact: compact,
+                                   requesterName: requesterName, openURL: openURL)
                             .equatable()
                             // The newest row carries the bottom padding, so its own end is the end of the history.
                             .padding(.bottom, message.id == newest ? padding : 0)

@@ -9,7 +9,7 @@ struct PanelHistory: View {
     private var model: AppModel { controller.model }
 
     var body: some View {
-        let matches = model.threads.filter { $0.matches(query) }
+        let matches = model.threads.filter { $0.matches(query, slack: model.slackThreads[$0.id]) }
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 if model.profiles.count > 1 { ProfileMenu(profile: profile) }
@@ -23,7 +23,12 @@ struct PanelHistory: View {
                         Button {
                             controller.show(threadId: thread.id)
                         } label: {
-                            ThreadRow(thread: thread)
+                            ThreadRow(
+                                thread: thread,
+                                slack: model.slackThreads[thread.id],
+                                openTodoCount: model.slackOpenTodoCounts[thread.id, default: 0],
+                                showsSlackBadge: true
+                            )
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
                                 .background(

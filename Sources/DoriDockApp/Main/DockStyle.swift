@@ -19,6 +19,44 @@ extension ThreadStatus {
     }
 }
 
+extension SlackThread {
+    var isDirectMessage: Bool { channelId.hasPrefix("D") }
+
+    var channelLabel: String {
+        if isDirectMessage { return "DM" }
+        return channelName.hasPrefix("#") ? channelName : "#\(channelName)"
+    }
+
+    var permalinkURL: URL? {
+        guard let url = URL(string: permalink),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+}
+
+extension DoriProfile {
+    var slackAppName: String {
+        if let configured = slack?.appName.trimmingCharacters(in: .whitespacesAndNewlines), !configured.isEmpty {
+            return configured
+        }
+        return name
+    }
+}
+
+extension DockThread {
+    func matches(_ query: String, slack: SlackThread?) -> Bool {
+        if matches(query) { return true }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty, let slack else { return false }
+        return slack.requesterName.localizedStandardContains(needle)
+            || slack.channelLabel.localizedStandardContains(needle)
+    }
+}
+
 struct DoriAvatar: View {
     let name: String
     var size: CGFloat = 28
@@ -37,6 +75,59 @@ struct DoriAvatar: View {
     }
 }
 
+struct SlackRequesterAvatar: View {
+    let name: String
+    var size: CGFloat = 26
+
+    var body: some View {
+        let initial = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
+        Text(initial.isEmpty ? "S" : initial)
+            .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
+            .foregroundStyle(.indigo)
+            .frame(width: size, height: size)
+            .background(.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                    .strokeBorder(.indigo.opacity(0.28))
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+struct SlackBadge: View {
+    var body: some View {
+        Text("Slack")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.indigo)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.indigo.opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+}
+
+struct SlackTodoCountBadge: View {
+    let count: Int
+
+    static func text(for count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return "\(count) \(count == 1 ? "to-do" : "to-dos")"
+    }
+
+    var body: some View {
+        if let label = Self.text(for: count) {
+            Text(label)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.indigo)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.indigo.opacity(0.14), in: Capsule())
+                .fixedSize()
+                .accessibilityLabel("\(count) open \(count == 1 ? "to-do" : "to-dos")")
+        }
+    }
+}
+
 struct StatusBadge: View {
     let status: ThreadStatus
 
@@ -52,6 +143,13 @@ struct StatusBadge: View {
 
 struct ThreadRow: View {
     let thread: DockThread
+    var slack: SlackThread? = nil
+    var openTodoCount: Int = 0
+    var showsSlackBadge = false
+
+    var showsBadge: Bool { showsSlackBadge && slack != nil }
+    var slackSubtitle: String? { slack.map { "\($0.requesterName) · \($0.channelLabel)" } }
+    var todoBadgeText: String? { SlackTodoCountBadge.text(for: openTodoCount) }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -60,9 +158,20 @@ struct ThreadRow: View {
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(thread.displayTitle)
-                    .fontWeight(thread.hasUnseenFinish ? .semibold : .regular)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(thread.displayTitle)
+                        .fontWeight(thread.hasUnseenFinish ? .semibold : .regular)
+                        .lineLimit(1)
+                    if showsBadge {
+                        SlackBadge()
+                    }
+                }
+                if let slackSubtitle {
+                    Text(verbatim: slackSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 4) {
                     Text(thread.status.label)
                     Text("·")
@@ -73,6 +182,9 @@ struct ThreadRow: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if openTodoCount > 0 {
+                SlackTodoCountBadge(count: openTodoCount)
+            }
             if thread.hasUnseenFinish {
                 Circle()
                     .fill(Color.accentColor)

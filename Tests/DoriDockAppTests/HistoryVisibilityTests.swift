@@ -85,7 +85,8 @@ struct HistoryVisibilityTests {
         let frame = CGRect(origin: CGPoint(x: -30000, y: -30000), size: size)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         let profile = DoriProfile(id: "test", name: "Test", workingDirectory: ".")
-        let host = NSHostingView(rootView: ConversationView(profile: profile, messages: [], compact: compact))
+        let host = NSHostingView(rootView: ConversationView(profile: profile, messages: [], compact: compact,
+                                                             openURL: { _ in }))
         host.sizingOptions = []
         window.contentView = host
         window.ignoresMouseEvents = true
@@ -142,7 +143,7 @@ struct HistoryVisibilityTests {
                 window.setContentSize(CGSize(width: size.width, height: compact ? 441 : 558))
             }
             let items = Array(messages.prefix(count))
-            host.rootView = ConversationView(profile: profile, messages: items, compact: compact)
+            host.rootView = ConversationView(profile: profile, messages: items, compact: compact, openURL: { _ in })
             var state = try await settle("\(count) messages")
             state.expectBottom(messages[count - 1].id, padding: padding)
             for stop in scenario.stops {
@@ -207,11 +208,11 @@ struct HistoryVisibilityTests {
                         source: .text, createdAt: message.createdAt)
         }
         let shown = scenario.replies ? Array(other.dropLast()) : other
-        host.rootView = ConversationView(profile: profile, messages: shown, compact: compact)
+        host.rootView = ConversationView(profile: profile, messages: shown, compact: compact, openURL: { _ in })
         let switched = try await settle("thread switch")
         switched.expectBottom(try #require(shown.last).id, padding: padding)
         if scenario.replies {
-            host.rootView = ConversationView(profile: profile, messages: other, compact: compact)
+            host.rootView = ConversationView(profile: profile, messages: other, compact: compact, openURL: { _ in })
             var state = try await settle("reply")
             state.expectBottom(try #require(other.last).id, padding: padding)
             let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
@@ -242,7 +243,7 @@ struct HistoryVisibilityTests {
         }
         if scenario == .crossSwitch {
             let first = Array(messages.prefix(counts.lowerBound))
-            host.rootView = ConversationView(profile: profile, messages: first, compact: compact)
+            host.rootView = ConversationView(profile: profile, messages: first, compact: compact, openURL: { _ in })
             try await settle("switch back").expectBottom(try #require(first.last).id, padding: padding)
         }
     }

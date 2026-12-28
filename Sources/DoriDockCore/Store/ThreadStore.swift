@@ -123,7 +123,7 @@ public final class ThreadStore: @unchecked Sendable {
     }
 
     private static let messageColumns = """
-        id, thread_id, role, text, raw_input, source, created_at, lane_key, evidence
+        id, thread_id, role, text, raw_input, source, created_at, lane_key, evidence, slack_user_id, slack_user_name
         """
 
     /// Returns false for an already imported ID. The insert and activity trigger commit together.
@@ -131,12 +131,13 @@ public final class ThreadStore: @unchecked Sendable {
     public func appendMessage(_ message: DockMessage) throws -> Bool {
         let evidence = try JSONEncoder().encode(message.evidence)
         return try write("""
-            INSERT INTO messages (\(Self.messageColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (\(Self.messageColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO NOTHING
             """, [
                 .text(message.id), .text(message.threadId), .text(message.role.rawValue),
                 .text(message.text), .text(message.rawInput), .text(message.source.rawValue),
                 .date(message.createdAt), .text(message.laneKey), .text(String(decoding: evidence, as: UTF8.self)),
+                .text(message.slackAuthor?.userId), .text(message.slackAuthor?.userName),
             ])
     }
 
@@ -163,11 +164,15 @@ public final class ThreadStore: @unchecked Sendable {
                       let evidence = row.text(8) else {
                     throw ThreadStoreError.invalidRow
                 }
-                return DockMessage(
+                var message = DockMessage(
                     id: id, threadId: thread, role: role, text: text, rawInput: row.text(4),
                     source: source, createdAt: row.date(6), laneKey: row.text(7),
                     evidence: try JSONDecoder().decode([String].self, from: Data(evidence.utf8))
                 )
+                if let userId = row.text(9), let userName = row.text(10) {
+                    message.slackAuthor = .init(userId: userId, userName: userName)
+                }
+                return message
             }
         }
     }

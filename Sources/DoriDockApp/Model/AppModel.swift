@@ -13,10 +13,16 @@ private actor LaneSync {
 @MainActor
 @Observable
 final class AppModel {
-    let settingsStore = SettingsStore(paths: DockPaths(), locations: ProfileLocations())
+    private let paths: DockPaths
+    private let locations: ProfileLocations
+    private let runsPeriodicSync: Bool
+    let settingsStore: SettingsStore
     private var state = ConversationState()
     var drafts = ConversationDrafts()
     private(set) var messages: [DockMessage] = []
+    private(set) var slackThreads: [String: SlackThread] = [:]
+    private(set) var slackOpenTodoCounts: [String: Int] = [:]
+    private(set) var selectedSlackTodos: [SlackTodo] = []
     private(set) var pillState: PillState?
     private(set) var panelState = PanelState(profile: nil, pill: nil, latest: nil, messages: [])
     private(set) var laneReadErrors: [ThreadSyncIssue] = []
@@ -47,15 +53,25 @@ final class AppModel {
         set { selectThread(newValue) }
     }
     var selectedThread: DockThread? { threads.first { $0.id == selectedThreadId } }
+    var selectedSlackThread: SlackThread? { selectedThreadId.flatMap { slackThreads[$0] } }
 
     private let sync = LaneSync()
     @ObservationIgnored private var services: [DoriProfile: ThreadService] = [:]
     @ObservationIgnored private var observer: StoreNotifier.Token?
     @ObservationIgnored private var periodic: Task<Void, Never>?
-    private let slackListeners = SlackListeners()
+    private let slackListeners: SlackListeners
     var slackStatus: [String: SlackStatus] { slackListeners.status }
 
-    init() {
+    init(
+        paths: DockPaths = DockPaths(),
+        locations: ProfileLocations = ProfileLocations(),
+        runsPeriodicSync: Bool = true
+    ) {
+        self.paths = paths
+        self.locations = locations
+        self.runsPeriodicSync = runsPeriodicSync
+        settingsStore = SettingsStore(paths: paths, locations: locations)
+        slackListeners = SlackListeners(paths: paths)
         reloadSettings()
     }
 
@@ -84,17 +100,20 @@ final class AppModel {
 
     private func service(for profile: DoriProfile) throws -> ThreadService {
         if let cached = services[profile] { return cached }
-        let service = try ThreadService(profile: profile)
+        let service = try ThreadService(profile: profile, paths: paths, locations: locations)
         services[profile] = service
         return service
     }
 
     private func activateProfile() {
         periodic?.cancel()
-        slackListeners.reconcile(profiles)
+        if runsPeriodicSync { slackListeners.reconcile(profiles) }
         observer = nil
         services = services.filter { profiles.contains($0.key) }
         messages = []
+        slackThreads = [:]
+        slackOpenTodoCounts = [:]
+        selectedSlackTodos = []
         laneReadErrors = []
         pillState = nil
         panelState = PanelState(profile: selectedProfile, pill: nil, latest: nil, messages: [])
@@ -109,6 +128,7 @@ final class AppModel {
             lastError = String(describing: error)
         }
         refresh()
+        guard runsPeriodicSync else { return }
         periodic = Task { [weak self, sync] in
             while !Task.isCancelled {
                 do {
@@ -151,6 +171,20 @@ final class AppModel {
             }
             let current = try selectedThreadId.map { try service.store.messages(threadId: $0) } ?? []
             if current != messages { messages = current }
+            let links = Dictionary(uniqueKeysWithValues: try service.store.slackThreads().map { ($0.threadId, $0) })
+            if links != slackThreads { slackThreads = links }
+            var counts: [String: Int] = [:]
+            var currentTodos: [SlackTodo] = []
+            for threadId in links.keys {
+                let todos = try service.store.slackTodos(threadId: threadId)
+                let openCount = todos.reduce(into: 0) { count, todo in
+                    if todo.status == .open { count += 1 }
+                }
+                if openCount > 0 { counts[threadId] = openCount }
+                if threadId == selectedThreadId { currentTodos = todos }
+            }
+            if counts != slackOpenTodoCounts { slackOpenTodoCounts = counts }
+            if currentTodos != selectedSlackTodos { selectedSlackTodos = currentTodos }
             let pill = try service.pillState()
             if pill != pillState { pillState = pill }
             let latest = threads.first
@@ -167,11 +201,22 @@ final class AppModel {
     func selectThread(_ id: String?) {
         state.selectThread(id)
         messages = []
+        selectedSlackTodos = []
         if let id = selectedThreadId, let profile = selectedProfile {
             do { try service(for: profile).markSeen(threadId: id) }
             catch { lastError = String(describing: error) }
         }
         refresh()
+    }
+
+    func completeSlackTodo(_ todoId: String, threadId: String) {
+        guard let profile = selectedProfile else { return }
+        do {
+            try service(for: profile).store.completeSlackTodo(threadId: threadId, todoId: todoId)
+            refresh()
+        } catch {
+            lastError = String(describing: error)
+        }
     }
 
     func showMainWindow() {
