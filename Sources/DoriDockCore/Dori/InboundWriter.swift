@@ -14,6 +14,7 @@ public struct InboundLine: Sendable {
     private let lane: LaneLink?
     private let skillText: String
     private let needsTitle: Bool
+    private let slack: (user: String, channel: String)?
 
     public init(
         doriId: String, message: DockMessage, lane: LaneLink? = nil, typed: String? = nil, needsTitle: Bool = false
@@ -22,8 +23,18 @@ public struct InboundLine: Sendable {
         self.message = message
         self.lane = lane
         self.needsTitle = needsTitle
+        slack = nil
         // Only typed words can request a skill, even when a token splits a word.
         skillText = typed?.replacingOccurrences(of: MessageDraft.marker, with: "") ?? message.text
+    }
+
+    public init(doriId: String, message: DockMessage, slackUser: String, channel: String) {
+        self.doriId = doriId
+        self.message = message
+        slack = (slackUser, channel)
+        lane = nil
+        needsTitle = false
+        skillText = ""
     }
 
     private var skill: Substring? {
@@ -34,7 +45,6 @@ public struct InboundLine: Sendable {
     /// Optional tags follow the JSON string in order: reopen=, skill=, then title=missing.
     /// Only the first or last word can name a skill; the last one wins.
     public func encoded() throws -> String {
-        guard message.role == .owner else { throw InboundError.invalidOwnerMessage }
         let reopen = lane?.laneStatus == "closed" ? lane?.laneKey : nil
         for id in [doriId, message.threadId, reopen].compactMap({ $0 }) {
             guard id.wholeMatch(of: /[A-Za-z0-9_-][A-Za-z0-9_.-]*/) != nil else {
@@ -42,10 +52,20 @@ public struct InboundLine: Sendable {
             }
         }
         let json = String(decoding: try JSONEncoder().encode(message.text), as: UTF8.self)
+        let prefix = "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format())"
+        if let slack {
+            guard message.role == .requester, message.source == .slack else { throw InboundError.invalidOwnerMessage }
+            guard SlackSettings.isMemberID(slack.user) else { throw InboundError.invalidIdentifier(slack.user) }
+            guard slack.channel.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil else {
+                throw InboundError.invalidIdentifier(slack.channel)
+            }
+            return "\(prefix) slack \(json) from=\(slack.user) channel=\(slack.channel)"
+        }
+        guard message.role == .owner, message.source != .slack else { throw InboundError.invalidOwnerMessage }
         var suffix = reopen.map { " reopen=\($0)" } ?? ""
         if let skill { suffix += " skill=\(skill)" }
         if needsTitle { suffix += " title=missing" }
-        return "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format()) owner \(json)\(suffix)"
+        return "\(prefix) owner \(json)\(suffix)"
     }
 }
 
