@@ -214,16 +214,21 @@ struct SlackThreadCard: View {
 
     private func todoRow(_ todo: SlackTodo) -> some View {
         let isDone = todo.status == .done
-        return Toggle(isOn: todoBinding(for: todo)) {
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Toggle(isOn: todoBinding(for: todo)) {
+                Text(verbatim: todo.text)
+            }
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .disabled(isDone || onCompleteTodo == nil)
             Text(verbatim: todo.text)
                 .font(compact ? .caption : .callout)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
                 .strikethrough(isDone)
                 .foregroundStyle(isDone ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.checkbox)
-        .disabled(isDone || onCompleteTodo == nil)
     }
 
     private func boundedScroll<Content: View>(

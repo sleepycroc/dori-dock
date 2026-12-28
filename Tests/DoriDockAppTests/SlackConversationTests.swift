@@ -201,6 +201,76 @@ struct SlackConversationTests {
         #expect(openedURLs.isEmpty)
     }
 
+    @Test func slackCardShowsEachMultilineTodoInFullInsideTheBoundedTodoList() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+
+        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~",
+                                  slack: SlackSettings(appName: "Godori", ownerName: "Geonhee"))
+        let store = try ThreadStore(profileId: profile.id, paths: paths)
+        let now = Date(timeIntervalSinceReferenceDate: 7_000)
+        let link = SlackThread(threadId: "slack-multiline", teamId: "T1", channelId: "C1", channelName: "deployments",
+                               threadTs: "30.1", requesterId: "U1", requesterName: "Sam",
+                               permalink: "https://example.slack.com/archives/C1/p30", createdAt: now)
+        try store.recordSlackRequest(.init(link: link, ts: "30.1", text: "Can you handle these deployments?")) { _ in }
+        let thirdLines = ["Staging only", "Production only"]
+        for (index, thirdLine) in thirdLines.enumerated() {
+            try store.recordSlackReply(
+                DockMessage(id: "reply-\(index)", threadId: link.threadId, role: .dori, text: "Passed it on.",
+                            source: .slack, createdAt: now.addingTimeInterval(TimeInterval(index + 1))),
+                todo: "Deploy release 20\nAfter the freeze lifts\n\(thirdLine)"
+            )
+        }
+        let messages = try store.messages(threadId: link.threadId)
+        let todos = try store.slackTodos(threadId: link.threadId)
+        #expect(todos.count == 2)
+
+        var openedURLs: [URL] = []
+        for (compact, size, minHistoryHeight) in [
+            (false, CGSize(width: 720, height: 446), CGFloat(140)),
+            (true, CGSize(width: 380, height: 393), CGFloat(110)),
+        ] {
+            let hosted = render(
+                ConversationView(profile: profile, messages: messages, compact: compact, slackThread: link,
+                                 slackTodos: todos, onCompleteTodo: { _ in }, openURL: { openedURLs.append($0) })
+                    .environment(AppModel(paths: paths, runsPeriodicSync: false))
+                    .environment(ReplySpeaker()),
+                width: size.width,
+                height: size.height
+            )
+            defer { close(hosted) }
+            settleLayout(hosted)
+
+            let scrolls = scrollViews(in: hosted.view)
+            let historyScroll = try #require(scrolls.max {
+                $0.convert($0.bounds, to: hosted.view).height < $1.convert($1.bounds, to: hosted.view).height
+            })
+            let historyFrame = historyScroll.convert(historyScroll.bounds, to: hosted.view)
+            #expect(historyFrame.height >= minHistoryHeight)
+            #expect(hosted.view.bounds.contains(historyFrame.insetBy(dx: 0.5, dy: 0.5)))
+
+            let todoFields = textFields(in: hosted.view).filter { $0.stringValue.hasPrefix("Deploy release 20") }
+            #expect(todoFields.count == 2)
+            let todoScroll = try #require(scrolls.first { scroll in
+                scroll !== historyScroll && todoFields.allSatisfy { $0.isDescendant(of: scroll) }
+            })
+            let document = try #require(todoScroll.documentView)
+            for thirdLine in thirdLines {
+                let field = try #require(todoFields.first { $0.stringValue.hasSuffix(thirdLine) })
+                // The field must be tall enough for every line of its text at its laid-out width, not cut off after line two.
+                let fullHeight = field.attributedStringValue.boundingRect(
+                    with: CGSize(width: field.bounds.width, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading]
+                ).height
+                #expect(field.bounds.height >= fullHeight - 0.5, "\(thirdLine) clipped at compact=\(compact)")
+                // Every line sits inside the scrollable to-do document, so scrolling reaches it.
+                let inDocument = field.convert(field.bounds, to: document)
+                #expect(document.bounds.contains(inDocument.insetBy(dx: 0.5, dy: 0.5)))
+            }
+        }
+        #expect(openedURLs.isEmpty)
+    }
+
     @Test func sidebarSeparatesSlackSectionAboveInProgressAndMatchesRequesterOrChannel() {
         let now = Date(timeIntervalSinceReferenceDate: 1_000)
         let slackActive = DockThread(id: "s1", title: "Release inquiry", status: .working,
