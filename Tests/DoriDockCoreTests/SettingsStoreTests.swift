@@ -1,3 +1,4 @@
+import Darwin
 import DoriDockCore
 import Foundation
 import Testing
@@ -268,6 +269,45 @@ struct SettingsStoreTests {
     @Test func unknownSelectionIsRejected() throws {
         try withStore { store in
             #expect(throws: SettingsValidationError.unknownProfile("missing")) { try store.select("missing") }
+        }
+    }
+
+    @Test func lockedTransformUpdateHoldsDataRootLockAndSeesLatestSettings() throws {
+        try withStore { store in
+            var initial = work
+            initial.slack = SlackSettings(appName: "Godori", ownerName: "Geonhee")
+            try store.add(initial)
+            var concurrent = try store.load()
+            concurrent.profiles[0].slack?.ownerMention.rules = "CLI rule"
+            try store.save(concurrent)
+
+            try store.update(id: initial.id) { latest in
+                let lockFD = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                #expect(lockFD >= 0)
+                if lockFD >= 0 {
+                    let lockResult = flock(lockFD, LOCK_EX | LOCK_NB)
+                    let lockError = errno
+                    #expect(lockResult != 0)
+                    #expect(lockError == EWOULDBLOCK)
+                    close(lockFD)
+                }
+                #expect(latest.slack?.ownerMention.rules == "CLI rule")
+                var updated = latest
+                updated.name = "Renamed Under Lock"
+                return updated
+            }
+
+            let final = try #require(try store.load().profiles.first)
+            #expect(final.name == "Renamed Under Lock")
+            #expect(final.slack?.ownerMention.rules == "CLI rule")
+
+            let lockFD = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            #expect(lockFD >= 0)
+            if lockFD >= 0 {
+                #expect(flock(lockFD, LOCK_EX | LOCK_NB) == 0)
+                #expect(flock(lockFD, LOCK_UN) == 0)
+                close(lockFD)
+            }
         }
     }
 }

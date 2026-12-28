@@ -4,13 +4,22 @@ import SwiftUI
 struct SlackProfileSection: View {
     @Environment(AppModel.self) private var model
     @Binding var form: ProfileForm
+    @Binding var baselineOwnerMention: SlackOwnerMention
     let originalProfile: DoriProfile?
+    let paths: DockPaths
     @State private var state: SlackProfileEditorState
     @State private var checkTask: Task<Void, Never>?
 
-    init(form: Binding<ProfileForm>, originalProfile: DoriProfile?) {
+    init(
+        form: Binding<ProfileForm>,
+        baselineOwnerMention: Binding<SlackOwnerMention>,
+        originalProfile: DoriProfile?,
+        paths: DockPaths = DockPaths()
+    ) {
         _form = form
+        _baselineOwnerMention = baselineOwnerMention
         self.originalProfile = originalProfile
+        self.paths = paths
         _state = State(initialValue: SlackProfileEditorState(
             slack: form.wrappedValue.slack,
             savedProfileId: originalProfile?.id
@@ -18,7 +27,10 @@ struct SlackProfileSection: View {
     }
 
     private var editing: Bool { originalProfile != nil }
-    private let paths = DockPaths()
+    private var liveSavedProfile: DoriProfile? {
+        guard let id = originalProfile?.id else { return nil }
+        return model.profiles.first(where: { $0.id == id }) ?? originalProfile
+    }
 
     var body: some View {
         Section("Slack") {
@@ -32,11 +44,32 @@ struct SlackProfileSection: View {
         .onAppear {
             if form.slack != nil {
                 state.refreshTokens(paths: paths)
+                syncExternalOwnerMention()
             }
+        }
+        .onChange(of: model.profiles) {
+            syncExternalOwnerMention()
         }
         .onDisappear {
             checkTask?.cancel()
             state.cancelConnectionCheck()
+        }
+        if form.slack != nil {
+            SlackOwnerMentionSection(
+                form: $form,
+                state: $state.ownerMention,
+                savedProfileId: state.savedProfileId,
+                savedProfile: liveSavedProfile,
+                paths: paths
+            )
+        }
+    }
+
+    private func syncExternalOwnerMention() {
+        guard editing, let id = originalProfile?.id else { return }
+        let latest = (try? model.settingsStore.load().profiles.first(where: { $0.id == id })) ?? liveSavedProfile
+        if state.ownerMention.reconcileExternalOwnerMention(saved: latest, into: &form) {
+            baselineOwnerMention = state.ownerMention.baselineOwnerMention
         }
     }
 

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConvertible {
@@ -91,18 +92,44 @@ public struct SettingsStore: Sendable {
     }
 
     public func add(_ profile: DoriProfile) throws {
-        var settings = try load()
-        settings.profiles.append(profile)
-        try persist(settings, checkStateDirectories: true)
+        try withExclusiveLock {
+            var settings = try load()
+            settings.profiles.append(profile)
+            try persist(settings, checkStateDirectories: true)
+        }
     }
 
     public func update(_ profile: DoriProfile) throws {
-        var settings = try load()
-        guard let index = settings.profiles.firstIndex(where: { $0.id == profile.id }) else {
-            throw SettingsValidationError.unknownProfile(profile.id)
+        try update(id: profile.id) { _ in profile }
+    }
+
+    /// Loads, transforms, validates and persists a single profile atomically under the data-root exclusive lock.
+    public func update(id: String, transform: (DoriProfile) throws -> DoriProfile) throws {
+        try withExclusiveLock {
+            var settings = try load()
+            guard let index = settings.profiles.firstIndex(where: { $0.id == id }) else {
+                throw SettingsValidationError.unknownProfile(id)
+            }
+            let updated = try transform(settings.profiles[index])
+            guard updated.id == id else {
+                throw SettingsValidationError.invalidId(updated.id)
+            }
+            settings.profiles[index] = updated
+            try persist(settings, checkStateDirectories: true)
         }
-        settings.profiles[index] = profile
-        try persist(settings, checkStateDirectories: true)
+    }
+
+    func withExclusiveLock<T>(_ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        let fd = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return try body()
     }
 
     public func remove(_ id: String) throws {

@@ -106,6 +106,31 @@ struct SlackBadge: View {
     }
 }
 
+struct SlackOwnerMentionBadge: View {
+    var text = "Owner mention"
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.teal)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.teal.opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+}
+
+extension SlackMention {
+    var captionLabel: String {
+        switch self {
+        case .personal: "Personal mention"
+        case .here: "@here mention"
+        case .channel: "@channel mention"
+        case .group: "Group mention"
+        }
+    }
+}
+
 struct SlackTodoCountBadge: View {
     let count: Int
 
@@ -144,10 +169,17 @@ struct StatusBadge: View {
 struct ThreadRow: View {
     let thread: DockThread
     var slack: SlackThread? = nil
+    var slackVia: SlackVia? = nil
     var openTodoCount: Int = 0
     var showsSlackBadge = false
 
     var showsBadge: Bool { showsSlackBadge && slack != nil }
+    var showsOwnerMentionMarker: Bool {
+        slack != nil && (slackVia == .owner || slackVia == .both)
+    }
+    var ownerMentionMarkerText: String? {
+        showsOwnerMentionMarker ? "@you" : nil
+    }
     var slackSubtitle: String? { slack.map { "\($0.requesterName) · \($0.channelLabel)" } }
     var todoBadgeText: String? { SlackTodoCountBadge.text(for: openTodoCount) }
 
@@ -164,6 +196,10 @@ struct ThreadRow: View {
                         .lineLimit(1)
                     if showsBadge {
                         SlackBadge()
+                    }
+                    if let marker = ownerMentionMarkerText {
+                        SlackOwnerMentionBadge(text: marker)
+                            .accessibilityLabel("Owner mention")
                     }
                 }
                 if let slackSubtitle {

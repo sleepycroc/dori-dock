@@ -6,6 +6,7 @@ struct ProfileEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var form: ProfileForm
+    @State private var baselineOwnerMention: SlackOwnerMention
     @State private var invalidField: ProfileForm.Field?
     @State private var message = ""
     private let originalProfile: DoriProfile?
@@ -14,6 +15,7 @@ struct ProfileEditor: View {
     init(profile: DoriProfile?) {
         originalProfile = profile
         _form = State(initialValue: ProfileForm(profile))
+        _baselineOwnerMention = State(initialValue: profile?.slack?.ownerMention ?? SlackOwnerMention())
     }
 
     var body: some View {
@@ -36,7 +38,12 @@ struct ProfileEditor: View {
                     TextField("Lead session ID", text: $form.leadSession, prompt: Text("Optional"))
                     delivery
                 }
-                SlackProfileSection(form: $form, originalProfile: originalProfile)
+                SlackProfileSection(
+                    form: $form,
+                    baselineOwnerMention: $baselineOwnerMention,
+                    originalProfile: originalProfile,
+                    paths: model.paths
+                )
             }
             .formStyle(.grouped)
             .onChange(of: form) { message = "" }
@@ -120,11 +127,12 @@ struct ProfileEditor: View {
 
     private func save() {
         do {
-            if editing {
-                try model.settingsStore.update(form.profile)
-            } else {
-                try model.settingsStore.add(form.profile)
-            }
+            try SlackProfileEditorState.saveProfile(
+                form: &form,
+                baselineOwnerMention: &baselineOwnerMention,
+                editing: editing,
+                store: model.settingsStore
+            )
             model.reloadSettings()
             dismiss()
         } catch {
