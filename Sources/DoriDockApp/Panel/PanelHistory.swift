@@ -26,6 +26,7 @@ struct PanelHistory: View {
                             ThreadRow(
                                 thread: thread,
                                 slack: model.slackThreads[thread.id],
+                                slackVia: model.slackThreadRoutes[thread.id],
                                 openTodoCount: model.slackOpenTodoCounts[thread.id, default: 0],
                                 showsSlackBadge: true
                             )

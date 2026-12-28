@@ -72,8 +72,32 @@ struct SlackThreadCard: View {
     @State private var answersContentHeight: CGFloat = 0
     @State private var todosContentHeight: CGFloat = 0
 
+    var latestSlackVia: SlackVia {
+        messages.last(where: { $0.role == .requester })?.slackVia ?? .app
+    }
+
+    var latestRequesterName: String {
+        if let name = messages.last(where: { $0.role == .requester })?.slackAuthor?.userName
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return name
+        }
+        return slackThread.requesterName
+    }
+
+    var showsOwnerMentionBadge: Bool {
+        latestSlackVia == .owner || latestSlackVia == .both
+    }
+
     var headerText: String {
-        "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
+        switch latestSlackVia {
+        case .app:
+            "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
+        case .owner:
+            "\(latestRequesterName) mentioned you in \(slackThread.channelLabel)"
+        case .both:
+            "Asked \(profile.slackAppName) and mentioned you in \(slackThread.channelLabel)"
+        }
     }
 
     var answerHeaderText: String {
@@ -125,6 +149,9 @@ struct SlackThreadCard: View {
         VStack(alignment: .leading, spacing: compact ? 8 : 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 SlackBadge()
+                if showsOwnerMentionBadge {
+                    SlackOwnerMentionBadge()
+                }
                 Text(verbatim: headerText)
                     .font((compact ? Font.caption : Font.callout).weight(.semibold))
                     .lineLimit(1)
@@ -325,6 +352,15 @@ struct MessageRow: View, Equatable {
         message.role == .dori && message.source == .slack
     }
 
+    var showsOwnerMentionBadge: Bool {
+        message.role == .requester && (message.slackVia == .owner || message.slackVia == .both)
+    }
+
+    var ownerMentionKindCaption: String? {
+        guard showsOwnerMentionBadge, let mention = message.slackMention else { return nil }
+        return mention.captionLabel
+    }
+
     private var requesterBubble: some View {
         HStack(alignment: .top, spacing: 8) {
             if !compact { SlackRequesterAvatar(name: resolvedRequesterName, size: 26) }
@@ -334,6 +370,9 @@ struct MessageRow: View, Equatable {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.indigo)
                     SlackBadge()
+                    if showsOwnerMentionBadge {
+                        SlackOwnerMentionBadge()
+                    }
                     time
                 }
                 content
@@ -346,6 +385,11 @@ struct MessageRow: View, Equatable {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(Color.indigo.opacity(0.24))
                     )
+                if let ownerMentionKindCaption {
+                    Text(verbatim: ownerMentionKindCaption)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: compact ? 24 : 80)
         }

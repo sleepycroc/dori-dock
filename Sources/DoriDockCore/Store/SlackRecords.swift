@@ -71,6 +71,25 @@ extension ThreadStore {
         return request
     }
 
+    public func slackThreadRoutes() throws -> [String: SlackVia] {
+        let rows = try readRows("""
+            SELECT thread_id, slack_via FROM messages
+            WHERE role = 'requester' AND slack_via IS NOT NULL
+            ORDER BY created_at, rowid
+            """, []) { row -> (String, SlackVia)? in
+            guard let threadId = row.text(0),
+                  let via = row.text(1).flatMap(SlackVia.init(rawValue:)) else { return nil }
+            return (threadId, via)
+        }
+        var routes: [String: SlackVia] = [:]
+        for entry in rows {
+            if let (threadId, via) = entry {
+                routes[threadId] = via
+            }
+        }
+        return routes
+    }
+
     public func slackTodos(threadId: String) throws -> [SlackTodo] {
         try readRows("""
             SELECT id, text, status, created_at, done_at FROM slack_todos WHERE thread_id = ? ORDER BY created_at, rowid

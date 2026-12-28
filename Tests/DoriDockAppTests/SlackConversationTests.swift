@@ -623,4 +623,146 @@ struct SlackConversationTests {
         }
         #expect(historyRows.filter(\.showsBadge).map(\.thread.id) == ["slack-dm"])
     }
+
+    @Test func ownerMentionThreadsShowDistinctCardSidebarMarkerAndMentionCaptionsWhileAppThreadsStayUnchanged() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+
+        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~",
+                                  slack: SlackSettings(appName: "Godori", ownerName: "Geonhee"))
+        try SettingsStore(paths: paths, locations: ProfileLocations())
+            .save(DockSettings(profiles: [profile], selectedProfileId: profile.id))
+
+        let store = try ThreadStore(profileId: profile.id, paths: paths)
+        let now = Date(timeIntervalSinceReferenceDate: 8_000)
+
+        let appLink = SlackThread(threadId: "t-app", teamId: "T1", channelId: "C1", channelName: "dev",
+                                  threadTs: "10.1", requesterId: "U1", requesterName: "Sam",
+                                  permalink: "https://example.slack.com/archives/C1/p10", createdAt: now)
+        try store.recordSlackRequest(.init(link: appLink, ts: "10.1", text: "App question", via: .app)) { _ in }
+
+        let ownerLink = SlackThread(threadId: "t-owner", teamId: "T1", channelId: "C1", channelName: "dev",
+                                    threadTs: "20.1", requesterId: "U2", requesterName: "Mina",
+                                    permalink: "https://example.slack.com/archives/C1/p20",
+                                    createdAt: now.addingTimeInterval(10))
+        try store.recordSlackRequest(
+            .init(link: ownerLink, ts: "20.1", text: "@Geonhee when is release?", via: .owner,
+                  mention: .personal, ownerName: "Geonhee")
+        ) { _ in }
+        try store.recordSlackRequest(
+            .init(link: ownerLink, ts: "20.2", text: "Urgent ping", via: .owner,
+                  mention: .here, ownerName: "Geonhee")
+        ) { _ in }
+        try store.recordSlackRequest(
+            .init(link: ownerLink, ts: "20.3", text: "Broadcast ping", via: .owner,
+                  mention: .channel, ownerName: "Geonhee")
+        ) { _ in }
+        try store.recordSlackRequest(
+            .init(link: ownerLink, ts: "20.4", text: "Team ping", via: .owner,
+                  mention: .group, ownerName: "Geonhee")
+        ) { _ in }
+
+        let bothLink = SlackThread(threadId: "t-both", teamId: "T1", channelId: "C2", channelName: "releases",
+                                   threadTs: "30.1", requesterId: "U3", requesterName: "Alex",
+                                   permalink: "https://example.slack.com/archives/C2/p30",
+                                   createdAt: now.addingTimeInterval(20))
+        try store.recordSlackRequest(
+            .init(link: bothLink, ts: "30.1", text: "@Geonhee status?", via: .both,
+                  mention: .personal, ownerName: "Geonhee")
+        ) { _ in }
+
+        let model = AppModel(paths: paths, runsPeriodicSync: false)
+        #expect(model.slackThreadRoutes["t-app"] == .app)
+        #expect(model.slackThreadRoutes["t-owner"] == .owner)
+        #expect(model.slackThreadRoutes["t-both"] == .both)
+
+        var openedURLs: [URL] = []
+        let recordURL: (URL) -> Void = { openedURLs.append($0) }
+
+        // 1. App-mention thread looks exactly as before: no owner-mention badge, marker, or caption.
+        let appMessages = try store.messages(threadId: "t-app")
+        let appCard = SlackThreadCard(profile: profile, slackThread: appLink, messages: appMessages,
+                                      todos: [], openURL: recordURL)
+        #expect(appCard.latestSlackVia == .app)
+        #expect(appCard.headerText == "Asked by Sam in #dev")
+        #expect(appCard.showsOwnerMentionBadge == false)
+
+        let appMessageRow = MessageRow(profile: profile, message: try #require(appMessages.first), compact: false,
+                                       requesterName: appLink.requesterName, openURL: recordURL)
+        #expect(appMessageRow.showsOwnerMentionBadge == false)
+        #expect(appMessageRow.ownerMentionKindCaption == nil)
+
+        let hostedApp = render(
+            ConversationView(profile: profile, messages: appMessages, slackThread: appLink, openURL: recordURL)
+                .environment(model)
+                .environment(ReplySpeaker()),
+            width: 600, height: 320
+        )
+        defer { close(hostedApp) }
+        #expect(textFields(in: hostedApp.view).map(\.stringValue).contains("App question"))
+
+        let appThread = try #require(model.threads.first { $0.id == "t-app" })
+        let appSidebarRow = ThreadRow(thread: appThread, slack: appLink,
+                                      slackVia: model.slackThreadRoutes["t-app"], showsSlackBadge: false)
+        #expect(appSidebarRow.showsOwnerMentionMarker == false)
+        #expect(appSidebarRow.ownerMentionMarkerText == nil)
+
+        // 2. Owner-mention thread shows "<name> mentioned you in #channel", "Owner mention" badge,
+        //    sidebar marker, and mention kind captions for personal, @here, @channel, and group.
+        let ownerMessages = try store.messages(threadId: "t-owner")
+        let ownerCard = SlackThreadCard(profile: profile, slackThread: ownerLink, messages: ownerMessages,
+                                        todos: [], openURL: recordURL)
+        #expect(ownerCard.latestSlackVia == .owner)
+        #expect(ownerCard.headerText == "Mina mentioned you in #dev")
+        #expect(ownerCard.showsOwnerMentionBadge == true)
+
+        let ownerRows = ownerMessages.map {
+            MessageRow(profile: profile, message: $0, compact: false,
+                       requesterName: ownerLink.requesterName, openURL: recordURL)
+        }
+        #expect(ownerRows.allSatisfy { $0.showsOwnerMentionBadge })
+        #expect(ownerRows.map(\.ownerMentionKindCaption) == [
+            "Personal mention", "@here mention", "@channel mention", "Group mention",
+        ])
+
+        let hostedOwner = render(
+            ConversationView(profile: profile, messages: ownerMessages, slackThread: ownerLink, openURL: recordURL)
+                .environment(model)
+                .environment(ReplySpeaker()),
+            width: 640, height: 520
+        )
+        defer { close(hostedOwner) }
+        let ownerMessageValues = textFields(in: hostedOwner.view).map(\.stringValue)
+        #expect(ownerMessageValues.contains("@Geonhee when is release?"))
+        #expect(ownerMessageValues.contains("Urgent ping"))
+        #expect(ownerMessageValues.contains("Broadcast ping"))
+        #expect(ownerMessageValues.contains("Team ping"))
+
+        let ownerThread = try #require(model.threads.first { $0.id == "t-owner" })
+        let ownerSidebarRow = ThreadRow(thread: ownerThread, slack: ownerLink,
+                                        slackVia: model.slackThreadRoutes["t-owner"], showsSlackBadge: false)
+        #expect(ownerSidebarRow.showsOwnerMentionMarker == true)
+        #expect(ownerSidebarRow.ownerMentionMarkerText == "@you")
+        let hostedOwnerRow = render(ownerSidebarRow, width: 320, height: 80)
+        defer { close(hostedOwnerRow) }
+        #expect(hostedOwnerRow.view.bounds.height > 0)
+
+        // 3. Combined (.both) mention shows "Asked <App> and mentioned you in #channel" and sidebar marker.
+        let bothMessages = try store.messages(threadId: "t-both")
+        let bothCard = SlackThreadCard(profile: profile, slackThread: bothLink, messages: bothMessages,
+                                       todos: [], openURL: recordURL)
+        #expect(bothCard.latestSlackVia == .both)
+        #expect(bothCard.headerText == "Asked Godori and mentioned you in #releases")
+        #expect(bothCard.showsOwnerMentionBadge == true)
+        let bothRow = MessageRow(profile: profile, message: try #require(bothMessages.first), compact: false,
+                                 requesterName: bothLink.requesterName, openURL: recordURL)
+        #expect(bothRow.showsOwnerMentionBadge == true)
+        #expect(bothRow.ownerMentionKindCaption == "Personal mention")
+        let bothThread = try #require(model.threads.first { $0.id == "t-both" })
+        let bothSidebarRow = ThreadRow(thread: bothThread, slack: bothLink,
+                                       slackVia: model.slackThreadRoutes["t-both"], showsSlackBadge: false)
+        #expect(bothSidebarRow.showsOwnerMentionMarker == true)
+        #expect(bothSidebarRow.ownerMentionMarkerText == "@you")
+        #expect(openedURLs.isEmpty)
+    }
 }
