@@ -5,9 +5,14 @@ actor SlackFixture: SlackTransport {
     private(set) var posts: [[String: String]] = []
     private(set) var historyReads = 0
     private var responses: [String: String] = [:]
+    private var socketURL = "ws://127.0.0.1:0/socket?ticket=unverified"
 
     func respond(to token: String, with body: String) {
         responses["Bearer " + token] = body
+    }
+
+    func openSocket(at url: String) {
+        socketURL = url
     }
 
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
@@ -32,7 +37,7 @@ actor SlackFixture: SlackTransport {
                 }
             }
         case "apps.connections.open":
-            body = #"{"ok":true,"url":"ws://127.0.0.1:0/socket?ticket=unverified"}"#
+            body = #"{"ok":true,"url":"\#(socketURL)"}"#
         case "users.info":
             let guest = value("user") == "U2"
             body = #"{"ok":true,"user":{"name":"Sam","is_restricted":\#(guest)}}"#
