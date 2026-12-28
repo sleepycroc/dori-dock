@@ -13,11 +13,15 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case invalidOmoEnvironment(String)
     case invalidSpeechURL
     case emptySpeechModel
+    case invalidSlackNames, invalidSlackMember, sharedSlackApp
 
     public var errorDescription: String? { description }
 
     public var description: String {
         switch self {
+        case .invalidSlackNames: "Enter both Slack app and owner names."
+        case .invalidSlackMember: "Enter Slack member IDs starting with U or W."
+        case .sharedSlackApp: "Use a different Slack app for each profile."
         case .invalidSpeechURL:
             "Enter an HTTP or HTTPS speech server URL with a host and no credentials, query or fragment."
         case .emptySpeechModel: "Enter a model for the speech server."
@@ -118,7 +122,20 @@ public struct SettingsStore: Sendable {
         }
         var ids = Set<String>()
         var configs = Set<String>()
+        var apps = Set<String>()
+        var bots = Set<String>()
         for profile in settings.profiles {
+            if let slack = profile.slack {
+                guard [slack.appName, slack.ownerName].allSatisfy({
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }) else { throw SettingsValidationError.invalidSlackNames }
+                if case .selectedPeople(let people) = slack.whoCanAsk,
+                   people.contains(where: { !SlackSettings.isMemberID($0) }) {
+                    throw SettingsValidationError.invalidSlackMember
+                }
+                if let app = slack.appId, !apps.insert(app).inserted { throw SettingsValidationError.sharedSlackApp }
+                if let bot = slack.botUserId, !bots.insert(bot).inserted { throw SettingsValidationError.sharedSlackApp }
+            }
             let id = profile.id
             guard id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) != nil else {
                 throw SettingsValidationError.invalidId(id)

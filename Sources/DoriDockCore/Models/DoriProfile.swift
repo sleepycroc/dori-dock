@@ -58,6 +58,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
     /// The lead's herdr pane or hc terminal id. Informational; used in the lead instructions.
     public var leadSession: String?
     public var delivery: LeadDelivery
+    public var slack: SlackSettings?
 
     public static let defaultConfigPath = "~/.dori/config.json"
 
@@ -69,7 +70,8 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         stateDirOverride: String? = nil,
         runtime: SessionRuntime = .hc,
         leadSession: String? = nil,
-        delivery: LeadDelivery = .inboundFile
+        delivery: LeadDelivery = .inboundFile,
+        slack: SlackSettings? = nil
     ) {
         self.id = id
         self.name = name
@@ -79,6 +81,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         self.runtime = runtime
         self.leadSession = leadSession
         self.delivery = delivery
+        self.slack = slack
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,5 +95,6 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         leadSession = try values.decodeIfPresent(String.self, forKey: .leadSession)
         // Profiles saved before delivery was configurable keep using the inbound file.
         delivery = try values.decodeIfPresent(LeadDelivery.self, forKey: .delivery) ?? .inboundFile
+        slack = try values.decodeIfPresent(SlackSettings.self, forKey: .slack)
     }
 }
