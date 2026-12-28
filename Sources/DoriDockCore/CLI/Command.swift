@@ -33,7 +33,12 @@ enum Command {
       slack reply --dori ID --thread REF --text T [--todo T] [--as-owner]
       slack todo-done --dori ID --thread REF --todo TODO_ID
       slack read --dori ID --channel <#name|ID> [--thread TS] [--limit N]
-      slack policy --dori ID
+      slack policy --dori ID [--thread REF]
+      slack mention --dori ID [--thread REF] (changes require a non-Slack owner thread)
+        [--enabled on|off] [--channels all|#name,CID,GID] [--channel-reply #name=notify|answer|default,...]
+        [--groups none|here,channel,SID,@handle] [--reply notify|answer] [--lookup known|search]
+        [--handoff pass|analyze|draft] [--draft-needs-ok on|off] [--stay-out on|off]
+        [--answer-once on|off] [--rules TEXT | --clear-rules]
       slack status --dori ID
       slack token --dori ID --kind bot|app|user [--remove] (token from stdin only)
       slack manifest --dori ID

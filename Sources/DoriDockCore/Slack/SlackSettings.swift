@@ -33,6 +33,25 @@ public struct SlackSettings: Codable, Hashable, Sendable {
     public var readScope: SlackReadScope = .invitedChannelsAndDirectMessages
     public var sendAsOwner = false
     public var catchUpWhenOffline = true
+    public var ownerMention = SlackOwnerMention()
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(appName: try c.decode(String.self, forKey: .appName),
+                  ownerName: try c.decode(String.self, forKey: .ownerName))
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        teamId = try c.decodeIfPresent(String.self, forKey: .teamId)
+        teamName = try c.decodeIfPresent(String.self, forKey: .teamName)
+        appId = try c.decodeIfPresent(String.self, forKey: .appId)
+        botUserId = try c.decodeIfPresent(String.self, forKey: .botUserId)
+        whoCanAsk = try c.decodeIfPresent(SlackAudience.self, forKey: .whoCanAsk) ?? whoCanAsk
+        allowWorkRequests = try c.decodeIfPresent(Bool.self, forKey: .allowWorkRequests) ?? allowWorkRequests
+        sharing = try c.decodeIfPresent(SlackSharing.self, forKey: .sharing) ?? sharing
+        readScope = try c.decodeIfPresent(SlackReadScope.self, forKey: .readScope) ?? readScope
+        sendAsOwner = try c.decodeIfPresent(Bool.self, forKey: .sendAsOwner) ?? sendAsOwner
+        catchUpWhenOffline = try c.decodeIfPresent(Bool.self, forKey: .catchUpWhenOffline) ?? catchUpWhenOffline
+        ownerMention = try c.decodeIfPresent(SlackOwnerMention.self, forKey: .ownerMention) ?? ownerMention
+    }
 
     public init(appName: String, ownerName: String) {
         self.appName = appName

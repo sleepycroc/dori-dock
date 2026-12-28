@@ -16,6 +16,7 @@ private struct WebTransport: SlackTransport {
 
 enum SlackError: LocalizedError, Equatable {
     case api(String), invalidResponse, connection, identityMismatch
+    case inactiveMember, groupScope
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +24,8 @@ enum SlackError: LocalizedError, Equatable {
         case .invalidResponse: "Invalid Slack response."
         case .connection: "Slack connection failed."
         case .identityMismatch: "Slack workspace or app does not match this profile."
+        case .inactiveMember: "Choose an active human member of this Slack workspace."
+        case .groupScope: "Slack missing_scope: apply the updated manifest with usergroups:read and reinstall the app."
         }
     }
 
@@ -45,7 +48,7 @@ struct SlackUser: Decodable {
     struct Profile: Decodable {
         let displayName, realName, apiAppId: String?
     }
-    let name, realName, teamId: String?
+    let id, name, realName, teamId: String?
     let isBot, deleted, isRestricted, isUltraRestricted, isStranger: Bool?
     let profile: Profile?
 
@@ -164,6 +167,23 @@ public struct SlackAPI: Sendable {
         struct Response: Decodable { let channel: SlackChannel }
         let result: Response = try await call("conversations.info", token, ["channel": id])
         return result.channel
+    }
+
+    func groups(for member: String, token: String) async throws -> [SlackUserGroup] {
+        struct Entry: Decodable {
+            let id, name, handle: String
+            let users: [String]?
+        }
+        struct Response: Decodable { let usergroups: [Entry] }
+        do {
+            let result: Response = try await call("usergroups.list", token, ["include_users": "true"])
+            return result.usergroups.compactMap {
+                guard $0.users?.contains(member) == true, $0.id.wholeMatch(of: /S[A-Z0-9]+/) != nil else { return nil }
+                return SlackUserGroup(id: $0.id, name: SlackContent.redacted($0.name), handle: SlackContent.redacted($0.handle))
+            }
+        } catch SlackError.api("missing_scope") {
+            throw SlackError.groupScope
+        }
     }
 
     func channels(scope: SlackReadScope, token: String) async throws -> [SlackChannel] {

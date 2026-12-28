@@ -14,6 +14,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case invalidSpeechURL
     case emptySpeechModel
     case invalidSlackNames, invalidSlackMember, sharedSlackApp
+    case missingSlackOwner, invalidSlackChannel, invalidSlackGroup, slackRulesTooLong
 
     public var errorDescription: String? { description }
 
@@ -21,6 +22,10 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
         switch self {
         case .invalidSlackNames: "Enter both Slack app and owner names."
         case .invalidSlackMember: "Enter Slack member IDs starting with U or W."
+        case .missingSlackOwner: "Link your Slack account in Settings before enabling owner mentions."
+        case .invalidSlackChannel: "Enter Slack channel IDs starting with C or G."
+        case .invalidSlackGroup: "Enter Slack user group IDs starting with S."
+        case .slackRulesTooLong: "Limit Slack owner rules to 2000 characters."
         case .sharedSlackApp: "Use a different Slack app for each profile."
         case .invalidSpeechURL:
             "Enter an HTTP or HTTPS speech server URL with a host and no credentials, query or fragment."
@@ -126,6 +131,7 @@ public struct SettingsStore: Sendable {
         var bots = Set<String>()
         for profile in settings.profiles {
             if let slack = profile.slack {
+                try slack.ownerMention.validate()
                 guard [slack.appName, slack.ownerName].allSatisfy({
                     !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }) else { throw SettingsValidationError.invalidSlackNames }

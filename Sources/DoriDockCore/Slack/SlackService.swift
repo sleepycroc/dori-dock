@@ -33,33 +33,35 @@ struct SlackService: Sendable {
         guard let channel = history?.id ?? event.channel, channel.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil,
               let ts = event.ts, ts.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
               let user = event.user, SlackSettings.isMemberID(user), user != identity.bot,
-              event.botId == nil, event.subtype == nil, let raw = event.text else { return }
+              event.botId == nil, event.subtype == nil else { return }
         let direct = history?.direct ?? (event.channelType == "im")
         let threadTs = event.threadTs ?? ts
-        guard threadTs.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil else { return }
-        let mention = "<@\(identity.bot)>"
-        if direct {
-            guard settings.readScope == .invitedChannelsAndDirectMessages, event.type == "message",
-                  channel.hasPrefix("D") else { return }
-        } else {
-            guard !channel.hasPrefix("D"), event.type == "app_mention" ||
-                    (history != nil && event.type == "message" && raw.contains(mention)) else { return }
-        }
+        guard threadTs.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
+              direct == channel.hasPrefix("D"), event.channelType != "mpim" else { return }
+        let destination = history ?? SlackChannel(id: channel, name: nil, isMember: nil, isIm: direct, isMpim: nil)
+        var live = identity.verified
+        live.ownerMention = try account.currentMentions(identity)
+        guard let route = SlackRouting(event: event, channel: destination, settings: live) else { return }
         guard try !threads.store.hasSeenSlack(channelId: channel, ts: ts) else { return }
         let sender = try await api.user(user, token: token)
         guard permits(sender, id: user) else { return }
         let name: String
         if direct { name = "DM" }
         else if let known = history?.name { name = known }
-        else { name = try await api.channel(channel, token: token).name ?? channel }
+        else {
+            let info = try await api.channel(channel, token: token)
+            guard info.id == channel, info.isMember != false, info.isMpim != true else { return }
+            name = info.name ?? channel
+        }
         let permalink = try await api.permalink(channel: channel, ts: ts, token: token)
-        let text = raw.replacingOccurrences(of: mention, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let link = SlackThread(threadId: UUID().uuidString, teamId: identity.team, channelId: channel,
                                channelName: SlackContent.redacted(name), threadTs: threadTs, requesterId: user,
                                requesterName: SlackContent.redacted(sender.label ?? user),
                                permalink: SlackContent.redacted(permalink), createdAt: Date())
         try Task.checkCancellation()
-        try threads.store.recordSlackRequest(.init(link: link, ts: ts, text: SlackContent.redacted(text))) { message in
+        let request = SlackRequest(link: link, ts: ts, text: route.text, via: route.via, mention: route.mention,
+                                   ownerName: route.mention == nil ? nil : SlackContent.redacted(settings.ownerName))
+        try threads.store.recordSlackRequest(request) { message in
             let line = InboundLine(doriId: account.profile.id, message: message, slackUser: user, channel: channel)
             try threads.deliver(line, message: message, journal: nil)
         }
@@ -100,7 +102,32 @@ struct SlackService: Sendable {
         guard let link = try threads.store.slackThread(threadId: id), link.teamId == identity.team else {
             throw UsageError(message: "This thread has no Slack link in this workspace.")
         }
+        let request = try threads.store.latestSlackRequest(threadId: id)
+        guard !reply.asOwner || request.via == .app else {
+            throw UsageError(message: "Owner mentions must be answered as the Slack app, never --as-owner.")
+        }
+        let mentions = try account.currentMentions(identity)
+        if request.via == .owner {
+            if mentions.replyMode(for: link.channelId) == .notifyOnly, reply.todo == nil, !request.ownerResponded {
+                throw UsageError(message: "Notify only: wait for the owner to respond in this dock thread.")
+            }
+            if mentions.stayOutWhenOwnerReplied {
+                guard let owner = mentions.ownerUserId, let ts = request.timestamp else {
+                    throw UsageError(message: "Cannot verify whether the owner already replied.")
+                }
+                let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
+                let messages = try await api.history(query, token: token)
+                if messages.contains(where: { $0.user == owner && ($0.ts.flatMap(Double.init) ?? 0) > ts }) {
+                    throw UsageError(message: "The owner already replied in this Slack thread.")
+                }
+            }
+        }
         let sender = reply.asOwner ? try await account.checkUser(identity, api: api) : token
+        guard try threads.store.latestSlackRequest(threadId: id).id == request.id,
+              try account.currentMentions(identity) == mentions else {
+            throw UsageError(message: "The request or settings changed. Read the thread policy again.")
+        }
+        try Task.checkCancellation()
         try await api.post(reply.text, in: link, token: sender)
         try threads.store.recordSlackReply(
             DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: reply.text,

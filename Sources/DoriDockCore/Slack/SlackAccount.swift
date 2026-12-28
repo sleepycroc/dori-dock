@@ -91,8 +91,42 @@ public struct SlackAccount: Sendable, Equatable {
         """
     }
 
-    /// Serialize first binding across simultaneous profile connections. Re-read after network I/O.
+    // A running listener must see edits made by a separate CLI process.
+    func currentMentions(_ identity: Identity) throws -> SlackOwnerMention {
+        let config = try SettingsStore(paths: paths, locations: .init()).load()
+        guard let saved = config.profiles.first(where: { $0.id == profile.id })?.slack,
+              matches(saved, identity) else { throw SlackError.identityMismatch }
+        return saved.ownerMention
+    }
+
+    private func matches(_ saved: SlackSettings, _ identity: Identity) -> Bool {
+        var snapshot = saved
+        snapshot.ownerMention = settings.ownerMention
+        return snapshot == settings || snapshot == identity.verified
+    }
+
     func bind(_ identity: Identity) throws {
+        try updateSettings { saved in
+            guard matches(saved, identity) else { throw SlackError.identityMismatch }
+            var bound = identity.verified
+            bound.ownerMention = saved.ownerMention
+            return bound
+        }
+    }
+
+    func saveMentions(_ value: SlackOwnerMention) throws {
+        try updateSettings { saved in
+            guard saved == settings else {
+                throw UsageError(message: "Slack settings changed. Read the current settings and retry.")
+            }
+            var updated = saved
+            updated.ownerMention = value
+            return updated
+        }
+    }
+
+    /// Serialize binding and mention edits. Re-read after network I/O.
+    private func updateSettings(_ change: (SlackSettings) throws -> SlackSettings) throws {
         try Task.checkCancellation()
         let fd = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw SlackCredentialStore.Failure.unavailable }
@@ -101,12 +135,13 @@ public struct SlackAccount: Sendable, Equatable {
         let store = SettingsStore(paths: paths, locations: .init())
         var current = try store.load()
         guard let index = current.profiles.firstIndex(where: { $0.id == profile.id }),
-              let saved = current.profiles[index].slack, saved == settings || saved == identity.verified,
+              let saved = current.profiles[index].slack,
               try SlackCredentialStore(paths: paths, profileId: profile.id).snapshot() == tokens else {
             throw SlackError.identityMismatch
         }
-        current.profiles[index].slack = identity.verified
-        if saved != identity.verified { try store.save(current) }
+        let updated = try change(saved)
+        current.profiles[index].slack = updated
+        if saved != updated { try store.save(current) }
         else { try store.validate(current) }
     }
 }

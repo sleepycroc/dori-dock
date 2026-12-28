@@ -6,7 +6,9 @@ struct SlackCommand {
         case done(thread: String, todo: String)
         case read(channel: String, thread: String?, limit: Int)
         case token(SlackCredentialStore.Kind, remove: Bool)
-        case policy, manifest, status, listen
+        case policy(String?)
+        case mention(String?, [String: String])
+        case manifest, status, listen
     }
 
     private let id: String
@@ -20,10 +22,12 @@ struct SlackCommand {
         while let key = iterator.next() {
             guard options[key] == nil else { throw usage }
             switch key {
-            case "--remove", "--as-owner": options[key] = ""
-            case "--dori", "--kind", "--thread", "--channel", "--limit", "--text", "--todo":
+            case "--remove", "--as-owner", "--clear-rules": options[key] = ""
+            case "--dori", "--kind", "--thread", "--channel", "--limit", "--text", "--todo",
+                 "--enabled", "--channels", "--channel-reply", "--groups", "--reply", "--lookup",
+                 "--handoff", "--draft-needs-ok", "--stay-out", "--answer-once", "--rules":
                 guard let value = iterator.next(), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !value.hasPrefix("--") || key == "--text" || key == "--todo" else { throw usage }
+                      !value.hasPrefix("--") || ["--text", "--todo", "--rules"].contains(key) else { throw usage }
                 options[key] = value
             default: throw usage
             }
@@ -49,7 +53,11 @@ struct SlackCommand {
             action = .token(kind, remove: take("--remove") != nil)
         case "status": action = .status
         case "manifest": action = .manifest
-        case "policy": action = .policy
+        case "policy": action = .policy(take("--thread"))
+        case "mention":
+            let thread = take("--thread")
+            action = .mention(thread, options)
+            return
         case "listen": action = .listen
         default: throw usage
         }
@@ -78,7 +86,19 @@ struct SlackCommand {
                 try credentials.save(kind: kind, token: token)
             }
         case .manifest: return try settings.manifest()
-        case .policy: return settings.policy
+        case .mention(let thread, let flags):
+            if flags.isEmpty { return try settings.ownerMention.output() }
+            let denied = UsageError(message: "Changes require --thread of an existing non-Slack owner conversation.")
+            guard let thread else { throw denied }
+            let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
+            let target: DockThread
+            do { target = try threads.requireThread(thread) }
+            catch ThreadServiceError.invalidThread, ThreadStoreError.missingThread { throw denied }
+            guard try threads.store.slackThread(threadId: target.id) == nil else { throw denied }
+            return try await account().editMentions(flags, api: api)
+        case .policy(let thread):
+            guard let thread else { return settings.policy }
+            return try settings.policy(thread: thread, in: ThreadService(profile: profile, paths: paths, omo: omo))
         case .status: return try await account().status(api: api)
         case .reply(let reply): try await service().reply(reply)
         case .done(let reference, let todo):

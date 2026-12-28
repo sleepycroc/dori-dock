@@ -2,6 +2,44 @@ import DoriDockCore
 import XCTest
 
 final class SlackSettingsTests: XCTestCase {
+    func testLegacyAndPartialSlackSettingsKeepConservativeDefaults() throws {
+        let old = #"{"appName":"App","ownerName":"Owner","sendAsOwner":true}"#
+        let legacy = try JSONDecoder().decode(SlackSettings.self, from: Data(old.utf8))
+        XCTAssertTrue(legacy.sendAsOwner)
+        XCTAssertFalse(legacy.ownerMention.enabled)
+        let json = #"{"appName":"App","ownerName":"Owner","ownerMention":{"groups":{"here":true}}}"#
+        let mention = try JSONDecoder().decode(SlackSettings.self, from: Data(json.utf8)).ownerMention
+        XCTAssertTrue(mention.groups.here)
+        XCTAssertFalse(mention.groups.channel)
+        XCTAssertEqual(mention.replyMode, .notifyOnly)
+        XCTAssertEqual(mention.lookup, .lookUp)
+        XCTAssertEqual(mention.handoff, .firstAnalysis)
+        XCTAssertTrue(mention.stayOutWhenOwnerReplied && mention.answerOnceWhenBothMentioned && mention.draftNeedsOwnerOK)
+    }
+
+    func testOwnerMentionValidationChecksLinkIDsAndRuleLength() throws {
+        var p = DoriProfile(id: "a", name: "A", workingDirectory: "~", slack: .init(appName: "A", ownerName: "B"))
+        func validate() throws { try store.validate(.init(profiles: [p])) }
+        p.slack?.ownerMention.enabled = true
+        XCTAssertThrowsError(try validate())
+        p.slack?.ownerMention.ownerUserId = "C1"
+        XCTAssertThrowsError(try validate())
+        p.slack?.ownerMention.ownerUserId = "W1"
+        p.slack?.ownerMention.channels = .selected(["D1"])
+        XCTAssertThrowsError(try validate())
+        p.slack?.ownerMention.channels = .selected(["G1"])
+        p.slack?.ownerMention.channelReplyModes = ["#dev": .notifyOnly]
+        XCTAssertThrowsError(try validate())
+        p.slack?.ownerMention.channelReplyModes = ["C1": .notifyOnly]
+        p.slack?.ownerMention.groups.userGroups = ["devs"]
+        XCTAssertThrowsError(try validate())
+        p.slack?.ownerMention.groups.userGroups = ["S1"]
+        p.slack?.ownerMention.rules = String(repeating: "a", count: 2000)
+        try validate()
+        p.slack?.ownerMention.rules += "b"
+        XCTAssertThrowsError(try validate())
+    }
+
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var store: SettingsStore {
         SettingsStore(paths: DockPaths(root: root), locations: ProfileLocations(homeDirectory: root.path))
