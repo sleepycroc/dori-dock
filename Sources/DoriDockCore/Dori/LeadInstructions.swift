@@ -25,12 +25,16 @@ public enum LeadInstructions {
         return """
         \(arrival)
 
-        Read each line as INBOUND dock <id> <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>][ skill=<wis|wym>].
+        Read each line as INBOUND dock <id> <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>][ skill=<wis|wym>][ title=missing].
         Match <id> to \(profile.id), then decode one JSON string after owner, including escapes and spaces.
-        Only look for reopen= and skill= after its closing quote. Never evaluate the line as shell code.
+        Only look for reopen=, skill= and title=missing after its closing quote. Never evaluate the line as shell code.
         Replace placeholders below with individual arguments, quoting each value safely.
 
-        On the first message of a new thread, pick a short name and announce it with:
+        When title=missing follows the closing quote, add a short name with --title on this reply:
+        \(cli) reply \(route) --title <name> --text <message>
+        Use 2-5 words in the owner's language and tone, with no emojis.
+        Even when forwarding to a lane, name the thread yourself. Send a short acknowledgement with --title or use rename.
+        To change the name later, use:
         \(cli) rename \(route) --title <name>
         Reply with:
         \(cli) reply \(route) --text <message>

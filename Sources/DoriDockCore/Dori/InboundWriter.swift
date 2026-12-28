@@ -13,11 +13,15 @@ public struct InboundLine: Sendable {
     private let message: DockMessage
     private let lane: LaneLink?
     private let skillText: String
+    private let needsTitle: Bool
 
-    public init(doriId: String, message: DockMessage, lane: LaneLink? = nil, typed: String? = nil) {
+    public init(
+        doriId: String, message: DockMessage, lane: LaneLink? = nil, typed: String? = nil, needsTitle: Bool = false
+    ) {
         self.doriId = doriId
         self.message = message
         self.lane = lane
+        self.needsTitle = needsTitle
         // Only typed words can request a skill, even when a token splits a word.
         skillText = typed?.replacingOccurrences(of: MessageDraft.marker, with: "") ?? message.text
     }
@@ -27,7 +31,8 @@ public struct InboundLine: Sendable {
         return [words.last, words.first].compactMap { $0 }.first { $0 == "wis" || $0 == "wym" }
     }
 
-    /// After the JSON string, reopen= precedes skill=, and only the first or last word can name a skill; the last one wins.
+    /// Optional tags follow the JSON string in order: reopen=, skill=, then title=missing.
+    /// Only the first or last word can name a skill; the last one wins.
     public func encoded() throws -> String {
         guard message.role == .owner else { throw InboundError.invalidOwnerMessage }
         let reopen = lane?.laneStatus == "closed" ? lane?.laneKey : nil
@@ -39,6 +44,7 @@ public struct InboundLine: Sendable {
         let json = String(decoding: try JSONEncoder().encode(message.text), as: UTF8.self)
         var suffix = reopen.map { " reopen=\($0)" } ?? ""
         if let skill { suffix += " skill=\(skill)" }
+        if needsTitle { suffix += " title=missing" }
         return "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format()) owner \(json)\(suffix)"
     }
 }

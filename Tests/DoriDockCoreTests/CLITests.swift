@@ -48,6 +48,18 @@ struct CLITests {
         #expect(messages.map(\.laneKey) == ["job", nil, "final"])
     }
 
+    @Test func replyCreatesThreadBeforeNamingIt() throws {
+        defer { cleanUp() }
+        let cli = try fixture()
+        let result = cli.run(["reply", "--dori", id, "--thread", "dock:t", "--title", "Release", "--text", "Ready?"])
+        try #require(result.exitCode == 0, "\(result.stderr)")
+        let store = try ThreadStore(profileId: id, paths: paths)
+        #expect(try store.thread(id: "t")?.title == "Release")
+        let messages = try store.messages(threadId: "t")
+        #expect(messages.map(\.role) == [.dori, .system])
+        #expect(messages.map(\.text) == ["Ready?", "Dori named this thread \"Release\""])
+    }
+
     @Test(arguments: ["", " \t\n"])
     func blankHookKeyPreservesExistingLane(key: String) throws {
         defer { cleanUp() }
@@ -82,8 +94,8 @@ struct CLITests {
         let lines = inbox.split(separator: "\n")
         try #require(lines.count == 2)
         #expect(lines.allSatisfy { $0.hasPrefix("INBOUND dock \(id) \(thread) ") })
-        #expect(lines[0].hasSuffix(" owner \"--key\""))
-        #expect(lines[1].hasSuffix(" owner \"more\""))
+        #expect(lines[0].hasSuffix(" owner \"--key\" title=missing"))
+        #expect(lines[1].hasSuffix(" owner \"more\" title=missing"))
     }
 
     @Test func inboundOncePrintsOnlyNewLinesAndRemembersWhereItStopped() throws {
@@ -98,8 +110,8 @@ struct CLITests {
         let lines = cli.run(inbound).stdout.split(separator: "\n")
         try #require(lines.count == 2)
         #expect(lines.allSatisfy { $0.hasPrefix("INBOUND ") })
-        #expect(lines[0].hasSuffix(" owner \"a\""))
-        #expect(lines[1].hasSuffix(" owner \"b\""))
+        #expect(lines[0].hasSuffix(" owner \"a\" title=missing"))
+        #expect(lines[1].hasSuffix(" owner \"b\" title=missing"))
         #expect(cli.run(inbound).stdout.isEmpty)
     }
 
@@ -246,6 +258,7 @@ struct CLITests {
             ["send", "--dori", id, "--text"], ["hooks", "--dori", id, "--dori", id],
             ["instructions", "--write", "--dori", id], ["done", "--thread", "t"],
             ["done", "--dori", id, "--thread", "slack:t"], ["rename", "--dori", id, "--thread", "t", "--title", " "],
+            ["reply", "--dori", id, "--thread", "t", "--text", "x", "--title", " "],
             ["send", "--dori", id, "--text", "go", "--mode", "now"], ["reply", "--dori", id, "--thread", "t", "--text", "x", "--mode", "steer"],
             ["send", "--dori", id, "--text", "go", "--mode", "steer"],
             ["history", "--dori", id], ["history", "--dori", id, "--thread", "slack:t"],

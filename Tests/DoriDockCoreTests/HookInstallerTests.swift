@@ -51,8 +51,9 @@ struct HookInstallerTests {
     @Test func instructionsDescribeSkillTagsAndThreadRouting() {
         let lines = LeadInstructions.generate(profile: profile, cliPath: cli).components(separatedBy: "\n")
         #expect(lines.contains(
-            "Read each line as INBOUND dock <id> <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>][ skill=<wis|wym>]."
+            "Read each line as INBOUND dock <id> <threadId> <ISO8601 timestamp> owner <JSON string>[ reopen=<laneKey>][ skill=<wis|wym>][ title=missing]."
         ))
+        #expect(lines.contains { $0.contains("title=missing") && $0.contains("--title") })
         #expect(lines.contains { $0.contains("skill=<name>") && $0.contains("--thread dock:<threadId>") })
     }
 

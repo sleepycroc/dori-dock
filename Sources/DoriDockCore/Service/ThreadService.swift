@@ -88,7 +88,10 @@ public struct ThreadService: Sendable {
                     id: journal?.id ?? makeId(), threadId: thread.id, role: .owner, text: body,
                     rawInput: rawInput ?? text, source: source, createdAt: date
                 )
-                let line = InboundLine(doriId: profile.id, message: message, lane: thread.lane, typed: text)
+                let line = InboundLine(
+                    doriId: profile.id, message: message, lane: thread.lane, typed: text,
+                    needsTitle: thread.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+                )
                 do { try deliver(line, message: message, journal: journal) }
                 catch {
                     try journal?.clear()

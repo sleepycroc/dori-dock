@@ -38,10 +38,15 @@ struct InboundWriterTests {
         #expect(try JSONDecoder().decode(String.self, from: Data(payload.utf8)) == text)
     }
 
-    @Test func closedLaneReopensBeforeSkill() throws {
+    @Test(arguments: [false, true])
+    func closedLaneReopensBeforeSkillAndMissingTitle(needsTitle: Bool) throws {
         let lane = LaneLink(laneKey: "job", laneStatus: "closed")
-        let line = try InboundLine(doriId: "work", message: Self.message("wym"), lane: lane).encoded()
-        #expect(line.hasSuffix("\" reopen=job skill=wym"))
+        let message = Self.message("wym")
+        let line = try InboundLine(doriId: "work", message: message, lane: lane, needsTitle: needsTitle).encoded()
+        let suffix = needsTitle ? " reopen=job skill=wym title=missing" : " reopen=job skill=wym"
+        #expect(line.hasSuffix("\"\(suffix)"))
+        let payload = line.drop(while: { $0 != "\"" }).dropLast(suffix.count)
+        #expect(try JSONDecoder().decode(String.self, from: Data(payload.utf8)) == message.text)
     }
 
     @Test func openLaneOnlyAddsSkill() throws {

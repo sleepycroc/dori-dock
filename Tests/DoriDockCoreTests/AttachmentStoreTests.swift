@@ -63,6 +63,13 @@ final class AttachmentStoreTests: XCTestCase {
         return try ThreadService(profile: profile, paths: paths)
     }
 
+    private func untitledOwnerText(_ line: String, skillTag: String = "") throws -> String {
+        let suffix = "\(skillTag) title=missing\n"
+        XCTAssertTrue(line.hasSuffix(suffix))
+        let json = try XCTUnwrap(line.components(separatedBy: " owner ").last).dropLast(suffix.count)
+        return try JSONDecoder().decode(String.self, from: Data(json.utf8))
+    }
+
     func testWrapperConflictsInDataFolderKeepBothSentImagesInOrder() throws {
         let profile = DoriProfile(id: "work", name: "Work", workingDirectory: root.path)
         let images = [bytes, Data([7])]
@@ -72,8 +79,7 @@ final class AttachmentStoreTests: XCTestCase {
             let app = try ThreadService(profile: profile, paths: paths)
             let id = try app.send(text: "\u{FFFC} \u{FFFC}", source: .text, attachments: images.map(PendingAttachment.image))
             let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
-            let json = try XCTUnwrap(line.components(separatedBy: " owner ").last)
-            let text = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+            let text = try untitledOwnerText(line)
             XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [text])
             let parts = MessageFiles.segments(in: text, home: home.path)
             guard parts.count == 3, case .file(let first) = parts[0], case .file(let last) = parts[2] else {
@@ -104,8 +110,7 @@ final class AttachmentStoreTests: XCTestCase {
         let id = try app.send(text: "", source: .text, attachments: [.file(source), .image(Data([7]))])
         let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
         XCTAssertTrue(line.hasPrefix("INBOUND dock work \(id) "))
-        let json = try XCTUnwrap(line.components(separatedBy: " owner ").last)
-        let text = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+        let text = try untitledOwnerText(line)
         XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [text])
         let copies = text.components(separatedBy: "\n").map { URL(fileURLWithPath: $0) }
         XCTAssertEqual(copies.map(\.lastPathComponent), ["my file.pdf", "pasted-image.png"])
@@ -126,7 +131,7 @@ final class AttachmentStoreTests: XCTestCase {
         try bytes.write(to: source)
         try app.send(text: "wis please", source: .text, attachments: [.file(source)])
         let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
-        XCTAssertTrue(line.hasSuffix("wym.pdf\" skill=wis\n"))
+        XCTAssertTrue(line.hasSuffix("wym.pdf\" skill=wis title=missing\n"))
     }
 
     func testInlineCopiesReachInboundAndHistoryWithoutSplittingTypedSkill() throws {
@@ -136,9 +141,7 @@ final class AttachmentStoreTests: XCTestCase {
         let id = try app.send(text: "w\u{FFFC}is please\u{FFFC}!", source: .text,
                               attachments: [.file(source), .image(bytes)])
         let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
-        XCTAssertTrue(line.hasSuffix(" skill=wis\n"))
-        let json = try XCTUnwrap(line.components(separatedBy: " owner ").last).dropLast(" skill=wis\n".count)
-        let body = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+        let body = try untitledOwnerText(line, skillTag: " skill=wis")
         XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [body])
         let parts = MessageFiles.segments(in: body, home: root.path)
         guard parts.count == 5, case .file(let first) = parts[1], case .file(let second) = parts[3] else {
@@ -177,8 +180,7 @@ final class AttachmentStoreTests: XCTestCase {
         let id = try app.send(text: "see \u{FFFC} and \u{FFFC} then \u{FFFC}", source: .text,
                               attachments: [.file(source), .image(bytes), .file(clip)])
         let line = try String(contentsOf: paths.inboundFile("work"), encoding: .utf8)
-        let json = try XCTUnwrap(line.components(separatedBy: " owner ").last)
-        let text = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+        let text = try untitledOwnerText(line)
         XCTAssertEqual(try app.store.messages(threadId: id).map(\.text), [text])
         let files = MessageFiles.segments(in: text, home: root.path).compactMap { segment -> FileReference? in
             guard case .file(let file) = segment else { return nil }

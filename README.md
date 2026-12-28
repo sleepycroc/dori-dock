@@ -12,14 +12,16 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
 - **Sending.** Each profile chooses one of two deliveries:
   - **Inbound file the lead watches** (default): dori-dock appends one `INBOUND` line to `~/.dori-dock/<id>/inbound.log`, and the lead watches it by running `dori-dock inbound --dori <id>` as a monitor filtered on `^INBOUND`, which also prints messages written while the monitor was not running. Works with any agent harness that can monitor a command.
   - **omo thread send**: when the lead runs on omo, dori-dock delivers the same `INBOUND` line straight into the lead's omo session with `omo thread send` (`--all-scope`). The lead needs no file monitor. dori-dock runs `~/.local/bin/omo` when it is there, and otherwise the first `omo` on `PATH`. A profile can also pass extra environment variables to `omo` when the lead runs on another omo account. If omo rejects a message (for example an unknown thread), nothing is stored as sent and dori-dock shows omo's reason (`omo thread send failed: <reason>`).
-- **Receiving.** Dori calls the `dori-dock` command to reply, rename a thread or mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
+- **Receiving.** Dori uses `dori-dock reply` to answer, `reply --title` to name a thread while answering, `rename` to change its name later and `done` to mark it done. Its lane hooks (`hooks.threadReply`, `hooks.threadDone`) point at the same command, so lane progress lands in the right thread.
 - **History.** Each `INBOUND` line carries only the newest message. After a restart or a compaction, the lead runs `dori-dock history` to read the earlier messages of a thread before it answers.
 - **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
 - **Storage.** Threads and messages live in one SQLite file per Dori under `~/.dori-dock`. Set `DORI_DOCK_HOME` to keep them somewhere else.
 
 Each thread is `dock:<threadId>` on the Dori side. A follow-up goes to the same thread, and a follow-up to a thread whose lane was closed asks the lead to reopen that lane's recorded session.
 
-When an owner message starts or ends with `wis` or `wym` as a standalone word (case-insensitive and ignoring the punctuation around it; `wisdom` does not count, and neither does a word in the middle), dori-dock appends ` skill=wis` or ` skill=wym` after the message on the `INBOUND` line, after `reopen=` when both apply; if the first and last words are different skill words, the last one wins. The message text itself is unchanged. The lead's instructions (`dori-dock instructions`) tell it to hand such a request to a lane for that thread that loads the named skill, instead of answering it itself.
+Optional tags follow the closing quote of the JSON message on each `INBOUND` line, in order: `reopen=<laneKey>`, `skill=<wis|wym>`, then `title=missing`. The message text itself is unchanged. Every message on a new or still unnamed thread carries `title=missing` until the lead names it with `reply --title` or `rename`.
+
+When an owner message starts or ends with `wis` or `wym` as a standalone word (case-insensitive and ignoring the punctuation around it; `wisdom` does not count, and neither does a word in the middle), dori-dock adds `skill=wis` or `skill=wym`. If the first and last words are different skill words, the last one wins. The lead's instructions (`dori-dock instructions`) tell it to hand such a request to a lane for that thread that loads the named skill, instead of answering it itself. The lead still names the thread.
 
 ## Requirements
 
@@ -70,7 +72,7 @@ The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot star
 Then, for each profile:
 
 1. **Install hooks.** Click **Install hooks**. dori-dock sets `hooks.threadReply` and `hooks.threadDone` in that Dori's config and keeps every other key. If the config already had those two hooks (for example pointing at a messenger), they are replaced; when the config changes, a backup of the previous file is written next to it first. From a terminal: `dori-dock hooks --dori <id> --write` (without `--write` it only prints the hooks).
-2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. For inbound-file delivery, it tells the lead to arm a monitor on `dori-dock inbound --dori <id>` filtered on `^INBOUND`. For **omo thread send**, it omits the monitor because messages arrive directly in the session. In both cases, it tells the lead to name new threads, reply and mark threads done with `dori-dock`, launch lanes with `--thread dock:<threadId>`, and reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
+2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. For inbound-file delivery, it tells the lead to arm a monitor on `dori-dock inbound --dori <id>` filtered on `^INBOUND`. For **omo thread send**, it omits the monitor because messages arrive directly in the session. In both cases, it tells the lead to name untitled threads with `dori-dock reply --title`, reply and mark threads done with `dori-dock`, launch lanes with `--thread dock:<threadId>`, and reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
 
 ### Several Doris
 
@@ -113,7 +115,7 @@ Enter the **Base URL** (for example, `http://127.0.0.1:8000/v1`, without the end
 ## Command reference
 
 ```text
-dori-dock reply --dori ID --thread REF --text T [--key K]
+dori-dock reply --dori ID --thread REF --text T [--title T] [--key K]
 dori-dock done --dori ID --thread REF [--text T] [--key K]
 dori-dock rename --dori ID --thread REF --title T
 dori-dock send --dori ID [--thread REF] --text T
@@ -126,6 +128,8 @@ dori-dock --version
 ```
 
 `REF` is `dock:<id>` or `<id>`. `send` prints the thread ID. `--thread none` (a lane with no thread) is skipped with a note and exits 0. `history` prints the latest `N` messages of a thread (default 50), oldest first, one per line as `<ISO8601 timestamp> <role> <JSON string>[ lane=<laneKey>]`; it is read-only and works with both deliveries. `hooks --write` prints the backup path when one was written. `inbound` prints new `INBOUND` lines from `~/.dori-dock/<id>/inbound.log` and remembers where it stopped in `~/.dori-dock/<id>/inbound.offset` (starting at the end on the first run); pass `--once` to print what is new and exit instead of following, and it exits with code 64 for profiles that use `omo thread send`. Exit code 0 means success, 64 a usage error, 1 any other error, with one line on stderr.
+
+`reply --title` stores the reply first, creating the thread if needed, then records the name change as a system message. The title cannot be blank. Use `rename` to change the name without sending a reply.
 
 ### API for external clients
 
