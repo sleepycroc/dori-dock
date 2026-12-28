@@ -74,7 +74,11 @@ struct SlackOwnerMentionSection: View {
                 }
                 if state.canLink(mention) {
                     Button("Link") {
-                        _ = state.linkFoundMember(into: &form)
+                        let previousOwnerID = mention.ownerUserId
+                        if state.linkFoundMember(into: &form),
+                           form.slack?.ownerMention.ownerUserId != previousOwnerID {
+                            groupsLoadTask?.cancel()
+                        }
                     }
                 }
                 if isLinked {

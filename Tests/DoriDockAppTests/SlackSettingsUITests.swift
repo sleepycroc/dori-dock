@@ -26,6 +26,8 @@ private actor MockSlackTransport: SlackTransport {
                 #"{"ok":true,"user":{"id":"UAAA","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Alice Kim","profile":{"display_name":"Alice"}}}"#
             case "UBBB":
                 #"{"ok":true,"user":{"id":"UBBB","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Bob Park","profile":{"display_name":"Bob"}}}"#
+            case "UCCC":
+                #"{"ok":true,"user":{"id":"UCCC","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Carol Choi","profile":{"display_name":"Carol"}}}"#
             case "UBOT":
                 #"{"ok":true,"user":{"id":"UBOT","team_id":"T01","deleted":false,"is_bot":true,"real_name":"Some Bot"}}"#
             default:
@@ -49,9 +51,10 @@ private actor MockSlackTransport: SlackTransport {
             }
             let body = """
             {"ok":true,"usergroups":[
-              {"id":"S01DEVS","name":"Developers","handle":"devs","users":["UOWNER","U02"]},
+              {"id":"S01DEVS","name":"Developers","handle":"devs","users":["UOWNER","UAAA","U02"]},
               {"id":"S02PLATFORM","name":"Platform","handle":"platform","users":["UOWNER"]},
-              {"id":"S03SALES","name":"Sales","handle":"sales","users":["U99"]}
+              {"id":"S03SALES","name":"Sales","handle":"sales","users":["U99"]},
+              {"id":"S09BOB","name":"Bob Team","handle":"bob-team","users":["UBBB"]}
             ]}
             """
             return slackResponse(body, for: request)
@@ -607,6 +610,92 @@ struct SlackSettingsUITests {
         #expect(state.finishGroupsLoad(generation: gen2, result: missingResult) == false)
         #expect(state.groupsIsError == true)
         #expect(state.groupsMessage == "Slack missing_scope: apply the updated manifest with usergroups:read and reinstall the app.")
+    }
+
+    @Test func unlinkingOrLinkingDifferentMemberResetsGroupStateAndSelectedGroups() async throws {
+        let (root, paths, store) = scratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var profile = savedWorkProfile()
+        profile.slack?.teamId = "T01"
+        profile.slack?.botUserId = "U01"
+        profile.slack?.ownerMention.ownerUserId = "UAAA"
+        profile.slack?.ownerMention.ownerUserName = "Alice"
+        profile.slack?.ownerMention.groups.here = true
+        profile.slack?.ownerMention.groups.channel = true
+        try store.add(profile)
+        try SlackCredentialStore(paths: paths, profileId: profile.id).save(kind: .bot, token: "xoxb-valid")
+        let api = SlackAPI(transport: MockSlackTransport())
+
+        var form = ProfileForm(profile)
+        var state = SlackOwnerMentionEditorState(ownerMention: form.slack!.ownerMention)
+
+        // Load groups for UAAA and select S01DEVS.
+        let genA = state.beginGroupsLoad()
+        let aliceGroups = try await SlackOwnerMentionEditorState.performLoadUserGroups(
+            linkedMemberID: "UAAA", savedProfileId: profile.id, paths: paths, api: api
+        )
+        #expect(state.finishGroupsLoad(generation: genA, result: .success(aliceGroups)) == true)
+        state.setGroupSelected(true, groupId: "S01DEVS", into: &form)
+        #expect(form.slack?.ownerMention.groups.userGroups == ["S01DEVS"])
+        #expect(state.groupRows(for: form.slack!.ownerMention).map(\.id) == ["S01DEVS"])
+
+        // Start a fresh group load for UAAA, then directly find and link a different member UBBB while it is pending.
+        let pendingAliceLoad = state.beginGroupsLoad()
+        #expect(state.loadingGroups == true)
+        state.updateMemberIDInput("UBBB")
+        let findBob = state.beginMemberLookup()
+        let bob = try await SlackOwnerMentionEditorState.performMemberLookup(
+            memberID: "UBBB", savedProfileId: profile.id, paths: paths, api: api
+        )
+        #expect(state.finishMemberLookup(generation: findBob, result: .success(bob)) == true)
+        #expect(state.linkFoundMember(into: &form) == true)
+
+        // Linking a different member clears loadingGroups, loadedGroups, and selected userGroups, while preserving broadcast toggles.
+        #expect(form.slack?.ownerMention.ownerUserId == "UBBB")
+        #expect(state.loadingGroups == false)
+        #expect(state.loadedGroups.isEmpty)
+        #expect(form.slack?.ownerMention.groups.userGroups.isEmpty == true)
+        #expect(form.slack?.ownerMention.groups.here == true)
+        #expect(form.slack?.ownerMention.groups.channel == true)
+        #expect(state.groupRows(for: form.slack!.ownerMention).isEmpty)
+
+        // Late group load completion for UAAA is ignored.
+        #expect(state.finishGroupsLoad(generation: pendingAliceLoad, result: .success(aliceGroups)) == false)
+        #expect(state.loadedGroups.isEmpty)
+        #expect(state.groupRows(for: form.slack!.ownerMention).isEmpty)
+
+        // Load groups for UBBB and select S09BOB, start another load, then Unlink before completion.
+        let genB = state.beginGroupsLoad()
+        let bobGroups = try await SlackOwnerMentionEditorState.performLoadUserGroups(
+            linkedMemberID: "UBBB", savedProfileId: profile.id, paths: paths, api: api
+        )
+        #expect(state.finishGroupsLoad(generation: genB, result: .success(bobGroups)) == true)
+        state.setGroupSelected(true, groupId: "S09BOB", into: &form)
+        #expect(form.slack?.ownerMention.groups.userGroups == ["S09BOB"])
+
+        let pendingBobLoad = state.beginGroupsLoad()
+        #expect(state.loadingGroups == true)
+        state.unlink(from: &form)
+
+        // Unlink clears loadingGroups, loadedGroups, groupsMessage, and selected userGroups so relinking is never stuck loading.
+        #expect(state.loadingGroups == false)
+        #expect(state.loadedGroups.isEmpty)
+        #expect(form.slack?.ownerMention.groups.userGroups.isEmpty == true)
+        #expect(form.slack?.ownerMention.groups.here == true)
+        #expect(state.finishGroupsLoad(generation: pendingBobLoad, result: .success(bobGroups)) == false)
+        #expect(state.loadedGroups.isEmpty)
+
+        // Relinking UCCC afterwards starts clean and can load groups immediately.
+        state.updateMemberIDInput("UCCC")
+        let findCarol = state.beginMemberLookup()
+        let carol = try await SlackOwnerMentionEditorState.performMemberLookup(
+            memberID: "UCCC", savedProfileId: profile.id, paths: paths, api: api
+        )
+        #expect(state.finishMemberLookup(generation: findCarol, result: .success(carol)) == true)
+        #expect(state.linkFoundMember(into: &form) == true)
+        #expect(state.loadingGroups == false)
+        #expect(form.slack?.ownerMention.groups.userGroups.isEmpty == true)
+        #expect(state.groupRows(for: form.slack!.ownerMention).isEmpty)
     }
 
     @Test func rulesClampAtTwoThousandCharacters() {

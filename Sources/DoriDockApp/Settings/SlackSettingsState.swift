@@ -162,6 +162,15 @@ struct SlackOwnerMentionEditorState: Equatable {
         }
     }
 
+    private mutating func resetMemberGroups(in form: inout ProfileForm) {
+        groupsLoadGeneration += 1
+        loadingGroups = false
+        loadedGroups = []
+        groupsMessage = ""
+        groupsIsError = false
+        form.slack?.ownerMention.groups.userGroups = []
+    }
+
     @discardableResult
     mutating func linkFoundMember(into form: inout ProfileForm) -> Bool {
         guard let member = foundMember,
@@ -169,8 +178,12 @@ struct SlackOwnerMentionEditorState: Equatable {
               form.slack != nil else {
             return false
         }
+        let previousOwnerID = form.slack?.ownerMention.ownerUserId
         form.slack?.ownerMention.ownerUserId = member.id
         form.slack?.ownerMention.ownerUserName = member.label
+        if previousOwnerID != member.id {
+            resetMemberGroups(in: &form)
+        }
         memberIDInput = member.id
         memberLookupMessage = ""
         memberLookupIsError = false
@@ -187,9 +200,7 @@ struct SlackOwnerMentionEditorState: Equatable {
         memberIDInput = ""
         memberLookupMessage = ""
         memberLookupIsError = false
-        loadedGroups = []
-        groupsMessage = ""
-        groupsIsError = false
+        resetMemberGroups(in: &form)
     }
 
     static func channelFilterChoice(for filter: SlackChannelFilter) -> SlackChannelFilterChoice {
@@ -351,6 +362,7 @@ struct SlackOwnerMentionEditorState: Equatable {
               let current = form.slack?.ownerMention else { return false }
         guard latest != baselineOwnerMention else { return false }
         guard current == baselineOwnerMention else { return false }
+        let previousOwnerID = current.ownerUserId
         form.slack?.ownerMention = latest
         baselineOwnerMention = latest
         if foundMember == nil {
@@ -358,6 +370,13 @@ struct SlackOwnerMentionEditorState: Equatable {
         }
         if case .selected(let ids) = latest.channels {
             retainedSelectedChannelIDs = ids
+        }
+        if latest.ownerUserId != previousOwnerID {
+            groupsLoadGeneration += 1
+            loadingGroups = false
+            loadedGroups = []
+            groupsMessage = ""
+            groupsIsError = false
         }
         return true
     }
