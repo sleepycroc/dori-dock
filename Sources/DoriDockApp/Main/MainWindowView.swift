@@ -1,3 +1,4 @@
+import AppKit
 import DoriDockCore
 import SwiftUI
 
@@ -179,7 +180,8 @@ private struct ThreadDetail: View {
                 onCompleteTodo: { todoId in
                     guard let threadId = model.selectedThreadId else { return }
                     model.completeSlackTodo(todoId, threadId: threadId)
-                }
+                },
+                openURL: { _ = NSWorkspace.shared.open($0) }
             )
             ThreadComposer(profile: profile)
                 .background(.bar)

@@ -150,12 +150,16 @@ struct SlackConversationTests {
         let todo = try #require(model.selectedSlackTodos.first)
         #expect(todo.status == .open)
 
+        var openedURLs: [URL] = []
+        let recordURL: (URL) -> Void = { openedURLs.append($0) }
+
         let card = SlackThreadCard(
             profile: profile,
             slackThread: selectedLink,
             messages: model.messages,
             todos: model.selectedSlackTodos,
-            onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) }
+            onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) },
+            openURL: recordURL
         )
         #expect(card.headerText == "Asked by Sam in #dev")
         #expect(card.answerHeaderText == "Answered on Slack as Godori")
@@ -169,7 +173,8 @@ struct SlackConversationTests {
                 messages: model.messages,
                 slackThread: model.selectedSlackThread,
                 slackTodos: model.selectedSlackTodos,
-                onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) }
+                onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) },
+                openURL: recordURL
             )
             .environment(model)
             .environment(ReplySpeaker()),
@@ -182,14 +187,20 @@ struct SlackConversationTests {
         #expect(values.contains("Passed your request to Geonhee."))
         #expect(values.contains("Owner-only note"))
 
-        // Verify the rendered checkbox starts unchecked and enabled, then toggle its binding and re-verify.
+        // Verify the rendered "Open in Slack" button records the permalink via openURL, and the checkbox starts unchecked and enabled.
         let cardOnly = render(card, width: 560, height: 220)
         defer { close(cardOnly) }
         let cardButtons = buttons(in: cardOnly.view)
-        // One Link button ("Open in Slack") and one enabled checkbox NSButton for the open to-do.
+        // One "Open in Slack" button and one enabled checkbox NSButton for the open to-do.
         #expect(cardButtons.count == 2)
+        let openInSlackButton = try #require(cardButtons.first)
         let checkbox = try #require(cardButtons.last)
+        #expect(openInSlackButton !== checkbox)
         #expect(checkbox.isEnabled)
+        #expect(checkbox.state == .off)
+        #expect(openedURLs.isEmpty)
+        openInSlackButton.performClick(nil)
+        #expect(openedURLs == [try #require(URL(string: "https://example.slack.com/archives/C1/p10"))])
         #expect(checkbox.state == .off)
 
         card.todoBinding(for: todo).wrappedValue = true
@@ -203,7 +214,8 @@ struct SlackConversationTests {
                 slackThread: selectedLink,
                 messages: model.messages,
                 todos: model.selectedSlackTodos,
-                onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) }
+                onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) },
+                openURL: recordURL
             ),
             width: 560, height: 220
         )
@@ -211,6 +223,7 @@ struct SlackConversationTests {
         let doneCheckbox = try #require(buttons(in: updatedCard.view).last)
         #expect(doneCheckbox.state == .on)
         #expect(!doneCheckbox.isEnabled)
+        #expect(openedURLs.count == 1)
     }
 
     @Test func requesterMessagesRenderDistinctFromOwnerAndDoNotResolveLocalFilesOrLinks() throws {
@@ -235,12 +248,21 @@ struct SlackConversationTests {
             text: "Internal summary for owner", source: .cli, createdAt: now.addingTimeInterval(3)
         )
 
+        var openedURLs: [URL] = []
+        let recordURL: (URL) -> Void = { openedURLs.append($0) }
+        let evidenceMessage = DockMessage(
+            id: "lane-1", threadId: "t1", role: .lane,
+            text: "Lane verified output", source: .cli, createdAt: now.addingTimeInterval(4),
+            laneKey: "build", evidence: ["https://example.com/build/42"]
+        )
         let requesterRow = MessageRow(profile: profile, message: requesterMessage, compact: false,
-                                      requesterName: "Jordan")
+                                      requesterName: "Jordan", openURL: recordURL)
         let slackReplyRow = MessageRow(profile: profile, message: slackDoriReply, compact: false,
-                                       requesterName: "Jordan")
+                                       requesterName: "Jordan", openURL: recordURL)
         let cliReplyRow = MessageRow(profile: profile, message: cliDoriReply, compact: false,
-                                     requesterName: "Jordan")
+                                     requesterName: "Jordan", openURL: recordURL)
+        let laneRow = MessageRow(profile: profile, message: evidenceMessage, compact: false,
+                                 requesterName: "Jordan", openURL: recordURL)
         #expect(requesterRow.resolvedRequesterName == "Jordan")
         #expect(!requesterRow.showsSentToSlackLabel)
         #expect(slackReplyRow.showsSentToSlackLabel)
@@ -253,15 +275,23 @@ struct SlackConversationTests {
         let hosted = render(
             VStack(spacing: 12) {
                 requesterRow
-                MessageRow(profile: profile, message: ownerMessage, compact: false, requesterName: "Jordan")
+                MessageRow(profile: profile, message: ownerMessage, compact: false,
+                           requesterName: "Jordan", openURL: recordURL)
                 slackReplyRow
                 cliReplyRow
+                laneRow
             }
             .environment(model)
             .environment(ReplySpeaker()),
-            width: 600, height: 360
+            width: 600, height: 420
         )
         defer { close(hosted) }
+        #expect(openedURLs.isEmpty)
+        let evidenceCard = render(laneRow, width: 420, height: 120)
+        defer { close(evidenceCard) }
+        let evidenceButton = try #require(buttons(in: evidenceCard.view).first)
+        evidenceButton.performClick(nil)
+        #expect(openedURLs == [try #require(URL(string: "https://example.com/build/42"))])
 
         let fields = textFields(in: hosted.view)
         let values = fields.map(\.stringValue)
@@ -295,14 +325,17 @@ struct SlackConversationTests {
                                      permalink: "javascript:alert(1)", createdAt: now.addingTimeInterval(10))
         try store.recordSlackRequest(.init(link: unsafeLink, ts: "9.0", text: "Quick question")) { _ in }
 
+        var openedURLs: [URL] = []
         #expect(unsafeLink.permalinkURL == nil)
         let unsafeCard = render(
-            SlackThreadCard(profile: profile, slackThread: unsafeLink, messages: [], todos: []),
+            SlackThreadCard(profile: profile, slackThread: unsafeLink, messages: [], todos: [],
+                            openURL: { openedURLs.append($0) }),
             width: 380, height: 120
         )
         defer { close(unsafeCard) }
-        // Unsafe non-http(s) permalinks must not create a clickable Link button.
+        // Unsafe non-http(s) permalinks must not create a clickable button.
         #expect(buttons(in: unsafeCard.view).isEmpty)
+        #expect(openedURLs.isEmpty)
 
         let model = AppModel(paths: paths, runsPeriodicSync: false)
         let speaker = ReplySpeaker()

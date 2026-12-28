@@ -9,6 +9,7 @@ struct ConversationView: View {
     var slackThread: SlackThread? = nil
     var slackTodos: [SlackTodo] = []
     var onCompleteTodo: ((String) -> Void)? = nil
+    var openURL: (URL) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +20,8 @@ struct ConversationView: View {
                     messages: messages,
                     todos: slackTodos,
                     compact: compact,
-                    onCompleteTodo: onCompleteTodo
+                    onCompleteTodo: onCompleteTodo,
+                    openURL: openURL
                 )
                 Divider()
             }
@@ -31,10 +33,10 @@ struct ConversationView: View {
         Group {
             if EagerHistory.fits(messages) {
                 EagerHistory(profile: profile, messages: messages, compact: compact,
-                             requesterName: slackThread?.requesterName)
+                             requesterName: slackThread?.requesterName, openURL: openURL)
             } else {
                 LazyHistory(profile: profile, messages: messages, compact: compact,
-                            requesterName: slackThread?.requesterName)
+                            requesterName: slackThread?.requesterName, openURL: openURL)
             }
         }
         // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own view.
@@ -63,6 +65,7 @@ struct SlackThreadCard: View {
     let todos: [SlackTodo]
     var compact = false
     var onCompleteTodo: ((String) -> Void)? = nil
+    var openURL: (URL) -> Void
 
     var headerText: String {
         "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
@@ -104,10 +107,13 @@ struct SlackThreadCard: View {
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if let url = slackThread.permalinkURL {
-                    Link(destination: url) {
+                    Button {
+                        openURL(url)
+                    } label: {
                         Label("Open in Slack", systemImage: "arrow.up.right.square")
                             .font(.caption.weight(.medium))
                     }
+                    .buttonStyle(.link)
                     .fixedSize()
                 }
             }
@@ -173,6 +179,14 @@ struct MessageRow: View, Equatable {
     let message: DockMessage
     let compact: Bool
     var requesterName: String? = nil
+    var openURL: (URL) -> Void
+
+    nonisolated static func == (lhs: MessageRow, rhs: MessageRow) -> Bool {
+        lhs.profile == rhs.profile
+            && lhs.message == rhs.message
+            && lhs.compact == rhs.compact
+            && lhs.requesterName == rhs.requesterName
+    }
 
     var body: some View {
         switch message.role {
@@ -290,7 +304,7 @@ struct MessageRow: View, Equatable {
             if !message.evidence.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(message.evidence, id: \.self) { evidence in
-                        EvidenceLink(profile: profile, value: evidence)
+                        EvidenceLink(profile: profile, value: evidence, openURL: openURL)
                     }
                 }
             }
@@ -352,10 +366,12 @@ private struct ReplySpeechButton: View {
 private struct EvidenceLink: View {
     let profile: DoriProfile
     let value: String
+    let openURL: (URL) -> Void
 
     var body: some View {
         if let url = URL(string: value), let scheme = url.scheme, ["https", "http"].contains(scheme.lowercased()) {
-            Link(destination: url) { label(systemImage: "link") }
+            Button { openURL(url) } label: { label(systemImage: "link") }
+                .buttonStyle(.link)
         } else {
             Button(action: reveal) { label(systemImage: "doc") }
                 .buttonStyle(.plain)
