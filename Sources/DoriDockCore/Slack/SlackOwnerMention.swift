@@ -84,5 +84,6 @@ public struct SlackOwnerMention: Codable, Hashable, Sendable {
             throw SettingsValidationError.invalidSlackGroup
         }
         guard rules.count <= 2000 else { throw SettingsValidationError.slackRulesTooLong }
+        guard !SlackContent.containsToken(rules) else { throw SettingsValidationError.slackTokenInRules }
     }
 }

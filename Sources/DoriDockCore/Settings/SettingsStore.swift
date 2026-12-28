@@ -14,7 +14,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case invalidSpeechURL
     case emptySpeechModel
     case invalidSlackNames, invalidSlackMember, sharedSlackApp
-    case missingSlackOwner, invalidSlackChannel, invalidSlackGroup, slackRulesTooLong
+    case missingSlackOwner, invalidSlackChannel, invalidSlackGroup, slackRulesTooLong, slackTokenInRules
 
     public var errorDescription: String? { description }
 
@@ -26,6 +26,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
         case .invalidSlackChannel: "Enter Slack channel IDs starting with C or G."
         case .invalidSlackGroup: "Enter Slack user group IDs starting with S."
         case .slackRulesTooLong: "Limit Slack owner rules to 2000 characters."
+        case .slackTokenInRules: "Remove Slack tokens from owner rules before saving."
         case .sharedSlackApp: "Use a different Slack app for each profile."
         case .invalidSpeechURL:
             "Enter an HTTP or HTTPS speech server URL with a host and no credentials, query or fragment."

@@ -73,7 +73,7 @@ extension SlackAccount {
             case "--stay-out": value.stayOutWhenOwnerReplied = try toggle(input)
             case "--answer-once": value.answerOnceWhenBothMentioned = try toggle(input)
             case "--rules":
-                guard flags["--clear-rules"] == nil, !SlackContent.containsToken(input) else { throw invalid }
+                guard flags["--clear-rules"] == nil else { throw invalid }
                 value.rules = input
             case "--clear-rules": value.rules = ""
             default: throw invalid

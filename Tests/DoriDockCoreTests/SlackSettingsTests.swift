@@ -2,6 +2,17 @@ import DoriDockCore
 import XCTest
 
 final class SlackSettingsTests: XCTestCase {
+    func testSavingTokenShapedOwnerRulesFailsBeforeWriting() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var profile = DoriProfile(id: "a", name: "A", workingDirectory: "~", slack: .init(appName: "A", ownerName: "B"))
+        profile.slack?.ownerMention.rules = "Private\nxoxb-sentinel"
+        XCTAssertThrowsError(try store.save(.init(profiles: [profile]))) { error in
+            XCTAssertEqual(error as? SettingsValidationError, .slackTokenInRules)
+            XCTAssertFalse(error.localizedDescription.contains("xoxb-sentinel"))
+        }
+        XCTAssertTrue(try store.load().profiles.isEmpty)
+    }
+
     func testLegacyAndPartialSlackSettingsKeepConservativeDefaults() throws {
         let old = #"{"appName":"App","ownerName":"Owner","sendAsOwner":true}"#
         let legacy = try JSONDecoder().decode(SlackSettings.self, from: Data(old.utf8))
