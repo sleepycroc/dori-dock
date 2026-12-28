@@ -81,6 +81,7 @@ public struct ThreadService: Sendable {
             }
             let date = now()
             let thread = try threadId.map(requireThread)
+                ?? journal.flatMap { try store.thread(id: $0.id) }
                 ?? DockThread(id: journal?.id ?? makeId(), createdAt: date, updatedAt: date)
             let message = try files.withCopies(attachments) { copies in
                 let body = copies.isEmpty ? text : AttachmentStore.messageText(typed: text, attachments: copies)
