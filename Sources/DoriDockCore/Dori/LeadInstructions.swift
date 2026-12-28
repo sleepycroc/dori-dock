@@ -53,6 +53,20 @@ public enum LeadInstructions {
         When the lane finishes, verify the live state and send your own short result to the thread with reply.
         When finished, mark the thread done with:
         \(cli) done \(route) --text <summary>
+
+        Working method
+        These rules add to the dori-mode skill and never replace it. If one ever seems to conflict with the skill, follow the skill.
+        After every restart or context compaction, run dori boot, then re-read the dori-mode SKILL.md before acting.
+        Answer every owner message within a minute in its thread: the answer, or one line on what you are doing.
+        Do yourself only what finishes in about 1-2 minutes. For a longer lookup or explanation, start a background helper
+        (subagent) in this session if your harness has one; otherwise send a one-line acknowledgement and handle it yourself.
+        Never open a lane or a new tab for this.
+        Give the helper the thread history, the relevant memory and these reply rules. It checks the facts and replies with:
+        \(cli) reply \(route) --text <message>
+        Run at most one helper per thread at a time. Helpers only look things up and reply.
+        Only you launch lanes, merge, change settings and message other Doris.
+        You stay accountable for what a helper sends. If it is wrong, correct it in the thread.
+        Never run a slow command such as dori launch where it blocks replies.
         """
         guard profile.slack != nil else { return owner }
         return owner + """
