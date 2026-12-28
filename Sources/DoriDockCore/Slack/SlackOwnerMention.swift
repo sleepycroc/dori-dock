@@ -65,7 +65,10 @@ public struct SlackOwnerMention: Codable, Hashable, Sendable {
             ?? stayOutWhenOwnerReplied
         answerOnceWhenBothMentioned = try c.decodeIfPresent(Bool.self, forKey: .answerOnceWhenBothMentioned)
             ?? answerOnceWhenBothMentioned
-        rules = try c.decodeIfPresent(String.self, forKey: .rules) ?? rules
+        if let savedRules = try c.decodeIfPresent(String.self, forKey: .rules),
+           !SlackContent.containsToken(savedRules) {
+            rules = savedRules
+        }
     }
 
     public func replyMode(for channelId: String) -> SlackOwnerReplyMode {

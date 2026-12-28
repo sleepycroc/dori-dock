@@ -2,6 +2,34 @@ import XCTest
 @testable import DoriDockCore
 
 extension SlackServiceTests {
+    func testLegacyTokenInOwnerRulesDoesNotBlockEitherProfilesPolicyOrSurviveSave() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let sentinel = "xoxb-legacy-sentinel"
+        profile.slack?.ownerMention.enabled = true
+        profile.slack?.ownerMention.ownerUserId = "U3"
+        profile.slack?.ownerMention.rules = "Private: \(sentinel)"
+        var other = profile
+        other.id = "b"
+        other.configPath = "~/other.json"
+        other.slack?.ownerMention.rules = "Keep this rule."
+        let legacy = DockSettings(profiles: [profile, other])
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(legacy).write(to: paths.settingsFile)
+
+        let cli = DockCLI(paths: paths)
+        for id in ["b", "a"] {
+            let result = await cli.execute(["slack", "policy", "--dori", id], api: api)
+            XCTAssertEqual(result.exitCode, 0, result.stderr)
+            XCTAssertFalse((result.stdout + result.stderr).contains(sentinel))
+            XCTAssertEqual(result.stdout.contains("Keep this rule."), id == "b")
+        }
+        let loaded = try settings.load()
+        XCTAssertEqual(loaded.profiles.map { $0.slack?.ownerMention.rules }, ["", "Keep this rule."])
+        try settings.save(loaded)
+        let disk = try String(contentsOf: paths.settingsFile, encoding: .utf8)
+        XCTAssertFalse(disk.contains(sentinel))
+    }
+
     func testEchoedTokenShapesStayOutOfSettingsAndStatus() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         try settings.save(.init(profiles: [profile]))
