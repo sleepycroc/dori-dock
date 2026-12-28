@@ -39,13 +39,16 @@ public struct SlackAccount: Sendable, Equatable {
               settings.botUserId == nil || settings.botUserId == user else { throw SlackError.identityMismatch }
         var app = try auth.applicationID()
         if app == nil { app = try await api.user(user, token: bot).profile?.apiAppId }
-        guard settings.appId == nil || settings.appId == app else { throw SlackError.identityMismatch }
+        guard settings.appId == nil || settings.appId == app,
+              ![team, user, app].compactMap({ $0 }).contains(where: SlackContent.containsToken) else {
+            throw SlackError.identityMismatch
+        }
         var verified = settings
         verified.teamId = team
-        verified.teamName = auth.team ?? settings.teamName
+        verified.teamName = (auth.team ?? settings.teamName).map(SlackContent.redacted)
         verified.appId = app
         verified.botUserId = user
-        return Identity(team: team, bot: user, verified: verified, botName: auth.user ?? user)
+        return Identity(team: team, bot: user, verified: verified, botName: SlackContent.redacted(auth.user ?? user))
     }
 
     func checkUser(_ identity: Identity, api: SlackAPI) async throws -> String {
@@ -83,14 +86,12 @@ public struct SlackAccount: Sendable, Equatable {
         if tokens["app"] != nil { try await checkApp(identity, api: api) }
         if tokens["user"] != nil { _ = try await checkUser(identity, api: api) }
         try bind(identity)
-        var report = """
+        return """
         Team: \(identity.verified.teamName ?? "unknown") (\(identity.team))
-        App: \(settings.appName) (\(identity.verified.appId ?? "unknown"))
+        App: \(SlackContent.redacted(settings.appName)) (\(identity.verified.appId ?? "unknown"))
         Bot: \(identity.botName) (\(identity.bot))
         Stored tokens: \(tokens.keys.sorted().joined(separator: ", "))
         """
-        for secret in tokens.values { report = report.replacingOccurrences(of: secret, with: "[redacted]") }
-        return report
     }
 
     /// Serialize first binding across simultaneous profile connections. Re-read after network I/O.

@@ -35,6 +35,8 @@ struct SlackService: Sendable {
               let user = event.user, SlackSettings.isMemberID(user), user != identity.bot,
               event.botId == nil, event.subtype == nil, let raw = event.text else { return }
         let direct = history?.direct ?? (event.channelType == "im")
+        let threadTs = event.threadTs ?? ts
+        guard threadTs.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil else { return }
         let mention = "<@\(identity.bot)>"
         if direct {
             guard settings.readScope == .invitedChannelsAndDirectMessages, event.type == "message",
@@ -53,10 +55,11 @@ struct SlackService: Sendable {
         let permalink = try await api.permalink(channel: channel, ts: ts, token: token)
         let text = raw.replacingOccurrences(of: mention, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let link = SlackThread(threadId: UUID().uuidString, teamId: identity.team, channelId: channel,
-                               channelName: name, threadTs: event.threadTs ?? ts, requesterId: user,
-                               requesterName: sender.label ?? user, permalink: permalink, createdAt: Date())
+                               channelName: SlackContent.redacted(name), threadTs: threadTs, requesterId: user,
+                               requesterName: SlackContent.redacted(sender.label ?? user),
+                               permalink: SlackContent.redacted(permalink), createdAt: Date())
         try Task.checkCancellation()
-        try threads.store.recordSlackRequest(.init(link: link, ts: ts, text: text)) { message in
+        try threads.store.recordSlackRequest(.init(link: link, ts: ts, text: SlackContent.redacted(text))) { message in
             let line = InboundLine(doriId: account.profile.id, message: message, slackUser: user, channel: channel)
             try threads.deliver(line, message: message, journal: nil)
         }
@@ -66,7 +69,8 @@ struct SlackService: Sendable {
     func catchUp() async throws {
         let since = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Date().timeIntervalSince1970)
         for channel in try await api.channels(scope: settings.readScope, token: token) {
-            guard channel.isMpim != true, channel.isMember != false,
+            guard channel.id.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil,
+                  channel.isMpim != true, channel.isMember != false,
                   !channel.direct || settings.readScope == .invitedChannelsAndDirectMessages else { continue }
             if settings.catchUpWhenOffline, let cursor = try threads.store.slackCursor(channelId: channel.id) {
                 let query = SlackAPI.History(channel: channel.id, oldest: cursor)
@@ -136,9 +140,10 @@ struct SlackService: Sendable {
                 name = names[user] ?? user
             }
             let date = Date(timeIntervalSince1970: seconds).ISO8601Format()
-            let json = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
-            let suffix = message.threadTs.map { " thread=\($0)" } ?? ""
-            lines.append("\(date) \(name.split(whereSeparator: \.isNewline).joined(separator: " ")) \(json)\(suffix)")
+            let json = String(decoding: try JSONEncoder().encode(SlackContent.redacted(text)), as: UTF8.self)
+            let suffix = message.threadTs.map { " thread=\(SlackContent.redacted($0))" } ?? ""
+            let label = SlackContent.redacted(name).split(whereSeparator: \.isNewline).joined(separator: " ")
+            lines.append("\(date) \(label) \(json)\(suffix)")
         }
         return lines.joined(separator: "\n")
     }
