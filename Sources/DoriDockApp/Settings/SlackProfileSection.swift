@@ -11,7 +11,10 @@ struct SlackProfileSection: View {
     init(form: Binding<ProfileForm>, originalProfile: DoriProfile?) {
         _form = form
         self.originalProfile = originalProfile
-        _state = State(initialValue: SlackProfileEditorState(slack: form.wrappedValue.slack))
+        _state = State(initialValue: SlackProfileEditorState(
+            slack: form.wrappedValue.slack,
+            savedProfileId: originalProfile?.id
+        ))
     }
 
     private var editing: Bool { originalProfile != nil }
@@ -28,16 +31,7 @@ struct SlackProfileSection: View {
         }
         .onAppear {
             if form.slack != nil {
-                state.refreshTokens(profileId: form.id, paths: paths)
-            }
-        }
-        .onChange(of: form.id) {
-            checkTask?.cancel()
-            state.cancelConnectionCheck()
-            state.connectionResult = ""
-            state.connectionIsError = false
-            if form.slack != nil {
-                state.refreshTokens(profileId: form.id, paths: paths)
+                state.refreshTokens(paths: paths)
             }
         }
         .onDisappear {
@@ -52,7 +46,7 @@ struct SlackProfileSection: View {
             set: { attach in
                 if attach {
                     form.attachSlack()
-                    state.refreshTokens(profileId: form.id, paths: paths)
+                    state.refreshTokens(paths: paths)
                 } else {
                     checkTask?.cancel()
                     state.cancelConnectionCheck()
@@ -107,26 +101,28 @@ struct SlackProfileSection: View {
 
     @ViewBuilder
     private var tokensGroup: some View {
-        if !editing && !SlackProfileEditorState.isValidProfileId(form.id) {
-            caption("Enter a valid Profile ID above before saving tokens.")
+        if state.savedProfileId == nil {
+            caption(SlackTokenDraft.saveProfileFirst)
         }
-        tokenEditor(draft: $state.botToken)
-        tokenEditor(draft: $state.appToken)
-        tokenEditor(draft: $state.userToken, note: "Only needed for Send as the owner.")
+        tokenEditor(\.botToken)
+        tokenEditor(\.appToken)
+        tokenEditor(\.userToken, note: "Only needed for Send as the owner.")
     }
 
-    private func tokenEditor(draft: Binding<SlackTokenDraft>, note: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func tokenEditor(_ token: WritableKeyPath<SlackProfileEditorState, SlackTokenDraft>, note: String? = nil) -> some View {
+        let draft = $state[dynamicMember: token]
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 SecureField(draft.wrappedValue.title, text: draft.input, prompt: Text(draft.wrappedValue.placeholder))
+                    .disabled(state.savedProfileId == nil)
                 Button("Save") {
-                    if draft.wrappedValue.save(profileId: form.id, paths: paths), editing {
+                    if state.saveToken(token, paths: paths) {
                         model.reloadSettings()
                     }
                 }
                 .disabled(
                     draft.wrappedValue.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || !SlackProfileEditorState.isValidProfileId(form.id)
+                        || state.savedProfileId == nil
                 )
             }
             HStack(spacing: 8) {
@@ -143,7 +139,7 @@ struct SlackProfileSection: View {
                 Spacer()
                 if draft.wrappedValue.stored == true {
                     Button("Remove", role: .destructive) {
-                        if draft.wrappedValue.remove(profileId: form.id, paths: paths), editing {
+                        if state.removeToken(token, paths: paths) {
                             model.reloadSettings()
                         }
                     }
@@ -165,7 +161,7 @@ struct SlackProfileSection: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Button("Check connection") { checkConnection() }
-                    .disabled(state.checkingConnection || !SlackProfileEditorState.isValidProfileId(form.id))
+                    .disabled(state.checkingConnection || state.savedProfileId == nil)
                 if state.checkingConnection {
                     ProgressView().controlSize(.small)
                 }
@@ -299,17 +295,13 @@ struct SlackProfileSection: View {
     private func checkConnection() {
         checkTask?.cancel()
         let draftProfile = form.profile
-        let store = model.settingsStore
         let paths = paths
-        let original = originalProfile
         let generation = state.beginConnectionCheck()
         checkTask = Task {
-            let outcome: Result<(summary: String, reloaded: DoriProfile?), Error>
+            let outcome: Result<(summary: String, verified: DoriProfile?), Error>
             do {
                 let value = try await SlackProfileEditorState.performConnectionCheck(
                     draftProfile: draftProfile,
-                    originalProfile: original,
-                    store: store,
                     paths: paths
                 )
                 outcome = .success(value)
@@ -317,10 +309,7 @@ struct SlackProfileSection: View {
                 outcome = .failure(error)
             }
             guard !Task.isCancelled else { return }
-            let ok = state.finishConnectionCheck(generation: generation, result: outcome, form: &form)
-            if ok && original != nil {
-                model.reloadSettings()
-            }
+            _ = state.finishConnectionCheck(generation: generation, result: outcome, form: &form)
         }
     }
 }

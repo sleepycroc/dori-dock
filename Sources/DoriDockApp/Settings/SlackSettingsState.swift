@@ -9,6 +9,8 @@ enum SlackAudienceChoice: String, CaseIterable, Sendable {
 }
 
 struct SlackTokenDraft: Equatable {
+    static let saveProfileFirst = "Save the profile first, then add its Slack tokens."
+
     let kind: SlackCredentialStore.Kind
     var input = ""
     var stored: Bool?
@@ -35,9 +37,10 @@ struct SlackTokenDraft: Equatable {
         }
     }
 
-    mutating func refresh(profileId: String, paths: DockPaths) {
-        guard SlackProfileEditorState.isValidProfileId(profileId) else {
-            stored = false
+    /// `profileId` is the saved profile being edited; nil while adding, so no other profile is inspected.
+    mutating func refresh(profileId: String?, paths: DockPaths) {
+        guard let profileId else {
+            stored = nil
             message = ""
             isError = false
             return
@@ -53,9 +56,9 @@ struct SlackTokenDraft: Equatable {
         }
     }
 
-    mutating func save(profileId: String, paths: DockPaths) -> Bool {
-        guard SlackProfileEditorState.isValidProfileId(profileId) else {
-            message = "Enter a valid Profile ID before saving tokens."
+    mutating func save(profileId: String?, paths: DockPaths) -> Bool {
+        guard let profileId else {
+            message = Self.saveProfileFirst
             isError = true
             return false
         }
@@ -79,12 +82,10 @@ struct SlackTokenDraft: Equatable {
         }
     }
 
-    mutating func remove(profileId: String, paths: DockPaths) -> Bool {
-        guard SlackProfileEditorState.isValidProfileId(profileId) else {
-            input = ""
-            stored = false
-            message = ""
-            isError = false
+    mutating func remove(profileId: String?, paths: DockPaths) -> Bool {
+        guard let profileId else {
+            message = Self.saveProfileFirst
+            isError = true
             return false
         }
         do {
@@ -103,6 +104,8 @@ struct SlackTokenDraft: Equatable {
 }
 
 struct SlackProfileEditorState: Equatable {
+    /// The already saved profile whose credentials this editor manages; nil while adding a profile.
+    let savedProfileId: String?
     var botToken = SlackTokenDraft(kind: .bot)
     var appToken = SlackTokenDraft(kind: .app)
     var userToken = SlackTokenDraft(kind: .user)
@@ -114,20 +117,15 @@ struct SlackProfileEditorState: Equatable {
     var manifestIsError = false
     private var checkGeneration = 0
 
-    init(slack: SlackSettings?) {
+    init(slack: SlackSettings?, savedProfileId: String? = nil) {
+        self.savedProfileId = savedProfileId
         if case .selectedPeople(let ids) = slack?.whoCanAsk {
             selectedMemberIDsText = ids.joined(separator: ", ")
         }
     }
 
-    static func isValidProfileId(_ id: String) -> Bool {
-        id.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,39}/) != nil
-    }
-
     static func parseMemberIDs(_ text: String) -> [String] {
-        text.split { $0.isWhitespace || $0 == "," }
-            .map(String.init)
-            .filter { !$0.isEmpty }
+        text.split { $0.isWhitespace || $0 == "," }.map(String.init)
     }
 
     static func audienceChoice(for audience: SlackAudience) -> SlackAudienceChoice {
@@ -146,10 +144,18 @@ struct SlackProfileEditorState: Equatable {
         }
     }
 
-    mutating func refreshTokens(profileId: String, paths: DockPaths) {
-        botToken.refresh(profileId: profileId, paths: paths)
-        appToken.refresh(profileId: profileId, paths: paths)
-        userToken.refresh(profileId: profileId, paths: paths)
+    mutating func refreshTokens(paths: DockPaths) {
+        botToken.refresh(profileId: savedProfileId, paths: paths)
+        appToken.refresh(profileId: savedProfileId, paths: paths)
+        userToken.refresh(profileId: savedProfileId, paths: paths)
+    }
+
+    mutating func saveToken(_ token: WritableKeyPath<Self, SlackTokenDraft>, paths: DockPaths) -> Bool {
+        self[keyPath: token].save(profileId: savedProfileId, paths: paths)
+    }
+
+    mutating func removeToken(_ token: WritableKeyPath<Self, SlackTokenDraft>, paths: DockPaths) -> Bool {
+        self[keyPath: token].remove(profileId: savedProfileId, paths: paths)
     }
 
     mutating func syncIdentity(from saved: DoriProfile, into form: inout ProfileForm) {
@@ -183,15 +189,15 @@ struct SlackProfileEditorState: Equatable {
 
     mutating func finishConnectionCheck(
         generation: Int,
-        result: Result<(summary: String, reloaded: DoriProfile?), Error>,
+        result: Result<(summary: String, verified: DoriProfile?), Error>,
         form: inout ProfileForm
     ) -> Bool {
         guard generation == checkGeneration else { return false }
         checkingConnection = false
         switch result {
         case .success(let value):
-            if let reloaded = value.reloaded {
-                syncIdentity(from: reloaded, into: &form)
+            if let verified = value.verified {
+                syncIdentity(from: verified, into: &form)
             }
             connectionResult = value.summary
             connectionIsError = false
@@ -203,54 +209,39 @@ struct SlackProfileEditorState: Equatable {
         }
     }
 
+    /// Checks the in-memory draft with the profile's own stored tokens without writing settings.json.
+    /// SlackAccount binds the verified identity into the settings at its paths, so the check runs in a
+    /// private scratch data root holding only the draft and a copy of its tokens, removed afterwards.
+    /// The verified identity comes back only for the form, which the user saves explicitly.
     static func performConnectionCheck(
         draftProfile: DoriProfile,
-        originalProfile: DoriProfile?,
-        store: SettingsStore,
         paths: DockPaths = DockPaths(),
         api: SlackAPI = SlackAPI()
-    ) async throws -> (summary: String, reloaded: DoriProfile?) {
-        let editing = originalProfile != nil
-        var addedTemporaryProfile = false
-        var updatedOriginal = false
-        func restoreIfNeeded(verifiedSlack: SlackSettings? = nil) {
-            if addedTemporaryProfile {
-                try? store.remove(draftProfile.id)
-            } else if updatedOriginal, var restored = originalProfile {
-                if let verifiedSlack, var originalSlack = restored.slack {
-                    originalSlack.teamId = verifiedSlack.teamId
-                    originalSlack.teamName = verifiedSlack.teamName
-                    originalSlack.appId = verifiedSlack.appId
-                    originalSlack.botUserId = verifiedSlack.botUserId
-                    restored.slack = originalSlack
-                }
-                try? store.update(restored)
-            }
-        }
-
+    ) async throws -> (summary: String, verified: DoriProfile?) {
         let credentials = SlackCredentialStore(paths: paths, profileId: draftProfile.id)
-        guard try credentials.hasToken(kind: .bot) else {
+        let tokens = try SlackCredentialStore.Kind.allCases.compactMap { kind in
+            try credentials.load(kind: kind).map { (kind, $0) }
+        }
+        guard tokens.contains(where: { $0.0 == .bot }) else {
             throw MissingBotTokenError()
         }
-        if editing {
-            try store.update(draftProfile)
-            updatedOriginal = true
-        } else {
-            try store.add(draftProfile)
-            addedTemporaryProfile = true
+
+        let scratch = DockPaths(root: FileManager.default.temporaryDirectory
+            .appendingPathComponent("dori-dock-slack-check-\(UUID().uuidString)", isDirectory: true))
+        try FileManager.default.createDirectory(
+            at: scratch.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        let scratchStore = SettingsStore(paths: scratch, locations: ProfileLocations())
+        try scratchStore.save(DockSettings(profiles: [draftProfile]))
+        let scratchCredentials = SlackCredentialStore(paths: scratch, profileId: draftProfile.id)
+        for (kind, token) in tokens {
+            try scratchCredentials.save(kind: kind, token: token)
         }
 
-        do {
-            let account = try SlackAccount(profile: draftProfile, paths: paths)
-            let summary = try await account.status(api: api)
-            try Task.checkCancellation()
-            let reloaded = try store.load().profiles.first(where: { $0.id == draftProfile.id })
-            restoreIfNeeded(verifiedSlack: reloaded?.slack)
-            return (summary, reloaded)
-        } catch {
-            restoreIfNeeded()
-            throw error
-        }
+        let summary = try await SlackAccount(profile: draftProfile, paths: scratch).status(api: api)
+        let verified = try scratchStore.load().profiles.first(where: { $0.id == draftProfile.id })
+        return (summary, verified)
     }
 
     private struct MissingBotTokenError: LocalizedError {
