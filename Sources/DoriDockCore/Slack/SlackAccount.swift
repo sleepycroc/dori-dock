@@ -37,7 +37,7 @@ public struct SlackAccount: Sendable, Equatable {
         guard let team = auth.teamId, !team.isEmpty, let user = auth.userId, !user.isEmpty,
               settings.teamId == nil || settings.teamId == team,
               settings.botUserId == nil || settings.botUserId == user else { throw SlackError.identityMismatch }
-        var app = auth.apiAppId ?? auth.appId
+        var app = try auth.applicationID()
         if app == nil { app = try await api.user(user, token: bot).profile?.apiAppId }
         guard settings.appId == nil || settings.appId == app else { throw SlackError.identityMismatch }
         var verified = settings
@@ -50,7 +50,9 @@ public struct SlackAccount: Sendable, Equatable {
 
     func checkUser(_ identity: Identity, api: SlackAPI) async throws -> String {
         let user = try token(.user)
-        guard try await api.authTest(user).teamId == identity.team else { throw SlackError.identityMismatch }
+        let auth = try await api.authTest(user)
+        guard auth.teamId == identity.team, let expected = identity.verified.appId, !expected.isEmpty,
+              try auth.applicationID() == expected else { throw SlackError.identityMismatch }
         return user
     }
 
@@ -100,5 +102,12 @@ public struct SlackAccount: Sendable, Equatable {
         current.profiles[index].slack = identity.verified
         if saved != identity.verified { try store.save(current) }
         else { try store.validate(current) }
+    }
+}
+
+private extension SlackIdentity {
+    func applicationID() throws -> String? {
+        if let apiAppId, let appId, apiAppId != appId { throw SlackError.identityMismatch }
+        return apiAppId ?? appId
     }
 }

@@ -4,6 +4,11 @@ import XCTest
 actor SlackFixture: SlackTransport {
     private(set) var posts: [[String: String]] = []
     private(set) var historyReads = 0
+    private var responses: [String: String] = [:]
+
+    func respond(to token: String, with body: String) {
+        responses["Bearer " + token] = body
+    }
 
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let url = try XCTUnwrap(request.url)
@@ -12,7 +17,22 @@ actor SlackFixture: SlackTransport {
         let body: String
         switch url.lastPathComponent {
         case "auth.test":
-            body = #"{"ok":true,"team":"Home","team_id":"T1","user_id":"U0","api_app_id":"A1","user":"Helper"}"#
+            let header = try XCTUnwrap(request.value(forHTTPHeaderField: "Authorization"))
+            if let response = responses[header] {
+                body = response
+            } else {
+                switch header {
+                case "Bearer xoxb-private":
+                    body = #"{"ok":true,"team":"Home","team_id":"T1","user_id":"U0","api_app_id":"A1","user":"Helper"}"#
+                case "Bearer xapp-private":
+                    body = #"{"ok":true,"api_app_id":"A1"}"#
+                case "Bearer xoxp-private":
+                    body = #"{"ok":true,"team_id":"T1","user_id":"UOWNER","app_id":"A1"}"#
+                default: body = #"{"ok":false,"error":"invalid_auth"}"#
+                }
+            }
+        case "apps.connections.open":
+            body = #"{"ok":true,"url":"ws://127.0.0.1:0/socket?ticket=unverified"}"#
         case "users.info":
             let guest = value("user") == "U2"
             body = #"{"ok":true,"user":{"name":"Sam","is_restricted":\#(guest)}}"#

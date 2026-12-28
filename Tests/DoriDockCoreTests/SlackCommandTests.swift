@@ -2,7 +2,7 @@ import XCTest
 @testable import DoriDockCore
 
 extension SlackServiceTests {
-    private func command(_ args: [String]) async -> CLIResult {
+    func command(_ args: [String]) async -> CLIResult {
         await DockCLI(paths: paths).execute(["slack"] + args + ["--dori", "a"], api: api)
     }
 
