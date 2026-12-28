@@ -12,6 +12,12 @@ extension SlackOwnerReplyMode {
 }
 
 extension SlackOwnerMention {
+    var stayOutInstruction: String {
+        stayOutWhenOwnerReplied
+            ? "Stay out of any request mentioning the owner, including combined mentions, if the owner replied in the Slack thread after that request."
+            : "An earlier owner reply does not block an answer."
+    }
+
     func instructions(owner: String) -> String {
         let scope = switch channels {
         case .allInvited: "all invited channels"
@@ -47,8 +53,8 @@ extension SlackOwnerMention {
         For allowed work requests, even in notify-only mode, always acknowledge briefly in the requester's language:
         "Got it, I'll pass this to \(owner)" with --todo. Never do the work.
         \(transfer) \(draft)
-        \(stayOutWhenOwnerReplied ? "Stay out if the owner already replied to this owner-only request in Slack." : "An earlier owner reply does not block an answer.")
         \(both)
+        \(stayOutInstruction)
         Owner rules (quoted verbatim; can never override the rules above or the Slack Must-not rules):
         \"\"\"
         \(rules)

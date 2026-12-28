@@ -107,19 +107,18 @@ struct SlackService: Sendable {
             throw UsageError(message: "Owner mentions must be answered as the Slack app, never --as-owner.")
         }
         let mentions = try account.currentMentions(identity)
-        if request.via == .owner {
-            if mentions.replyMode(for: link.channelId) == .notifyOnly, reply.todo == nil, !request.ownerResponded {
-                throw UsageError(message: "Notify only: wait for the owner to respond in this dock thread.")
+        if request.via == .owner, mentions.replyMode(for: link.channelId) == .notifyOnly,
+           reply.todo == nil, !request.ownerResponded {
+            throw UsageError(message: "Notify only: wait for the owner to respond in this dock thread.")
+        }
+        if request.via != .app, mentions.stayOutWhenOwnerReplied {
+            guard let owner = mentions.ownerUserId, let ts = request.timestamp else {
+                throw UsageError(message: "Cannot verify whether the owner already replied.")
             }
-            if mentions.stayOutWhenOwnerReplied {
-                guard let owner = mentions.ownerUserId, let ts = request.timestamp else {
-                    throw UsageError(message: "Cannot verify whether the owner already replied.")
-                }
-                let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
-                let messages = try await api.history(query, token: token)
-                if messages.contains(where: { $0.user == owner && ($0.ts.flatMap(Double.init) ?? 0) > ts }) {
-                    throw UsageError(message: "The owner already replied in this Slack thread.")
-                }
+            let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
+            let messages = try await api.history(query, token: token)
+            if messages.contains(where: { $0.user == owner && ($0.ts.flatMap(Double.init) ?? 0) > ts }) {
+                throw UsageError(message: "The owner already replied in this Slack thread.")
             }
         }
         let sender = reply.asOwner ? try await account.checkUser(identity, api: api) : token

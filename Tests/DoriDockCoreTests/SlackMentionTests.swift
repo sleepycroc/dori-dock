@@ -80,6 +80,37 @@ extension SlackServiceTests {
         XCTAssertEqual(posts, [["channel": "C1", "thread_ts": "10.1", "text": "Answer"]])
     }
 
+    func testCombinedMentionStaysOutOnlyForLaterOwnerReplyWhenEnabled() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await linkedService()
+        try await app.ingest(question("<@U0> <@U3> status?", ts: "12.0"))
+        let store = app.threads.store
+        let id = try XCTUnwrap(store.threads().first?.id)
+        let args = ["reply", "--thread", id, "--text", "Answer"]
+        await transport.setReplies([
+            #"{"type":"message","user":"U3","text":"Answered","ts":"13.0","thread_ts":"10.1"}"#,
+        ])
+        let denied = await command(args)
+        XCTAssertEqual(denied.exitCode, 64)
+        let posts = await transport.posts
+        XCTAssertTrue(posts.isEmpty)
+        XCTAssertEqual(try store.messages(threadId: id).map(\.role), [.requester])
+
+        var config = try settings.load()
+        config.profiles[0].slack?.ownerMention.stayOutWhenOwnerReplied = false
+        try settings.save(config)
+        let disabled = await command(args)
+        XCTAssertEqual(disabled.exitCode, 0, disabled.stderr)
+
+        config.profiles[0].slack?.ownerMention.stayOutWhenOwnerReplied = true
+        try settings.save(config)
+        try await app.ingest(question("<@U0> <@U3> update?", ts: "14.0"))
+        let earlier = await command(args)
+        XCTAssertEqual(earlier.exitCode, 0, earlier.stderr)
+        let accepted = await transport.posts
+        XCTAssertEqual(accepted.count, 2)
+    }
+
     func testCombinedEventsProduceOneRequestAndOnlyAppCanAnswer() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let app = try await linkedService()

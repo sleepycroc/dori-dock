@@ -109,6 +109,6 @@ extension SlackSettings {
         Via: \(request.via.rawValue)
         Mention: \(request.mention?.rawValue ?? "none")
         Effective owner reply mode: \(mode.rawValue). \(action)
-        """
+        """ + (request.via == .app ? "" : "\n" + ownerMention.stayOutInstruction)
     }
 }
