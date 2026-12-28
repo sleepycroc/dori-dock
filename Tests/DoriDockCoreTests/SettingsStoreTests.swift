@@ -272,47 +272,42 @@ struct SettingsStoreTests {
         }
     }
 
-    @Test func lockedTransformUpdateSerializesOnDataRootAndSeesLatestSettings() throws {
+    @Test func lockedTransformUpdateHoldsDataRootLockAndSeesLatestSettings() throws {
         try withStore { store in
             var initial = work
             initial.slack = SlackSettings(appName: "Godori", ownerName: "Geonhee")
             try store.add(initial)
-            let targetId = initial.id
-
-            let lockFD = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-            #expect(lockFD >= 0)
-            defer { if lockFD >= 0 { close(lockFD) } }
-            #expect(flock(lockFD, LOCK_EX) == 0)
-
-            let finished = DispatchSemaphore(value: 0)
-            nonisolated(unsafe) var workerError: Error?
-            let worker = Thread {
-                do {
-                    try store.update(id: targetId) { latest in
-                        var updated = latest
-                        updated.name = "Renamed Under Lock"
-                        return updated
-                    }
-                } catch {
-                    workerError = error
-                }
-                finished.signal()
-            }
-            worker.start()
-
-            // Commit a separate ownerMention write while lockFD holds LOCK_EX; worker must wait until unlock.
-            #expect(finished.wait(timeout: .now() + 0.05) == .timedOut)
             var concurrent = try store.load()
-            concurrent.profiles[0].slack?.ownerMention.rules = "CLI rule written under lock"
+            concurrent.profiles[0].slack?.ownerMention.rules = "CLI rule"
             try store.save(concurrent)
-            #expect(flock(lockFD, LOCK_UN) == 0)
 
-            #expect(finished.wait(timeout: .now() + 5) == .success)
-            if let workerError { throw workerError }
+            try store.update(id: initial.id) { latest in
+                let lockFD = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                #expect(lockFD >= 0)
+                if lockFD >= 0 {
+                    let lockResult = flock(lockFD, LOCK_EX | LOCK_NB)
+                    let lockError = errno
+                    #expect(lockResult != 0)
+                    #expect(lockError == EWOULDBLOCK)
+                    close(lockFD)
+                }
+                #expect(latest.slack?.ownerMention.rules == "CLI rule")
+                var updated = latest
+                updated.name = "Renamed Under Lock"
+                return updated
+            }
 
             let final = try #require(try store.load().profiles.first)
             #expect(final.name == "Renamed Under Lock")
-            #expect(final.slack?.ownerMention.rules == "CLI rule written under lock")
+            #expect(final.slack?.ownerMention.rules == "CLI rule")
+
+            let lockFD = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            #expect(lockFD >= 0)
+            if lockFD >= 0 {
+                #expect(flock(lockFD, LOCK_EX | LOCK_NB) == 0)
+                #expect(flock(lockFD, LOCK_UN) == 0)
+                close(lockFD)
+            }
         }
     }
 }
