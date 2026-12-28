@@ -1,6 +1,14 @@
 import Foundation
 
 extension SlackSettings {
+    private static let reservedBotUsernames: Set<String> = [
+        "archive", "archived", "archives", "all", "channel", "channels", "create", "delete",
+        "deleted-channel", "edit", "everyone", "general", "group", "groups", "here", "ja", "me",
+        "ms", "slack", "slackbot", "today", "you", "aqui", "canais", "canal", "eu", "geral",
+        "grupo", "meu", "todos", "chaine", "groupe", "ici", "moi", "tous", "alle", "allgemein",
+        "hier", "gruppe", "mir", "tutti", "canale", "gruppo", "qui", "tu", "mi",
+    ]
+
     // Slack derives the bot username from display_name, not the app's display name.
     private var botUsername: String {
         let initials = ["g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h"]
@@ -9,7 +17,7 @@ extension SlackSettings {
         let finals = ["", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l",
                       "p", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t"]
         var romanized = ""
-        for scalar in appName.unicodeScalars {
+        for scalar in appName.precomposedStringWithCanonicalMapping.unicodeScalars {
             if (0xAC00...0xD7A3).contains(scalar.value) {
                 let index = Int(scalar.value) - 0xAC00
                 romanized += initials[index / 588] + medials[index % 588 / 28] + finals[index % 28]
@@ -24,7 +32,8 @@ extension SlackSettings {
             .replacingOccurrences(of: "[^a-z0-9_.-]+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: separators)
         let username = String(normalized.prefix(21)).trimmingCharacters(in: separators)
-        return username.isEmpty ? "dori-bot" : username
+        if username.isEmpty { return "dori-bot" }
+        return Self.reservedBotUsernames.contains(username) ? username + "-bot" : username
     }
 
     public func manifest() throws -> String {

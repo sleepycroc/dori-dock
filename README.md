@@ -96,7 +96,8 @@ authorize work. Refresh the lead's instructions after attaching Slack.
 1. Attach Slack to a profile in Settings and choose the app name, owner name and sharing rules.
 2. Run `dori-dock slack manifest --dori ID` and create a Slack app from that JSON in the intended workspace.
    The manifest keeps the app name as typed and derives an ASCII username for the bot (고도리 becomes `godori`,
-   or `dori-bot` if nothing usable remains); you can rename the bot later in the Slack app settings.
+   or `dori-bot` if nothing usable remains). Slack reserved names get a `-bot` suffix.
+   You can rename the bot later in the Slack app settings.
    Socket Mode is enabled. Generate an **app-level token** with `connections:write` separately in Basic Information.
 3. Have the workspace administrator install the app. Store its bot token and the app-level token in Settings
    or pipe each from a secret manager into `dori-dock slack token --dori ID --kind bot` or `--kind app`.

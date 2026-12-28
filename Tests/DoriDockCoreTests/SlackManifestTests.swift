@@ -23,6 +23,18 @@ final class SlackManifestTests: XCTestCase {
         XCTAssertEqual(try botName(for: "한글"), "hangeul")
     }
 
+    func testRomanizesDecomposedHangul() throws {
+        let decomposed = "\u{1100}\u{1169}\u{1103}\u{1169}\u{1105}\u{1175}"
+        XCTAssertEqual(try botName(for: decomposed), "godori")
+    }
+
+    func testSuffixesReservedNamesAfterNormalization() throws {
+        XCTAssertEqual(try botName(for: "Sláckbót"), "slackbot-bot")
+        XCTAssertEqual(try botName(for: "Ｅｖｅｒｙｏｎｅ"), "everyone-bot")
+        XCTAssertEqual(try botName(for: "자"), "ja-bot")
+        XCTAssertEqual(try botName(for: "Here"), "here-bot")
+    }
+
     func testNormalizesMixedNamesAndDiacritics() throws {
         XCTAssertEqual(try botName(for: "고도리 Bot 2"), "godori-bot-2")
         XCTAssertEqual(try botName(for: "Café Dori"), "cafe-dori")
