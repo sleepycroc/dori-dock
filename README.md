@@ -5,7 +5,7 @@ A small floating panel stays on screen for quick requests, and a main window kee
 
 > dori-dock is an unofficial, independent macOS client for Dori. It is not affiliated with or endorsed by Sisyphus Labs. "Dori" is a trademark of its respective owner.
 
-dori-dock is a dedicated Dori client that contains no Dori code. You install Dori yourself through its official install path, and dori-dock never modifies Dori's code, settings or official steps. It talks to Dori only through files and the `dori-dock` command. Its guidance to the lead only adds to the official dori-mode rules and never contradicts them.
+dori-dock is a dedicated Dori client that contains no Dori code. You install Dori yourself through its official install path. dori-dock never modifies Dori's code or official steps, and the only change it makes to Dori's config is the two hooks you choose to install. It talks to Dori only through files and the `dori-dock` command. Its guidance to the lead only adds to the official dori-mode rules and never contradicts them.
 
 ## How it works
 
