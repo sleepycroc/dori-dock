@@ -106,10 +106,12 @@ extension ThreadStore {
                     .text(link.permalink), .date(link.createdAt),
                 ])
             }
-            let message = DockMessage(
+            var message = DockMessage(
                 id: "slack:\(link.channelId):\(request.ts)", threadId: existing?.threadId ?? link.threadId,
                 role: .requester, text: request.text, source: .slack, createdAt: link.createdAt
             )
+            message.slackAuthor = .init(userId: SlackContent.redacted(link.requesterId),
+                                        userName: SlackContent.redacted(link.requesterName))
             try db.saveSlackMessage(message, status: .working)
             try deliver(message)
             return true
@@ -132,9 +134,11 @@ extension ThreadStore {
 private extension SQLite {
     func saveSlackMessage(_ message: DockMessage, status: ThreadStatus) throws {
         _ = try change("""
-            INSERT INTO messages(id, thread_id, role, text, source, created_at, evidence) VALUES (?,?,?,?,'slack',?,'[]')
+            INSERT INTO messages(id, thread_id, role, text, source, created_at, evidence, slack_user_id, slack_user_name)
+            VALUES (?,?,?,?,'slack',?,'[]',?,?)
             """, [.text(message.id), .text(message.threadId), .text(message.role.rawValue),
-                  .text(message.text), .date(message.createdAt)])
+                  .text(message.text), .date(message.createdAt),
+                  .text(message.slackAuthor?.userId), .text(message.slackAuthor?.userName)])
         _ = try change("UPDATE threads SET status = ?, finished_at = NULL WHERE id = ?",
                        [.text(status.rawValue), .text(message.threadId)])
     }

@@ -389,6 +389,30 @@ struct SlackConversationTests {
         #expect(openedURLs.count == 1)
     }
 
+    @Test func requesterRowsShowEachSlackAuthorInOneThread() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~")
+        let store = try ThreadStore(profileId: profile.id, paths: paths)
+        for (index, name) in ["Sam", "Taylor"].enumerated() {
+            let link = SlackThread(threadId: "t\(index)", teamId: "T1", channelId: "C1", channelName: "dev",
+                                   threadTs: "10.1", requesterId: "U\(index + 1)", requesterName: name,
+                                   permalink: "", createdAt: Date(timeIntervalSinceReferenceDate: Double(index)))
+            try store.recordSlackRequest(.init(link: link, ts: "10.\(index + 1)", text: "Question \(index)")) { _ in }
+        }
+        let thread = try #require(try store.slackThread(threadId: "t0"))
+        var openedURLs: [URL] = []
+        let names = try store.messages(threadId: thread.threadId).map { message in
+            let hosted = render(MessageRow(profile: profile, message: message, compact: false,
+                                           requesterName: thread.requesterName, openURL: { openedURLs.append($0) }))
+            defer { close(hosted) }
+            #expect(textFields(in: hosted.view).map(\.stringValue).contains(message.text))
+            return hosted.view.rootView.resolvedRequesterName
+        }
+        #expect(names == ["Sam", "Taylor"])
+        #expect(openedURLs.isEmpty)
+    }
+
     @Test func requesterMessagesRenderDistinctFromOwnerAndDoNotResolveLocalFilesOrLinks() throws {
         let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~",
                                   slack: SlackSettings(appName: "Godori", ownerName: "Geonhee"))

@@ -309,7 +309,8 @@ struct MessageRow: View, Equatable {
     }
 
     var resolvedRequesterName: String {
-        if let name = requesterName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        let author = message.slackAuthor?.userName ?? requesterName
+        if let name = author?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
         }
         return "Slack requester"

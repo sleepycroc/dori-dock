@@ -3,6 +3,52 @@ import XCTest
 @testable import DoriDockCore
 
 final class SlackMigrationTests: XCTestCase {
+    func testSlackRequestsKeepTheirOwnAuthorsAfterReopen() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        do {
+            let store = try ThreadStore(profileId: "a", paths: paths)
+            for (index, name) in ["Sam", "Taylor", "xoxb-secret"].enumerated() {
+                let link = SlackThread(threadId: "t\(index)", teamId: "T1", channelId: "C1", channelName: "dev",
+                                       threadTs: "10.1", requesterId: "U\(index + 1)", requesterName: name,
+                                       permalink: "", createdAt: Date(timeIntervalSinceReferenceDate: Double(index)))
+                try store.recordSlackRequest(.init(link: link, ts: "10.\(index + 1)", text: "Status?")) { _ in }
+            }
+        }
+        let reopened = try ThreadStore(profileId: "a", paths: paths)
+        let messages = try reopened.messages(threadId: "t0")
+        XCTAssertEqual(messages.map { $0.slackAuthor?.userId }, ["U1", "U2", "U3"])
+        XCTAssertEqual(messages.map { $0.slackAuthor?.userName }, ["Sam", "Taylor", "[redacted]"])
+        XCTAssertEqual(try reopened.slackThread(threadId: "t0")?.requesterName, "Sam")
+    }
+
+    func testV3SlackHistorySurvivesAuthorMigration() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try FileManager.default.createDirectory(at: paths.profileDirectory("a"), withIntermediateDirectories: true)
+        do {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(paths.storeFile("a").path, &db), SQLITE_OK)
+            defer { sqlite3_close_v2(db) }
+            let fixture = """
+                CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+                INSERT INTO schema_migrations VALUES (1),(2),(3);
+                CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence);
+                INSERT INTO messages VALUES ('m','t','requester','Keep this',NULL,'slack',1,NULL,'[]');
+                CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY,team_id,channel_id,channel_name,thread_ts,
+                                           requester_id,requester_name,permalink,created_at);
+                INSERT INTO slack_threads VALUES ('t','T1','C1','dev','10.1','U1','Sam','',1);
+                """
+            XCTAssertEqual(sqlite3_exec(db, fixture, nil, nil, nil), SQLITE_OK)
+        }
+        let store = try ThreadStore(profileId: "a", paths: paths)
+        let messages = try store.messages(threadId: "t")
+        XCTAssertEqual(messages.map(\.text), ["Keep this"])
+        XCTAssertNil(messages.first?.slackAuthor)
+        XCTAssertEqual(try store.slackThread(threadId: "t")?.requesterName, "Sam")
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["4"])
+    }
+
     func testV2HistorySurvivesAndNewSlackTablesAreWritable() throws {
         let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: paths.root) }
