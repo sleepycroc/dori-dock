@@ -56,23 +56,31 @@ public struct SlackAccount: Sendable, Equatable {
         return user
     }
 
+    func checkApp(_ identity: Identity, api: SlackAPI,
+                  listen: (@Sendable (URLSessionWebSocketTask) async throws -> Void)? = nil) async throws {
+        let app = try token(.app)
+        guard let expected = identity.verified.appId, !expected.isEmpty else { throw SlackError.identityMismatch }
+        do {
+            let auth = try await api.authTest(app)
+            if let team = auth.teamId, team != identity.team { throw SlackError.identityMismatch }
+            if let id = try auth.applicationID() {
+                guard id == expected else { throw SlackError.identityMismatch }
+                if listen == nil { return }
+            }
+        } catch SlackError.api("not_allowed_token_type"), SlackError.api("invalid_auth") {
+            // Some app-level tokens can only prove their identity in a Socket Mode hello.
+        }
+        let url = try await api.open(app)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard !items.contains(where: { $0.name == "app_id" && $0.value != expected }) else {
+            throw SlackError.identityMismatch
+        }
+        try await SocketModeClient.connect(url: url, appId: expected, listen: listen)
+    }
+
     public func status(api: SlackAPI = SlackAPI()) async throws -> String {
         let identity = try await identity(api: api)
-        if let app = tokens["app"] {
-            do {
-                let auth = try await api.authTest(app)
-                if let team = auth.teamId, team != identity.team { throw SlackError.identityMismatch }
-                if let id = auth.apiAppId ?? auth.appId, id != identity.verified.appId {
-                    throw SlackError.identityMismatch
-                }
-            } catch SlackError.api("not_allowed_token_type"), SlackError.api("invalid_auth") {
-                // App-level tokens may only authorize Socket Mode, not workspace methods.
-                let url = try await api.open(app)
-                let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                    .first { $0.name == "app_id" }?.value
-                if let id, id != identity.verified.appId { throw SlackError.identityMismatch }
-            }
-        }
+        if tokens["app"] != nil { try await checkApp(identity, api: api) }
         if tokens["user"] != nil { _ = try await checkUser(identity, api: api) }
         try bind(identity)
         var report = """

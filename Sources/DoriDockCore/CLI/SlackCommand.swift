@@ -65,7 +65,9 @@ struct SlackCommand {
         }
         func account() throws -> SlackAccount { try SlackAccount(profile: profile, paths: paths) }
         func service() async throws -> SlackService {
-            try await SlackService(account: account(), api: api, omo: omo)
+            let service = try await SlackService(account: account(), api: api, omo: omo)
+            try service.account.bind(service.identity)
+            return service
         }
         switch action {
         case .token(let kind, let remove):

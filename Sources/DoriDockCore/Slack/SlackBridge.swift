@@ -19,10 +19,12 @@ public struct SlackBridge: Sendable {
             await status(.connecting)
             let started = ContinuousClock.now
             do {
-                let app = try account.token(.app)
                 let service = try await SlackService(account: account, api: api)
-                let client = SocketModeClient(service: service)
-                try await client.run(url: api.open(app), status: status)
+                try await account.checkApp(service.identity, api: api) { socket in
+                    try account.bind(service.identity)
+                    await status(.connected)
+                    try await SocketModeClient(service: service).run(socket)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 await status(.error(SlackError.report(error)))
@@ -52,10 +54,11 @@ struct SocketEnvelope: Decodable {
     }
 }
 
-private struct SocketModeClient {
+struct SocketModeClient {
     let service: SlackService
 
-    func run(url: URL, status: @escaping @Sendable (SlackStatus) async -> Void) async throws {
+    static func connect(url: URL, appId: String,
+                        listen: (@Sendable (URLSessionWebSocketTask) async throws -> Void)?) async throws {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         let socket = session.webSocketTask(with: url)
@@ -64,43 +67,44 @@ private struct SocketModeClient {
             defer { socket.cancel(with: .goingAway, reason: nil) }
             let hello = try await receive(socket)
             guard hello.type == "hello" else { throw SlackError.invalidResponse }
-            if let app = hello.connectionInfo?.appId, app != service.identity.verified.appId {
-                throw SlackError.identityMismatch
-            }
-            await status(.connected)
-            // Keep reading and acknowledging while history, users.info or omo is slow.
-            let (events, queue) = AsyncStream<SlackEvent>.makeStream(bufferingPolicy: .bufferingOldest(512))
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    defer { queue.finish() }
-                    while !Task.isCancelled {
-                        let envelope = try await receive(socket)
-                        if envelope.type == "disconnect" { break }
-                        if let event = envelope.event(for: service.identity) {
-                            guard case .enqueued = queue.yield(event) else { throw SlackError.connection }
-                        }
-                        if let id = envelope.envelopeId {
-                            let data = try JSONEncoder().encode(["envelope_id": id])
-                            try await socket.send(.string(String(decoding: data, as: UTF8.self)))
-                        }
-                    }
-                }
-                group.addTask {
-                    defer { socket.cancel(with: .goingAway, reason: nil) }
-                    try await service.catchUp()
-                    for await event in events {
-                        try Task.checkCancellation()
-                        try await service.ingest(event)
-                    }
-                }
-                while try await group.next() != nil {}
-            }
+            guard hello.connectionInfo?.appId == appId else { throw SlackError.identityMismatch }
+            try await listen?(socket)
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)
         }
     }
 
-    private func receive(_ socket: URLSessionWebSocketTask) async throws -> SocketEnvelope {
+    func run(_ socket: URLSessionWebSocketTask) async throws {
+        // Keep reading and acknowledging while history, users.info or omo is slow.
+        let (events, queue) = AsyncStream<SlackEvent>.makeStream(bufferingPolicy: .bufferingOldest(512))
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                defer { queue.finish() }
+                while !Task.isCancelled {
+                    let envelope = try await Self.receive(socket)
+                    if envelope.type == "disconnect" { break }
+                    if let event = envelope.event(for: service.identity) {
+                        guard case .enqueued = queue.yield(event) else { throw SlackError.connection }
+                    }
+                    if let id = envelope.envelopeId {
+                        let data = try JSONEncoder().encode(["envelope_id": id])
+                        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+                    }
+                }
+            }
+            group.addTask {
+                defer { socket.cancel(with: .goingAway, reason: nil) }
+                try await service.catchUp()
+                for await event in events {
+                    try Task.checkCancellation()
+                    try await service.ingest(event)
+                }
+            }
+            while try await group.next() != nil {}
+        }
+    }
+
+    private static func receive(_ socket: URLSessionWebSocketTask) async throws -> SocketEnvelope {
         let data: Data
         switch try await socket.receive() {
         case .data(let bytes): data = bytes

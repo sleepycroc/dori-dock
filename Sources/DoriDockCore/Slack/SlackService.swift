@@ -14,7 +14,6 @@ struct SlackService: Sendable {
         self.api = api
         token = try account.token(.bot)
         identity = try await account.identity(api: api)
-        try account.bind(identity)
         threads = try ThreadService(profile: account.profile, paths: account.paths, omo: omo)
     }
 
