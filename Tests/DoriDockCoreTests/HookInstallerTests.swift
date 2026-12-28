@@ -57,6 +57,20 @@ struct HookInstallerTests {
         #expect(lines.contains { $0.contains("skill=<name>") && $0.contains("--thread dock:<threadId>") })
     }
 
+    @Test(arguments: [LeadDelivery.inboundFile, .omoThread(thread: "lead")])
+    func instructionsDescribeWorkingMethod(delivery: LeadDelivery) {
+        var profile = self.profile
+        profile.delivery = delivery
+        let lines = LeadInstructions.generate(profile: profile, cliPath: cli).components(separatedBy: "\n")
+        #expect(lines.contains("Working method"))
+        #expect(lines.contains(
+            "After every restart or context compaction, run dori boot, then re-read the dori-mode SKILL.md before acting."
+        ))
+        #expect(lines.contains(
+            "Run at most one helper per thread at a time. Helpers only look things up and reply."
+        ))
+    }
+
     @Test func monitorAndCommandsQuoteTheCLIPath() {
         let instructions = LeadInstructions.generate(profile: profile, cliPath: "/tmp/owner's dock/dori-dock")
         let commands = instructions.components(separatedBy: "\n")
