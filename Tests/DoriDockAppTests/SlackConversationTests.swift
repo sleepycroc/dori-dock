@@ -49,6 +49,158 @@ struct SlackConversationTests {
         }
     }
 
+    private func scrollViews(in view: NSView) -> [NSScrollView] {
+        descendants(of: view).compactMap { candidate in
+            guard let scroll = candidate as? NSScrollView, !scroll.isHiddenOrHasHiddenAncestor else { return nil }
+            return scroll
+        }
+    }
+
+    private func settleLayout<V>(_ hosted: Hosted<V>, passes: Int = 10) {
+        for _ in 0..<passes {
+            hosted.view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(mode: .default, before: Date())
+            hosted.view.layoutSubtreeIfNeeded()
+        }
+    }
+
+    @Test func slackCardStaysBoundedWithManyTodosSoHistoryAndOpenTodoStayVisible() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+
+        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~",
+                                  slack: SlackSettings(appName: "Godori", ownerName: "Geonhee"))
+        try SettingsStore(paths: paths, locations: ProfileLocations())
+            .save(DockSettings(profiles: [profile], selectedProfileId: profile.id))
+
+        let store = try ThreadStore(profileId: profile.id, paths: paths)
+        let now = Date(timeIntervalSinceReferenceDate: 6_000)
+        let link = SlackThread(threadId: "slack-many", teamId: "T1", channelId: "C1", channelName: "deployments",
+                               threadTs: "20.1", requesterId: "U1", requesterName: "Sam",
+                               permalink: "https://example.slack.com/archives/C1/p20", createdAt: now)
+        try store.recordSlackRequest(.init(link: link, ts: "20.1", text: "Can we roll out all services?")) { _ in }
+
+        for index in 1...20 {
+            try store.recordSlackReply(
+                DockMessage(
+                    id: "reply-\(index)",
+                    threadId: link.threadId,
+                    role: .dori,
+                    text: "Queued release step \(index) with details for the deployment checklist.",
+                    source: .slack,
+                    createdAt: now.addingTimeInterval(TimeInterval(index))
+                ),
+                todo: "Deploy release \(index)"
+            )
+        }
+
+        let initialTodos = try store.slackTodos(threadId: link.threadId)
+        #expect(initialTodos.count == 20)
+        for todo in initialTodos.prefix(19) {
+            try store.completeSlackTodo(threadId: link.threadId, todoId: todo.id)
+        }
+
+        let model = AppModel(paths: paths, runsPeriodicSync: false)
+        model.selectThread(link.threadId)
+        #expect(model.selectedSlackTodos.count == 20)
+        #expect(model.slackOpenTodoCounts[link.threadId] == 1)
+
+        var openedURLs: [URL] = []
+        let recordURL: (URL) -> Void = { openedURLs.append($0) }
+
+        for (compact, size, minHistoryHeight) in [
+            (false, CGSize(width: 720, height: 446), CGFloat(140)),
+            (true, CGSize(width: 380, height: 393), CGFloat(110)),
+        ] {
+            let hosted = render(
+                ConversationView(
+                    profile: profile,
+                    messages: model.messages,
+                    compact: compact,
+                    slackThread: model.selectedSlackThread,
+                    slackTodos: model.selectedSlackTodos,
+                    onCompleteTodo: { model.completeSlackTodo($0, threadId: link.threadId) },
+                    openURL: recordURL
+                )
+                .environment(model)
+                .environment(ReplySpeaker()),
+                width: size.width,
+                height: size.height
+            )
+            defer { close(hosted) }
+            settleLayout(hosted)
+
+            let hostBounds = hosted.view.bounds
+            let scrolls = scrollViews(in: hosted.view)
+            let historyScroll = try #require(scrolls.max {
+                $0.convert($0.bounds, to: hosted.view).height < $1.convert($1.bounds, to: hosted.view).height
+            })
+            let historyFrame = historyScroll.convert(historyScroll.bounds, to: hosted.view)
+            #expect(historyFrame.height >= minHistoryHeight)
+            #expect(hostBounds.contains(historyFrame.insetBy(dx: 0.5, dy: 0.5)))
+
+            let enabledCheckboxes = buttons(in: hosted.view).filter { button in
+                button.isEnabled && button.state == .off && (button.cell as? NSButtonCell)?.showsStateBy.contains(.contentsCellMask) == true
+            }
+            let openCheckbox = try #require(enabledCheckboxes.first)
+            let checkboxFrame = openCheckbox.convert(openCheckbox.bounds, to: hosted.view)
+            #expect(checkboxFrame.width > 0 && checkboxFrame.height > 0)
+            #expect(hostBounds.contains(checkboxFrame.insetBy(dx: 0.5, dy: 0.5)))
+            #expect(checkboxFrame.maxY <= historyFrame.minY)
+
+            // Also verify when all 20 to-dos are open simultaneously: history stays bounded and open items scroll inside the card.
+            let allOpenTodos = model.selectedSlackTodos.map {
+                SlackTodo(id: $0.id, threadId: $0.threadId, text: $0.text, status: .open, createdAt: $0.createdAt, doneAt: nil)
+            }
+            let allOpenHosted = render(
+                ConversationView(
+                    profile: profile,
+                    messages: model.messages,
+                    compact: compact,
+                    slackThread: model.selectedSlackThread,
+                    slackTodos: allOpenTodos,
+                    onCompleteTodo: { _ in },
+                    openURL: recordURL
+                )
+                .environment(model)
+                .environment(ReplySpeaker()),
+                width: size.width,
+                height: size.height
+            )
+            defer { close(allOpenHosted) }
+            settleLayout(allOpenHosted)
+
+            let allOpenScrolls = scrollViews(in: allOpenHosted.view)
+            let allOpenHistory = try #require(allOpenScrolls.max {
+                $0.convert($0.bounds, to: allOpenHosted.view).height < $1.convert($1.bounds, to: allOpenHosted.view).height
+            })
+            let allOpenHistoryFrame = allOpenHistory.convert(allOpenHistory.bounds, to: allOpenHosted.view)
+            #expect(allOpenHistoryFrame.height >= minHistoryHeight)
+            #expect(allOpenHosted.view.bounds.contains(allOpenHistoryFrame.insetBy(dx: 0.5, dy: 0.5)))
+
+            let allOpenCheckboxes = buttons(in: allOpenHosted.view).filter { button in
+                button.isEnabled && button.state == .off && (button.cell as? NSButtonCell)?.showsStateBy.contains(.contentsCellMask) == true
+            }
+            #expect(allOpenCheckboxes.count == 20)
+            let firstOpenCheckbox = try #require(allOpenCheckboxes.min {
+                $0.convert($0.bounds, to: allOpenHosted.view).minY < $1.convert($1.bounds, to: allOpenHosted.view).minY
+            })
+            let firstOpenFrame = firstOpenCheckbox.convert(firstOpenCheckbox.bounds, to: allOpenHosted.view)
+            #expect(allOpenHosted.view.bounds.contains(firstOpenFrame.insetBy(dx: 0.5, dy: 0.5)))
+
+            // Confirm the 20th open checkbox lives inside a scrollable to-do region inside the card.
+            let todoScroll = try #require(allOpenScrolls.first { scroll in
+                scroll !== allOpenHistory && allOpenCheckboxes.allSatisfy { $0.isDescendant(of: scroll) }
+            })
+            let todoScrollFrame = todoScroll.convert(todoScroll.bounds, to: allOpenHosted.view)
+            #expect(allOpenHosted.view.bounds.contains(todoScrollFrame.insetBy(dx: 0.5, dy: 0.5)))
+            if let doc = todoScroll.documentView {
+                #expect(doc.bounds.height > todoScroll.contentView.bounds.height)
+            }
+        }
+        #expect(openedURLs.isEmpty)
+    }
+
     @Test func sidebarSeparatesSlackSectionAboveInProgressAndMatchesRequesterOrChannel() {
         let now = Date(timeIntervalSinceReferenceDate: 1_000)
         let slackActive = DockThread(id: "s1", title: "Release inquiry", status: .working,
@@ -220,7 +372,18 @@ struct SlackConversationTests {
             width: 560, height: 220
         )
         defer { close(updatedCard) }
-        let doneCheckbox = try #require(buttons(in: updatedCard.view).last)
+        settleLayout(updatedCard)
+        let collapsedButtons = buttons(in: updatedCard.view)
+        // Only "Open in Slack" (top) and the "1 done" disclosure button (below) are rendered while collapsed.
+        #expect(collapsedButtons.count == 2)
+        let disclosureButton = try #require(collapsedButtons.max {
+            $0.convert($0.bounds, to: updatedCard.view).minY < $1.convert($1.bounds, to: updatedCard.view).minY
+        })
+        disclosureButton.performClick(nil)
+        settleLayout(updatedCard)
+        let expandedButtons = buttons(in: updatedCard.view)
+        #expect(expandedButtons.count == 3)
+        let doneCheckbox = try #require(expandedButtons.first { !$0.isEnabled })
         #expect(doneCheckbox.state == .on)
         #expect(!doneCheckbox.isEnabled)
         #expect(openedURLs.count == 1)

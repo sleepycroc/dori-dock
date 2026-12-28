@@ -26,6 +26,7 @@ struct ConversationView: View {
                 Divider()
             }
             history
+                .frame(minHeight: compact ? 110 : 140)
         }
     }
 
@@ -67,6 +68,10 @@ struct SlackThreadCard: View {
     var onCompleteTodo: ((String) -> Void)? = nil
     var openURL: (URL) -> Void
 
+    @State private var showingDoneTodos = false
+    @State private var answersContentHeight: CGFloat = 0
+    @State private var todosContentHeight: CGFloat = 0
+
     var headerText: String {
         "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
     }
@@ -80,10 +85,28 @@ struct SlackThreadCard: View {
         return Array(answers.suffix(compact ? 1 : 3))
     }
 
+    var openTodos: [SlackTodo] {
+        todos.filter { $0.status == .open }
+    }
+
+    var doneTodos: [SlackTodo] {
+        todos.filter { $0.status == .done }
+    }
+
     var openTodoCount: Int {
-        todos.reduce(into: 0) { count, todo in
-            if todo.status == .open { count += 1 }
-        }
+        openTodos.count
+    }
+
+    var doneDisclosureTitle: String {
+        "\(doneTodos.count) done"
+    }
+
+    private var maxAnswersHeight: CGFloat {
+        compact ? 42 : 76
+    }
+
+    private var maxTodosHeight: CGFloat {
+        compact ? 88 : 112
     }
 
     func todoBinding(for todo: SlackTodo) -> Binding<Bool> {
@@ -123,13 +146,17 @@ struct SlackThreadCard: View {
                     Label(answerHeaderText, systemImage: "checkmark.bubble")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(displayedAnswers) { answer in
-                        Text(verbatim: answer.text)
-                            .font(compact ? .caption : .callout)
-                            .foregroundStyle(.primary)
-                            .lineLimit(compact ? 2 : 3)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    boundedScroll(contentHeight: $answersContentHeight, maxHeight: maxAnswersHeight) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(displayedAnswers) { answer in
+                                Text(verbatim: answer.text)
+                                    .font(compact ? .caption : .callout)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(compact ? 2 : 2)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 10)
@@ -146,18 +173,31 @@ struct SlackThreadCard: View {
                         if openTodoCount > 0 {
                             SlackTodoCountBadge(count: openTodoCount)
                         }
-                    }
-                    ForEach(todos) { todo in
-                        let isDone = todo.status == .done
-                        Toggle(isOn: todoBinding(for: todo)) {
-                            Text(verbatim: todo.text)
-                                .font(compact ? .caption : .callout)
-                                .strikethrough(isDone)
-                                .foregroundStyle(isDone ? .secondary : .primary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        Spacer(minLength: 4)
+                        if !doneTodos.isEmpty {
+                            Button {
+                                showingDoneTodos.toggle()
+                            } label: {
+                                Label(doneDisclosureTitle, systemImage: showingDoneTodos ? "chevron.down" : "chevron.right")
+                                    .font(.caption.weight(.medium).monospacedDigit())
+                            }
+                            .buttonStyle(.link)
+                            .foregroundStyle(.secondary)
                         }
-                        .toggleStyle(.checkbox)
-                        .disabled(isDone || onCompleteTodo == nil)
+                    }
+                    if !openTodos.isEmpty || showingDoneTodos {
+                        boundedScroll(contentHeight: $todosContentHeight, maxHeight: maxTodosHeight) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(openTodos) { todo in
+                                    todoRow(todo)
+                                }
+                                if showingDoneTodos {
+                                    ForEach(doneTodos) { todo in
+                                        todoRow(todo)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -170,6 +210,44 @@ struct SlackThreadCard: View {
         )
         .padding(.horizontal, compact ? 12 : 20)
         .padding(.vertical, compact ? 8 : 10)
+    }
+
+    private func todoRow(_ todo: SlackTodo) -> some View {
+        let isDone = todo.status == .done
+        return Toggle(isOn: todoBinding(for: todo)) {
+            Text(verbatim: todo.text)
+                .font(compact ? .caption : .callout)
+                .lineLimit(2)
+                .strikethrough(isDone)
+                .foregroundStyle(isDone ? .secondary : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.checkbox)
+        .disabled(isDone || onCompleteTodo == nil)
+    }
+
+    private func boundedScroll<Content: View>(
+        contentHeight: Binding<CGFloat>,
+        maxHeight: CGFloat,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let clampedHeight = contentHeight.wrappedValue > 0
+            ? min(contentHeight.wrappedValue, maxHeight)
+            : nil
+        return ScrollView {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    if abs(contentHeight.wrappedValue - height) > 0.5 {
+                        contentHeight.wrappedValue = height
+                    }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: clampedHeight)
+        .frame(maxHeight: maxHeight)
     }
 }
 
