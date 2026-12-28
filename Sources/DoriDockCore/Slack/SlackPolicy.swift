@@ -1,6 +1,32 @@
 import Foundation
 
 extension SlackSettings {
+    // Slack derives the bot username from display_name, not the app's display name.
+    private var botUsername: String {
+        let initials = ["g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h"]
+        let medials = ["a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo",
+                       "u", "wo", "we", "wi", "yu", "eu", "ui", "i"]
+        let finals = ["", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l",
+                      "p", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t"]
+        var romanized = ""
+        for scalar in appName.unicodeScalars {
+            if (0xAC00...0xD7A3).contains(scalar.value) {
+                let index = Int(scalar.value) - 0xAC00
+                romanized += initials[index / 588] + medials[index % 588 / 28] + finals[index % 28]
+            } else {
+                romanized.unicodeScalars.append(scalar)
+            }
+        }
+
+        let separators = CharacterSet(charactersIn: "-_.")
+        let normalized = romanized.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+            .lowercased()
+            .replacingOccurrences(of: "[^a-z0-9_.-]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: separators)
+        let username = String(normalized.prefix(21)).trimmingCharacters(in: separators)
+        return username.isEmpty ? "dori-bot" : username
+    }
+
     public func manifest() throws -> String {
         var scopes = ["bot": [
             "app_mentions:read", "channels:history", "channels:read", "chat:write", "groups:history",
@@ -10,7 +36,7 @@ extension SlackSettings {
         let manifest: [String: Any] = [
             "display_information": ["name": appName],
             "features": [
-                "bot_user": ["display_name": appName, "always_online": false],
+                "bot_user": ["display_name": botUsername, "always_online": false],
                 "app_home": ["messages_tab_enabled": true, "messages_tab_read_only_enabled": false],
             ],
             "oauth_config": ["scopes": scopes],
