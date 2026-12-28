@@ -13,7 +13,7 @@ private actor LaneSync {
 @MainActor
 @Observable
 final class AppModel {
-    private let paths: DockPaths
+    let paths: DockPaths
     private let locations: ProfileLocations
     private let runsPeriodicSync: Bool
     let settingsStore: SettingsStore
@@ -21,6 +21,7 @@ final class AppModel {
     var drafts = ConversationDrafts()
     private(set) var messages: [DockMessage] = []
     private(set) var slackThreads: [String: SlackThread] = [:]
+    private(set) var slackThreadRoutes: [String: SlackVia] = [:]
     private(set) var slackOpenTodoCounts: [String: Int] = [:]
     private(set) var selectedSlackTodos: [SlackTodo] = []
     private(set) var pillState: PillState?
@@ -112,6 +113,7 @@ final class AppModel {
         services = services.filter { profiles.contains($0.key) }
         messages = []
         slackThreads = [:]
+        slackThreadRoutes = [:]
         slackOpenTodoCounts = [:]
         selectedSlackTodos = []
         laneReadErrors = []
@@ -173,6 +175,8 @@ final class AppModel {
             if current != messages { messages = current }
             let links = Dictionary(uniqueKeysWithValues: try service.store.slackThreads().map { ($0.threadId, $0) })
             if links != slackThreads { slackThreads = links }
+            let routes = try service.store.slackThreadRoutes()
+            if routes != slackThreadRoutes { slackThreadRoutes = routes }
             var counts: [String: Int] = [:]
             var currentTodos: [SlackTodo] = []
             for threadId in links.keys {

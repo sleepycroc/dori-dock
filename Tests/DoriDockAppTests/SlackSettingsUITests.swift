@@ -4,8 +4,55 @@ import Foundation
 import Testing
 
 private actor MockSlackTransport: SlackTransport {
+    var missingGroupScope = false
+
+    func setMissingGroupScope(_ missing: Bool) {
+        missingGroupScope = missing
+    }
+
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
-        let body = switch request.value(forHTTPHeaderField: "Authorization") ?? "" {
+        let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        let path = request.url?.path ?? ""
+        if auth != "Bearer xoxb-valid" && auth != "Bearer xapp-valid" && auth != "Bearer xoxp-valid" {
+            return slackResponse(#"{"ok":false,"error":"invalid_auth"}"#, for: request)
+        }
+        if path.hasSuffix("/users.info") {
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let userId = query.first(where: { $0.name == "user" })?.value ?? ""
+            let body = switch userId {
+            case "UOWNER":
+                #"{"ok":true,"user":{"id":"UOWNER","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Geonhee Lee","profile":{"display_name":"Geonhee"}}}"#
+            case "UBOT":
+                #"{"ok":true,"user":{"id":"UBOT","team_id":"T01","deleted":false,"is_bot":true,"real_name":"Some Bot"}}"#
+            default:
+                #"{"ok":false,"error":"user_not_found"}"#
+            }
+            return slackResponse(body, for: request)
+        }
+        if path.hasSuffix("/users.conversations") {
+            let body = """
+            {"ok":true,"channels":[
+              {"id":"C01DEV","name":"dev","is_member":true,"is_im":false,"is_mpim":false},
+              {"id":"G02OPS","name":"ops-private","is_member":true,"is_im":false,"is_mpim":false},
+              {"id":"D03DM","is_member":true,"is_im":true,"is_mpim":false}
+            ]}
+            """
+            return slackResponse(body, for: request)
+        }
+        if path.hasSuffix("/usergroups.list") {
+            if missingGroupScope {
+                return slackResponse(#"{"ok":false,"error":"missing_scope"}"#, for: request)
+            }
+            let body = """
+            {"ok":true,"usergroups":[
+              {"id":"S01DEVS","name":"Developers","handle":"devs","users":["UOWNER","U02"]},
+              {"id":"S02PLATFORM","name":"Platform","handle":"platform","users":["UOWNER"]},
+              {"id":"S03SALES","name":"Sales","handle":"sales","users":["U99"]}
+            ]}
+            """
+            return slackResponse(body, for: request)
+        }
+        let body = switch auth {
         case "Bearer xoxb-valid":
             #"{"ok":true,"team":"Acme","team_id":"T01","user_id":"U01","api_app_id":"A01","user":"godori"}"#
         case "Bearer xapp-valid":
@@ -302,5 +349,253 @@ struct SlackSettingsUITests {
         #expect(form.slack?.allowWorkRequests == false)
         #expect(form.slack?.teamId == "T01")
         #expect(form.slack?.botUserId == "U01")
+    }
+
+    @Test func ownerMentionDefaultsStartOffAndUnlinked() {
+        var form = ProfileForm(DoriProfile(id: "work", name: "Work", workingDirectory: "~"))
+        form.attachSlack()
+        let mention = form.slack!.ownerMention
+        let state = SlackProfileEditorState(slack: form.slack)
+
+        #expect(mention.enabled == false)
+        #expect(mention.ownerUserId == nil)
+        #expect(mention.ownerUserName == nil)
+        #expect(mention.channels == .allInvited)
+        #expect(mention.channelReplyModes.isEmpty)
+        #expect(mention.groups.here == false)
+        #expect(mention.groups.channel == false)
+        #expect(mention.groups.userGroups.isEmpty)
+        #expect(mention.replyMode == .notifyOnly)
+        #expect(mention.lookup == .lookUp)
+        #expect(mention.handoff == .firstAnalysis)
+        #expect(mention.draftNeedsOwnerOK == true)
+        #expect(mention.stayOutWhenOwnerReplied == true)
+        #expect(mention.answerOnceWhenBothMentioned == true)
+        #expect(mention.rules.isEmpty)
+        #expect(state.ownerMention.isLinked(mention) == false)
+        #expect(state.ownerMention.canLink(mention) == false)
+    }
+
+    @Test func findMemberRequiresSavedCheckedProfileAndStoresOwnerOnlyAfterLink() async throws {
+        let (root, paths, store) = scratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let api = SlackAPI(transport: MockSlackTransport())
+
+        // Unsaved profile fails with clear message before touching Slack.
+        await #expect(throws: Error.self) {
+            _ = try await SlackOwnerMentionEditorState.performMemberLookup(
+                memberID: "UOWNER", savedProfileId: nil, paths: paths, api: api
+            )
+        }
+
+        // Saved profile without checked connection fails with clear message.
+        var saved = savedWorkProfile()
+        try store.add(saved)
+        try SlackCredentialStore(paths: paths, profileId: saved.id).save(kind: .bot, token: "xoxb-valid")
+        do {
+            _ = try await SlackOwnerMentionEditorState.performMemberLookup(
+                memberID: "UOWNER", savedProfileId: saved.id, paths: paths, api: api
+            )
+            Issue.record("Expected check connection prerequisite error")
+        } catch {
+            #expect(error.localizedDescription == SlackOwnerMentionEditorState.checkConnectionFirstMessage)
+        }
+
+        // Bind workspace and bot ID on the saved profile.
+        saved.slack?.teamId = "T01"
+        saved.slack?.appId = "A01"
+        saved.slack?.botUserId = "U01"
+        try store.update(saved)
+
+        var form = ProfileForm(saved)
+        var state = SlackOwnerMentionEditorState(ownerMention: form.slack!.ownerMention)
+        state.updateMemberIDInput("UOWNER")
+
+        let gen = state.beginMemberLookup()
+        let found = try await SlackOwnerMentionEditorState.performMemberLookup(
+            memberID: state.memberIDInput, savedProfileId: saved.id, paths: paths, api: api
+        )
+        #expect(state.finishMemberLookup(generation: gen, result: .success(found)) == true)
+        #expect(state.foundMember?.id == "UOWNER")
+        #expect(state.foundMember?.label == "Geonhee")
+        #expect(state.memberLookupMessage.contains("Geonhee"))
+
+        // Finding never automatically links into the form or settings.json.
+        #expect(form.slack?.ownerMention.ownerUserId == nil)
+        #expect(form.slack?.ownerMention.ownerUserName == nil)
+        #expect(try store.load().profiles.first?.slack?.ownerMention.ownerUserId == nil)
+        #expect(state.canLink(form.slack!.ownerMention) == true)
+
+        // Clicking Link stores ownerUserId and ownerUserName in the form.
+        #expect(state.linkFoundMember(into: &form) == true)
+        #expect(form.slack?.ownerMention.ownerUserId == "UOWNER")
+        #expect(form.slack?.ownerMention.ownerUserName == "Geonhee")
+        #expect(state.isLinked(form.slack!.ownerMention) == true)
+        #expect(state.linkedSummary(form.slack!.ownerMention) == "Linked: Geonhee (UOWNER)")
+    }
+
+    @Test func unlinkClearsOwnerIdentityAndDisablesOwnerMentions() {
+        var profile = savedWorkProfile()
+        profile.slack?.ownerMention.ownerUserId = "UOWNER"
+        profile.slack?.ownerMention.ownerUserName = "Geonhee"
+        profile.slack?.ownerMention.enabled = true
+
+        var form = ProfileForm(profile)
+        var state = SlackOwnerMentionEditorState(ownerMention: form.slack!.ownerMention)
+        #expect(state.isLinked(form.slack!.ownerMention) == true)
+
+        state.unlink(from: &form)
+        #expect(form.slack?.ownerMention.ownerUserId == nil)
+        #expect(form.slack?.ownerMention.ownerUserName == nil)
+        #expect(form.slack?.ownerMention.enabled == false)
+        #expect(state.isLinked(form.slack!.ownerMention) == false)
+        #expect(state.memberIDInput.isEmpty)
+    }
+
+    @Test func channelSelectionAndPerChannelReplyOverridesMapIntoOwnerMention() async throws {
+        let (root, paths, store) = scratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var saved = savedWorkProfile()
+        saved.slack?.teamId = "T01"
+        saved.slack?.botUserId = "U01"
+        try store.add(saved)
+        try SlackCredentialStore(paths: paths, profileId: saved.id).save(kind: .bot, token: "xoxb-valid")
+
+        var form = ProfileForm(saved)
+        var state = SlackOwnerMentionEditorState(ownerMention: form.slack!.ownerMention)
+        let gen = state.beginChannelsLoad()
+        let channels = try await SlackOwnerMentionEditorState.performLoadChannels(
+            savedProfileId: saved.id, paths: paths, api: SlackAPI(transport: MockSlackTransport())
+        )
+        #expect(state.finishChannelsLoad(generation: gen, result: .success(channels)) == true)
+        #expect(state.channelRows(for: form.slack!.ownerMention).map(\.id) == ["C01DEV", "G02OPS"])
+        #expect(state.channelRows(for: form.slack!.ownerMention).map(\.label) == ["#dev", "#ops-private"])
+
+        state.setChannelFilterChoice(.selected, into: &form)
+        #expect(form.slack?.ownerMention.channels == .selected([]))
+
+        state.setChannelSelected(true, channelId: "C01DEV", into: &form)
+        state.setChannelSelected(true, channelId: "G02OPS", into: &form)
+        state.setChannelSelected(false, channelId: "C01DEV", into: &form)
+        #expect(form.slack?.ownerMention.channels == .selected(["G02OPS"]))
+
+        state.setChannelReplyOverride(.answerAndNotify, channelId: "C01DEV", into: &form)
+        state.setChannelReplyOverride(.notifyOnly, channelId: "G02OPS", into: &form)
+        #expect(form.slack?.ownerMention.channelReplyModes == [
+            "C01DEV": .answerAndNotify,
+            "G02OPS": .notifyOnly,
+        ])
+
+        state.setChannelReplyOverride(.default, channelId: "C01DEV", into: &form)
+        #expect(form.slack?.ownerMention.channelReplyModes == ["G02OPS": .notifyOnly])
+
+        state.setChannelFilterChoice(.allInvited, into: &form)
+        #expect(form.slack?.ownerMention.channels == .allInvited)
+    }
+
+    @Test func userGroupLoadTogglesAndMissingScopeMessagePreserveExactText() async throws {
+        let (root, paths, store) = scratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var saved = savedWorkProfile()
+        saved.slack?.teamId = "T01"
+        saved.slack?.botUserId = "U01"
+        saved.slack?.ownerMention.ownerUserId = "UOWNER"
+        try store.add(saved)
+        try SlackCredentialStore(paths: paths, profileId: saved.id).save(kind: .bot, token: "xoxb-valid")
+
+        let transport = MockSlackTransport()
+        let api = SlackAPI(transport: transport)
+        var form = ProfileForm(saved)
+        var state = SlackOwnerMentionEditorState(ownerMention: form.slack!.ownerMention)
+
+        let gen1 = state.beginGroupsLoad()
+        let groups = try await SlackOwnerMentionEditorState.performLoadUserGroups(
+            linkedMemberID: form.slack?.ownerMention.ownerUserId,
+            savedProfileId: saved.id,
+            paths: paths,
+            api: api
+        )
+        #expect(state.finishGroupsLoad(generation: gen1, result: .success(groups)) == true)
+        #expect(state.groupRows(for: form.slack!.ownerMention).map(\.id) == ["S01DEVS", "S02PLATFORM"])
+
+        state.setGroupSelected(true, groupId: "S01DEVS", into: &form)
+        state.setGroupSelected(true, groupId: "S02PLATFORM", into: &form)
+        state.setGroupSelected(false, groupId: "S01DEVS", into: &form)
+        #expect(form.slack?.ownerMention.groups.userGroups == ["S02PLATFORM"])
+
+        // When usergroups:read scope is missing, display the missing_scope message as-is.
+        await transport.setMissingGroupScope(true)
+        let gen2 = state.beginGroupsLoad()
+        let missingResult: Result<[SlackUserGroup], Error>
+        do {
+            missingResult = .success(try await SlackOwnerMentionEditorState.performLoadUserGroups(
+                linkedMemberID: form.slack?.ownerMention.ownerUserId,
+                savedProfileId: saved.id,
+                paths: paths,
+                api: api
+            ))
+        } catch {
+            missingResult = .failure(error)
+        }
+        #expect(state.finishGroupsLoad(generation: gen2, result: missingResult) == false)
+        #expect(state.groupsIsError == true)
+        #expect(state.groupsMessage == "Slack missing_scope: apply the updated manifest with usergroups:read and reinstall the app.")
+    }
+
+    @Test func rulesClampAtTwoThousandCharacters() {
+        let exact = String(repeating: "a", count: 2000)
+        let over = exact + "extra"
+        #expect(SlackOwnerMentionEditorState.clampRules(exact).count == 2000)
+        let clamped = SlackOwnerMentionEditorState.clampRules(over)
+        #expect(clamped.count == 2000)
+        #expect(clamped == exact)
+    }
+
+    @Test func externalCliOwnerMentionEditsReloadAndAreNotRevertedWhenSavingOtherFields() throws {
+        let (root, _, store) = scratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var saved = savedWorkProfile()
+        saved.slack?.teamId = "T01"
+        saved.slack?.botUserId = "U01"
+        saved.slack?.ownerMention.ownerUserId = "UOWNER"
+        saved.slack?.ownerMention.ownerUserName = "Geonhee"
+        try store.add(saved)
+
+        // User opens ProfileEditor and edits another field (e.g. profile name) without touching ownerMention.
+        var form = ProfileForm(saved)
+        var baseline = saved.slack!.ownerMention
+        form.name = "Work Updated"
+
+        // Meanwhile `dori-dock slack mention` updates ownerMention in settings.json.
+        var cliUpdated = saved
+        cliUpdated.slack?.ownerMention.enabled = true
+        cliUpdated.slack?.ownerMention.replyMode = .answerAndNotify
+        cliUpdated.slack?.ownerMention.channelReplyModes = ["C01DEV": .notifyOnly]
+        try store.update(cliUpdated)
+
+        // Saving the form preserves the CLI's ownerMention changes alongside the user's name edit.
+        let toSave = try SlackProfileEditorState.profileForSave(
+            form: &form,
+            baselineOwnerMention: &baseline,
+            editing: true,
+            store: store
+        )
+        try store.update(toSave)
+        let persisted = try store.load().profiles.first!
+        #expect(persisted.name == "Work Updated")
+        #expect(persisted.slack?.ownerMention == cliUpdated.slack?.ownerMention)
+
+        // Also verify live reconciliation updates the form while open when untouched,
+        // but keeps explicit form edits to ownerMention when the user did edit ownerMention.
+        var secondForm = ProfileForm(saved)
+        var secondState = SlackOwnerMentionEditorState(ownerMention: saved.slack!.ownerMention)
+        #expect(secondState.reconcileExternalOwnerMention(saved: cliUpdated, into: &secondForm) == true)
+        #expect(secondForm.slack?.ownerMention == cliUpdated.slack?.ownerMention)
+
+        secondForm.slack?.ownerMention.rules = "Edited in UI"
+        var secondCliUpdate = cliUpdated
+        secondCliUpdate.slack?.ownerMention.lookup = .knownContext
+        #expect(secondState.reconcileExternalOwnerMention(saved: secondCliUpdate, into: &secondForm) == false)
+        #expect(secondForm.slack?.ownerMention.rules == "Edited in UI")
     }
 }

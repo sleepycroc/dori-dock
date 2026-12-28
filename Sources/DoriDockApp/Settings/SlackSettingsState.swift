@@ -8,6 +8,398 @@ enum SlackAudienceChoice: String, CaseIterable, Sendable {
     case selectedPeople
 }
 
+enum SlackChannelFilterChoice: String, CaseIterable, Sendable {
+    case allInvited
+    case selected
+}
+
+enum SlackChannelReplyOverride: String, CaseIterable, Sendable {
+    case `default`
+    case notifyOnly
+    case answerAndNotify
+
+    init(_ mode: SlackOwnerReplyMode?) {
+        switch mode {
+        case nil: self = .default
+        case .notifyOnly: self = .notifyOnly
+        case .answerAndNotify: self = .answerAndNotify
+        }
+    }
+
+    var replyMode: SlackOwnerReplyMode? {
+        switch self {
+        case .default: nil
+        case .notifyOnly: .notifyOnly
+        case .answerAndNotify: .answerAndNotify
+        }
+    }
+}
+
+struct SlackChannelRowItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+}
+
+struct SlackGroupRowItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+}
+
+struct SlackOwnerMentionEditorState: Equatable {
+    static let maxRulesLength = 2000
+    static let saveProfileFirstMessage = "Save the profile and check the Slack connection before looking up Slack directory entries."
+    static let checkConnectionFirstMessage = "Click Check connection and save the profile before looking up Slack directory entries."
+    static let linkAccountFirstForGroupsMessage = "Link your Slack account first before loading your user groups."
+
+    var baselineOwnerMention: SlackOwnerMention
+    var memberIDInput = ""
+    var foundMember: SlackMember?
+    var lookingUpMember = false
+    var memberLookupMessage = ""
+    var memberLookupIsError = false
+
+    var loadedChannels: [SlackInvitedChannel] = []
+    var loadingChannels = false
+    var channelsMessage = ""
+    var channelsIsError = false
+    private var retainedSelectedChannelIDs: [String] = []
+
+    var loadedGroups: [SlackUserGroup] = []
+    var loadingGroups = false
+    var groupsMessage = ""
+    var groupsIsError = false
+
+    private var memberLookupGeneration = 0
+    private var channelsLoadGeneration = 0
+    private var groupsLoadGeneration = 0
+
+    init(ownerMention: SlackOwnerMention = SlackOwnerMention()) {
+        baselineOwnerMention = ownerMention
+        memberIDInput = ownerMention.ownerUserId ?? ""
+        if case .selected(let ids) = ownerMention.channels {
+            retainedSelectedChannelIDs = ids
+        }
+    }
+
+    mutating func cancelTasks() {
+        memberLookupGeneration += 1
+        channelsLoadGeneration += 1
+        groupsLoadGeneration += 1
+        lookingUpMember = false
+        loadingChannels = false
+        loadingGroups = false
+    }
+
+    static func clampRules(_ text: String) -> String {
+        if text.count <= maxRulesLength { return text }
+        return String(text.prefix(maxRulesLength))
+    }
+
+    func isLinked(_ mention: SlackOwnerMention) -> Bool {
+        guard let id = mention.ownerUserId, !id.isEmpty else { return false }
+        return true
+    }
+
+    func linkedSummary(_ mention: SlackOwnerMention) -> String? {
+        guard let id = mention.ownerUserId, !id.isEmpty else { return nil }
+        if let name = mention.ownerUserName, !name.isEmpty, name != id {
+            return "Linked: \(name) (\(id))"
+        }
+        return "Linked: \(id)"
+    }
+
+    func canLink(_ mention: SlackOwnerMention) -> Bool {
+        guard let found = foundMember else { return false }
+        return mention.ownerUserId != found.id || mention.ownerUserName != found.label
+    }
+
+    mutating func updateMemberIDInput(_ input: String) {
+        memberIDInput = input
+        if let found = foundMember,
+           found.id != input.trimmingCharacters(in: .whitespacesAndNewlines) {
+            foundMember = nil
+        }
+    }
+
+    mutating func beginMemberLookup() -> Int {
+        memberLookupGeneration += 1
+        lookingUpMember = true
+        foundMember = nil
+        memberLookupMessage = ""
+        memberLookupIsError = false
+        return memberLookupGeneration
+    }
+
+    @discardableResult
+    mutating func finishMemberLookup(generation: Int, result: Result<SlackMember, Error>) -> Bool {
+        guard generation == memberLookupGeneration else { return false }
+        lookingUpMember = false
+        switch result {
+        case .success(let member):
+            foundMember = member
+            memberLookupMessage = "Found \(member.label) (\(member.id)). Click Link to connect this account."
+            memberLookupIsError = false
+            return true
+        case .failure(let error):
+            foundMember = nil
+            memberLookupMessage = SlackProfileEditorState.formatConnectionFailure(error)
+            memberLookupIsError = true
+            return false
+        }
+    }
+
+    @discardableResult
+    mutating func linkFoundMember(into form: inout ProfileForm) -> Bool {
+        guard let member = foundMember, form.slack != nil else { return false }
+        form.slack?.ownerMention.ownerUserId = member.id
+        form.slack?.ownerMention.ownerUserName = member.label
+        memberIDInput = member.id
+        memberLookupMessage = ""
+        memberLookupIsError = false
+        return true
+    }
+
+    mutating func unlink(from form: inout ProfileForm) {
+        form.slack?.ownerMention.ownerUserId = nil
+        form.slack?.ownerMention.ownerUserName = nil
+        form.slack?.ownerMention.enabled = false
+        foundMember = nil
+        memberIDInput = ""
+        memberLookupMessage = ""
+        memberLookupIsError = false
+        loadedGroups = []
+        groupsMessage = ""
+        groupsIsError = false
+    }
+
+    static func channelFilterChoice(for filter: SlackChannelFilter) -> SlackChannelFilterChoice {
+        switch filter {
+        case .allInvited: .allInvited
+        case .selected: .selected
+        }
+    }
+
+    mutating func setChannelFilterChoice(_ choice: SlackChannelFilterChoice, into form: inout ProfileForm) {
+        guard let current = form.slack?.ownerMention.channels else { return }
+        switch choice {
+        case .allInvited:
+            if case .selected(let ids) = current {
+                retainedSelectedChannelIDs = ids
+            }
+            form.slack?.ownerMention.channels = .allInvited
+        case .selected:
+            if case .selected = current { return }
+            form.slack?.ownerMention.channels = .selected(retainedSelectedChannelIDs)
+        }
+    }
+
+    func isChannelSelected(_ channelId: String, in mention: SlackOwnerMention) -> Bool {
+        guard case .selected(let ids) = mention.channels else { return false }
+        return ids.contains(channelId)
+    }
+
+    mutating func setChannelSelected(_ selected: Bool, channelId: String, into form: inout ProfileForm) {
+        var ids: [String]
+        if case .selected(let current) = form.slack?.ownerMention.channels {
+            ids = current
+        } else {
+            ids = retainedSelectedChannelIDs
+        }
+        if selected {
+            if !ids.contains(channelId) { ids.append(channelId) }
+        } else {
+            ids.removeAll { $0 == channelId }
+        }
+        retainedSelectedChannelIDs = ids
+        form.slack?.ownerMention.channels = .selected(ids)
+    }
+
+    func channelReplyOverride(for channelId: String, in mention: SlackOwnerMention) -> SlackChannelReplyOverride {
+        SlackChannelReplyOverride(mention.channelReplyModes[channelId])
+    }
+
+    func setChannelReplyOverride(
+        _ overrideChoice: SlackChannelReplyOverride,
+        channelId: String,
+        into form: inout ProfileForm
+    ) {
+        form.slack?.ownerMention.channelReplyModes[channelId] = overrideChoice.replyMode
+    }
+
+    func channelRows(for mention: SlackOwnerMention) -> [SlackChannelRowItem] {
+        var rows: [SlackChannelRowItem] = []
+        var seen = Set<String>()
+        for channel in loadedChannels where seen.insert(channel.id).inserted {
+            let label = channel.name.hasPrefix("#") ? channel.name : "#\(channel.name)"
+            rows.append(SlackChannelRowItem(id: channel.id, label: label))
+        }
+        var extraIDs: [String] = []
+        if case .selected(let selected) = mention.channels {
+            extraIDs += selected
+        }
+        extraIDs += mention.channelReplyModes.keys.sorted()
+        for id in extraIDs where seen.insert(id).inserted {
+            rows.append(SlackChannelRowItem(id: id, label: id))
+        }
+        return rows
+    }
+
+    mutating func beginChannelsLoad() -> Int {
+        channelsLoadGeneration += 1
+        loadingChannels = true
+        channelsMessage = ""
+        channelsIsError = false
+        return channelsLoadGeneration
+    }
+
+    @discardableResult
+    mutating func finishChannelsLoad(generation: Int, result: Result<[SlackInvitedChannel], Error>) -> Bool {
+        guard generation == channelsLoadGeneration else { return false }
+        loadingChannels = false
+        switch result {
+        case .success(let channels):
+            loadedChannels = channels
+            channelsMessage = channels.isEmpty ? "The Slack app is not in any channels yet." : ""
+            channelsIsError = false
+            return true
+        case .failure(let error):
+            channelsMessage = SlackProfileEditorState.formatConnectionFailure(error)
+            channelsIsError = true
+            return false
+        }
+    }
+
+    func isGroupSelected(_ groupId: String, in mention: SlackOwnerMention) -> Bool {
+        mention.groups.userGroups.contains(groupId)
+    }
+
+    func setGroupSelected(_ selected: Bool, groupId: String, into form: inout ProfileForm) {
+        guard form.slack != nil else { return }
+        var ids = form.slack?.ownerMention.groups.userGroups ?? []
+        if selected {
+            if !ids.contains(groupId) { ids.append(groupId) }
+        } else {
+            ids.removeAll { $0 == groupId }
+        }
+        form.slack?.ownerMention.groups.userGroups = ids
+    }
+
+    func groupRows(for mention: SlackOwnerMention) -> [SlackGroupRowItem] {
+        var rows: [SlackGroupRowItem] = []
+        var seen = Set<String>()
+        for group in loadedGroups where seen.insert(group.id).inserted {
+            let handle = group.handle.hasPrefix("@") ? group.handle : "@\(group.handle)"
+            let label = group.name.isEmpty || group.name == group.handle ? handle : "\(handle) (\(group.name))"
+            rows.append(SlackGroupRowItem(id: group.id, label: label))
+        }
+        for id in mention.groups.userGroups where seen.insert(id).inserted {
+            rows.append(SlackGroupRowItem(id: id, label: id))
+        }
+        return rows
+    }
+
+    mutating func beginGroupsLoad() -> Int {
+        groupsLoadGeneration += 1
+        loadingGroups = true
+        groupsMessage = ""
+        groupsIsError = false
+        return groupsLoadGeneration
+    }
+
+    @discardableResult
+    mutating func finishGroupsLoad(generation: Int, result: Result<[SlackUserGroup], Error>) -> Bool {
+        guard generation == groupsLoadGeneration else { return false }
+        loadingGroups = false
+        switch result {
+        case .success(let groups):
+            loadedGroups = groups
+            groupsMessage = groups.isEmpty ? "No Slack user groups include the linked account." : ""
+            groupsIsError = false
+            return true
+        case .failure(let error):
+            groupsMessage = SlackProfileEditorState.formatConnectionFailure(error)
+            groupsIsError = true
+            return false
+        }
+    }
+
+    /// Reloads `ownerMention` from the latest saved profile when changed externally (e.g. `dori-dock slack mention`)
+    /// while the user has not edited `ownerMention` in the form.
+    @discardableResult
+    mutating func reconcileExternalOwnerMention(saved: DoriProfile?, into form: inout ProfileForm) -> Bool {
+        guard let latest = saved?.slack?.ownerMention,
+              let current = form.slack?.ownerMention else { return false }
+        guard latest != baselineOwnerMention else { return false }
+        guard current == baselineOwnerMention else { return false }
+        form.slack?.ownerMention = latest
+        baselineOwnerMention = latest
+        if foundMember == nil {
+            memberIDInput = latest.ownerUserId ?? ""
+        }
+        if case .selected(let ids) = latest.channels {
+            retainedSelectedChannelIDs = ids
+        }
+        return true
+    }
+
+    private struct DirectoryError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private static func savedAccount(savedProfileId: String?, paths: DockPaths) throws -> SlackAccount {
+        guard let savedProfileId else {
+            throw DirectoryError(message: saveProfileFirstMessage)
+        }
+        let settings = try SettingsStore(paths: paths, locations: ProfileLocations()).load()
+        guard let savedProfile = settings.profiles.first(where: { $0.id == savedProfileId }),
+              let slack = savedProfile.slack else {
+            throw DirectoryError(message: saveProfileFirstMessage)
+        }
+        guard let teamId = slack.teamId, !teamId.isEmpty,
+              let botUserId = slack.botUserId, !botUserId.isEmpty else {
+            throw DirectoryError(message: checkConnectionFirstMessage)
+        }
+        return try SlackAccount(profile: savedProfile, paths: paths)
+    }
+
+    static func performMemberLookup(
+        memberID: String,
+        savedProfileId: String?,
+        paths: DockPaths = DockPaths(),
+        api: SlackAPI = SlackAPI()
+    ) async throws -> SlackMember {
+        let trimmed = memberID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw DirectoryError(message: "Enter a Slack member ID starting with U or W.")
+        }
+        let account = try savedAccount(savedProfileId: savedProfileId, paths: paths)
+        return try await account.lookupMember(trimmed, api: api)
+    }
+
+    static func performLoadChannels(
+        savedProfileId: String?,
+        paths: DockPaths = DockPaths(),
+        api: SlackAPI = SlackAPI()
+    ) async throws -> [SlackInvitedChannel] {
+        let account = try savedAccount(savedProfileId: savedProfileId, paths: paths)
+        return try await account.invitedChannels(api: api)
+    }
+
+    static func performLoadUserGroups(
+        linkedMemberID: String?,
+        savedProfileId: String?,
+        paths: DockPaths = DockPaths(),
+        api: SlackAPI = SlackAPI()
+    ) async throws -> [SlackUserGroup] {
+        guard let linkedMemberID, !linkedMemberID.isEmpty else {
+            throw DirectoryError(message: linkAccountFirstForGroupsMessage)
+        }
+        let account = try savedAccount(savedProfileId: savedProfileId, paths: paths)
+        return try await account.userGroups(for: linkedMemberID, api: api)
+    }
+}
+
 struct SlackTokenDraft: Equatable {
     static let saveProfileFirst = "Save the profile first, then add its Slack tokens."
 
@@ -115,13 +507,35 @@ struct SlackProfileEditorState: Equatable {
     var connectionIsError = false
     var manifestStatus = ""
     var manifestIsError = false
+    var ownerMention: SlackOwnerMentionEditorState
     private var checkGeneration = 0
 
     init(slack: SlackSettings?, savedProfileId: String? = nil) {
         self.savedProfileId = savedProfileId
+        self.ownerMention = SlackOwnerMentionEditorState(ownerMention: slack?.ownerMention ?? SlackOwnerMention())
         if case .selectedPeople(let ids) = slack?.whoCanAsk {
             selectedMemberIDsText = ids.joined(separator: ", ")
         }
+    }
+
+    /// Ensures the profile being saved does not overwrite external `ownerMention` changes from `dori-dock slack mention`
+    /// when the user did not edit `ownerMention` in this form.
+    static func profileForSave(
+        form: inout ProfileForm,
+        baselineOwnerMention: inout SlackOwnerMention,
+        editing: Bool,
+        store: SettingsStore
+    ) throws -> DoriProfile {
+        if editing, form.slack != nil {
+            let latestSaved = try store.load().profiles.first(where: { $0.id == form.id })
+            if let savedMention = latestSaved?.slack?.ownerMention,
+               savedMention != baselineOwnerMention,
+               form.slack?.ownerMention == baselineOwnerMention {
+                form.slack?.ownerMention = savedMention
+                baselineOwnerMention = savedMention
+            }
+        }
+        return form.profile
     }
 
     static func parseMemberIDs(_ text: String) -> [String] {
