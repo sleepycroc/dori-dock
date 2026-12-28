@@ -44,6 +44,27 @@ extension SlackServiceTests {
         XCTAssertTrue(posts.isEmpty)
     }
 
+    func testGroupIDsAndHandlesRequireOwnerMembership() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await linkedService()
+        let id = try app.threads.send(text: "Group mentions", source: .text)
+        let args = ["mention", "--thread", id, "--groups"]
+        for input in ["S1", "@devs"] {
+            let reset = await command(args + ["none"])
+            XCTAssertEqual(reset.exitCode, 0)
+            let result = await command(args + [input])
+            XCTAssertEqual(result.exitCode, 0, result.stderr)
+            XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMention.groups.userGroups, ["S1"])
+        }
+        for input in ["S2", "@ops", "here,S3"] {
+            let result = await command(args + [input])
+            XCTAssertEqual(result.exitCode, 64, input)
+            let groups = try XCTUnwrap(settings.load().profiles.first?.slack?.ownerMention.groups)
+            XCTAssertEqual(groups.userGroups, ["S1"])
+            XCTAssertFalse(groups.here)
+        }
+    }
+
     func testOnlyOwnerThreadCanChangeMentionSettingsAndOnlyForItsProfile() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let app = try await linkedService()
@@ -62,7 +83,7 @@ extension SlackServiceTests {
         let rules = "Quote only verified dates.\nKeep it short."
         let changed = await command(edit + [
             "--channels", "#dev,G2", "--channel-reply", "#dev=answer,G2=notify",
-            "--groups", "here,channel,@devs,S3", "--reply", "notify", "--lookup", "known",
+            "--groups", "here,channel,@devs", "--reply", "notify", "--lookup", "known",
             "--handoff", "draft", "--draft-needs-ok", "off", "--stay-out", "off",
             "--answer-once", "off", "--rules", rules,
         ])
@@ -73,7 +94,7 @@ extension SlackServiceTests {
         XCTAssertEqual(mention.ownerUserId, "U3")
         XCTAssertEqual(mention.channels, .selected(["C1", "G2"]))
         XCTAssertEqual(mention.channelReplyModes, ["C1": .answerAndNotify, "G2": .notifyOnly])
-        XCTAssertEqual(mention.groups.userGroups, ["S1", "S3"])
+        XCTAssertEqual(mention.groups.userGroups, ["S1"])
         XCTAssertTrue(mention.groups.here && mention.groups.channel)
         XCTAssertEqual(mention.lookup, .knownContext)
         XCTAssertEqual(mention.handoff, .firstDraft)

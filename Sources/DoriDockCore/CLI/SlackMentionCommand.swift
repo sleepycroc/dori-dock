@@ -89,9 +89,9 @@ extension SlackAccount {
         var result = SlackGroupMentions()
         if entries == ["none"] { return result }
         var groups: [SlackUserGroup] = []
-        if entries.contains(where: { $0.hasPrefix("@") }) {
+        if entries.contains(where: { $0.hasPrefix("@") || $0.hasPrefix("S") }) {
             guard let owner = settings.ownerMention.ownerUserId else {
-                throw UsageError(message: "Link your Slack account in Settings before choosing group handles.")
+                throw UsageError(message: "Link your Slack account in Settings before choosing user groups.")
             }
             groups = try await userGroups(for: owner, api: api)
         }
@@ -100,14 +100,10 @@ extension SlackAccount {
             case "here": result.here = true
             case "channel": result.channel = true
             default:
-                if entry.hasPrefix("@") {
-                    guard let group = groups.first(where: { "@" + $0.handle == entry }) else {
-                        throw UsageError(message: "Choose a Slack user group that includes the linked owner.")
-                    }
-                    result.userGroups.append(group.id)
-                } else {
-                    result.userGroups.append(entry)
+                guard let group = groups.first(where: { $0.id == entry || "@" + $0.handle == entry }) else {
+                    throw UsageError(message: "Choose a Slack user group that includes the linked owner.")
                 }
+                result.userGroups.append(group.id)
             }
         }
         return result
