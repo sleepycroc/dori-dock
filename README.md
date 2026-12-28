@@ -5,7 +5,7 @@ A small floating panel stays on screen for quick requests, and a main window kee
 
 > dori-dock is an unofficial, independent macOS client for Dori. It is not affiliated with or endorsed by Sisyphus Labs. "Dori" is a trademark of its respective owner.
 
-dori-dock contains no Dori code. You install Dori yourself through its official install path, and dori-dock talks to it only through files and the `dori-dock` command.
+dori-dock is a dedicated Dori client that contains no Dori code. You install Dori yourself through its official install path, and dori-dock never modifies Dori's code, settings or official steps. It talks to Dori only through files and the `dori-dock` command. Its guidance to the lead only adds to the official dori-mode rules and never contradicts them.
 
 ## How it works
 
@@ -16,6 +16,7 @@ dori-dock contains no Dori code. You install Dori yourself through its official 
 - **History.** Each `INBOUND` line carries only the newest message. After a restart or a compaction, the lead runs `dori-dock history` to read the earlier messages of a thread before it answers.
 - **Status.** dori-dock reads Dori's lane registry and reports under its state directory, read-only, and shows each thread as working, waiting or done.
 - **Storage.** Threads and messages live in one SQLite file per Dori under `~/.dori-dock`. Set `DORI_DOCK_HOME` to keep them somewhere else.
+- **Working method.** The lead instructions also give each lead a working method that adds to the official dori-mode rules: answer every owner message within a minute, and run `dori boot` and re-read the dori-mode skill after a restart or compaction. Longer lookups go to a background helper in the lead session (or run after a one-line acknowledgement when the harness has none) instead of a lane, while lanes, merges and settings stay with the lead.
 
 Each thread is `dock:<threadId>` on the Dori side. A follow-up goes to the same thread, and a follow-up to a thread whose lane was closed asks the lead to reopen that lane's recorded session.
 
@@ -72,7 +73,7 @@ The Profile ID uses 1 to 40 lowercase letters, digits or hyphens and cannot star
 Then, for each profile:
 
 1. **Install hooks.** Click **Install hooks**. dori-dock sets `hooks.threadReply` and `hooks.threadDone` in that Dori's config and keeps every other key. If the config already had those two hooks (for example pointing at a messenger), they are replaced; when the config changes, a backup of the previous file is written next to it first. From a terminal: `dori-dock hooks --dori <id> --write` (without `--write` it only prints the hooks).
-2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. For inbound-file delivery, it tells the lead to arm a monitor on `dori-dock inbound --dori <id>` filtered on `^INBOUND`. For **omo thread send**, it omits the monitor because messages arrive directly in the session. In both cases, it tells the lead to name untitled threads with `dori-dock reply --title`, reply and mark threads done with `dori-dock`, launch lanes with `--thread dock:<threadId>`, and reopen closed lanes. From a terminal: `dori-dock instructions --dori <id>`.
+2. **Give the lead its instructions.** Click **Copy lead instructions** and paste the text into that Dori's lead session. For inbound-file delivery, it tells the lead to arm a monitor on `dori-dock inbound --dori <id>` filtered on `^INBOUND`. For **omo thread send**, it omits the monitor because messages arrive directly in the session. In both cases, it tells the lead to name untitled threads with `dori-dock reply --title`, reply and mark threads done with `dori-dock`, launch lanes with `--thread dock:<threadId>`, reopen closed lanes, and follow the working method. From a terminal: `dori-dock instructions --dori <id>`.
 
 ### Several Doris
 
