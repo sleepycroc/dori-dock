@@ -22,6 +22,10 @@ private actor MockSlackTransport: SlackTransport {
             let body = switch userId {
             case "UOWNER":
                 #"{"ok":true,"user":{"id":"UOWNER","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Geonhee Lee","profile":{"display_name":"Geonhee"}}}"#
+            case "UAAA":
+                #"{"ok":true,"user":{"id":"UAAA","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Alice Kim","profile":{"display_name":"Alice"}}}"#
+            case "UBBB":
+                #"{"ok":true,"user":{"id":"UBBB","team_id":"T01","deleted":false,"is_bot":false,"real_name":"Bob Park","profile":{"display_name":"Bob"}}}"#
             case "UBOT":
                 #"{"ok":true,"user":{"id":"UBOT","team_id":"T01","deleted":false,"is_bot":true,"real_name":"Some Bot"}}"#
             default:
@@ -450,6 +454,69 @@ struct SlackSettingsUITests {
         #expect(form.slack?.ownerMention.enabled == false)
         #expect(state.isLinked(form.slack!.ownerMention) == false)
         #expect(state.memberIDInput.isEmpty)
+    }
+
+    @Test func editingMemberIDOrUnlinkingInvalidatesPendingAndFoundLookups() async throws {
+        let (root, paths, store) = scratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var saved = savedWorkProfile()
+        saved.slack?.teamId = "T01"
+        saved.slack?.botUserId = "U01"
+        try store.add(saved)
+        try SlackCredentialStore(paths: paths, profileId: saved.id).save(kind: .bot, token: "xoxb-valid")
+        let api = SlackAPI(transport: MockSlackTransport())
+
+        var form = ProfileForm(saved)
+        var state = SlackOwnerMentionEditorState(ownerMention: form.slack!.ownerMention)
+
+        // Start a lookup for UAAA, edit input to UBBB before UAAA finishes: late completion is ignored and cannot link.
+        state.updateMemberIDInput("UAAA")
+        let pendingGen = state.beginMemberLookup()
+        #expect(state.lookingUpMember == true)
+        let alice = try await SlackOwnerMentionEditorState.performMemberLookup(
+            memberID: "UAAA", savedProfileId: saved.id, paths: paths, api: api
+        )
+        state.updateMemberIDInput("UBBB")
+        #expect(state.lookingUpMember == false)
+
+        #expect(state.finishMemberLookup(generation: pendingGen, result: .success(alice)) == false)
+        #expect(state.foundMember == nil)
+        #expect(state.memberLookupMessage.isEmpty)
+        #expect(state.canLink(form.slack!.ownerMention) == false)
+        #expect(state.linkFoundMember(into: &form) == false)
+        #expect(form.slack?.ownerMention.ownerUserId == nil)
+
+        // Complete a valid lookup for UAAA, then change input to UBBB: Link becomes impossible.
+        state.updateMemberIDInput("UAAA")
+        let validGen = state.beginMemberLookup()
+        #expect(state.finishMemberLookup(generation: validGen, result: .success(alice)) == true)
+        #expect(state.canLink(form.slack!.ownerMention) == true)
+
+        state.updateMemberIDInput("UBBB")
+        #expect(state.foundMember == nil)
+        #expect(state.memberLookupMessage.isEmpty)
+        #expect(state.canLink(form.slack!.ownerMention) == false)
+        #expect(state.linkFoundMember(into: &form) == false)
+        #expect(form.slack?.ownerMention.ownerUserId == nil)
+
+        // Link UAAA, start another lookup for UBBB, then click Unlink before it finishes: pending lookup is invalidated.
+        state.updateMemberIDInput("UAAA")
+        let linkGen = state.beginMemberLookup()
+        #expect(state.finishMemberLookup(generation: linkGen, result: .success(alice)) == true)
+        #expect(state.linkFoundMember(into: &form) == true)
+        #expect(form.slack?.ownerMention.ownerUserId == "UAAA")
+
+        state.updateMemberIDInput("UBBB")
+        let unlinkGen = state.beginMemberLookup()
+        let bob = try await SlackOwnerMentionEditorState.performMemberLookup(
+            memberID: "UBBB", savedProfileId: saved.id, paths: paths, api: api
+        )
+        state.unlink(from: &form)
+        #expect(state.lookingUpMember == false)
+        #expect(state.finishMemberLookup(generation: unlinkGen, result: .success(bob)) == false)
+        #expect(state.foundMember == nil)
+        #expect(state.canLink(form.slack!.ownerMention) == false)
+        #expect(state.linkFoundMember(into: &form) == false)
     }
 
     @Test func channelSelectionAndPerChannelReplyOverridesMapIntoOwnerMention() async throws {

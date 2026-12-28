@@ -79,6 +79,7 @@ struct SlackOwnerMentionSection: View {
                 }
                 if isLinked {
                     Button("Unlink", role: .destructive) {
+                        memberLookupTask?.cancel()
                         groupsLoadTask?.cancel()
                         state.unlink(from: &form)
                     }
@@ -263,7 +264,14 @@ struct SlackOwnerMentionSection: View {
     private var memberIDBinding: Binding<String> {
         Binding(
             get: { state.memberIDInput },
-            set: { state.updateMemberIDInput($0) }
+            set: { newValue in
+                let previous = state.memberIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let next = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if next != previous {
+                    memberLookupTask?.cancel()
+                }
+                state.updateMemberIDInput(newValue)
+            }
         )
     }
 

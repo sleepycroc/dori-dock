@@ -109,15 +109,23 @@ struct SlackOwnerMentionEditorState: Equatable {
     }
 
     func canLink(_ mention: SlackOwnerMention) -> Bool {
-        guard let found = foundMember else { return false }
+        guard let found = foundMember,
+              found.id == memberIDInput.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
         return mention.ownerUserId != found.id || mention.ownerUserName != found.label
     }
 
     mutating func updateMemberIDInput(_ input: String) {
+        let previousTrimmed = memberIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextTrimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         memberIDInput = input
-        if let found = foundMember,
-           found.id != input.trimmingCharacters(in: .whitespacesAndNewlines) {
+        if nextTrimmed != previousTrimmed {
+            memberLookupGeneration += 1
+            lookingUpMember = false
             foundMember = nil
+            memberLookupMessage = ""
+            memberLookupIsError = false
         }
     }
 
@@ -136,6 +144,12 @@ struct SlackOwnerMentionEditorState: Equatable {
         lookingUpMember = false
         switch result {
         case .success(let member):
+            guard member.id == memberIDInput.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                foundMember = nil
+                memberLookupMessage = ""
+                memberLookupIsError = false
+                return false
+            }
             foundMember = member
             memberLookupMessage = "Found \(member.label) (\(member.id)). Click Link to connect this account."
             memberLookupIsError = false
@@ -150,7 +164,11 @@ struct SlackOwnerMentionEditorState: Equatable {
 
     @discardableResult
     mutating func linkFoundMember(into form: inout ProfileForm) -> Bool {
-        guard let member = foundMember, form.slack != nil else { return false }
+        guard let member = foundMember,
+              member.id == memberIDInput.trimmingCharacters(in: .whitespacesAndNewlines),
+              form.slack != nil else {
+            return false
+        }
         form.slack?.ownerMention.ownerUserId = member.id
         form.slack?.ownerMention.ownerUserName = member.label
         memberIDInput = member.id
@@ -160,6 +178,8 @@ struct SlackOwnerMentionEditorState: Equatable {
     }
 
     mutating func unlink(from form: inout ProfileForm) {
+        memberLookupGeneration += 1
+        lookingUpMember = false
         form.slack?.ownerMention.ownerUserId = nil
         form.slack?.ownerMention.ownerUserName = nil
         form.slack?.ownerMention.enabled = false
