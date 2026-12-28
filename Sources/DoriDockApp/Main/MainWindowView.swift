@@ -44,6 +44,24 @@ struct MainWindowView: View {
     }
 }
 
+struct SidebarSections {
+    let isSearching: Bool
+    let matches: [DockThread]
+    let slack: [DockThread]
+    let active: [DockThread]
+    let done: [DockThread]
+
+    init(threads: [DockThread], slackThreads: [String: SlackThread], query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSearching = !trimmed.isEmpty
+        matches = threads.filter { $0.matches(trimmed, slack: slackThreads[$0.id]) }
+        slack = matches.filter { slackThreads[$0.id] != nil }
+        let nonSlack = matches.filter { slackThreads[$0.id] == nil }
+        active = nonSlack.filter { $0.status != .done }
+        done = nonSlack.filter { $0.status == .done }
+    }
+}
+
 private struct ThreadSidebar: View {
     let profile: DoriProfile
     @Environment(AppModel.self) private var model
@@ -57,18 +75,28 @@ private struct ThreadSidebar: View {
 
     private var list: some View {
         @Bindable var model = model
-        let matches = model.threads.filter { $0.matches(query) }
-        let active = matches.filter { $0.status != .done }
-        let done = matches.filter { $0.status == .done }
+        let sections = SidebarSections(threads: model.threads, slackThreads: model.slackThreads, query: query)
         return List(selection: $model.selectedThreadId) {
-            if !active.isEmpty {
-                Section("In progress") {
-                    ForEach(active) { ThreadRow(thread: $0) }
+            if !sections.slack.isEmpty {
+                Section("Slack") {
+                    ForEach(sections.slack) { thread in
+                        ThreadRow(
+                            thread: thread,
+                            slack: model.slackThreads[thread.id],
+                            openTodoCount: model.slackOpenTodoCounts[thread.id, default: 0],
+                            showsSlackBadge: sections.isSearching
+                        )
+                    }
                 }
             }
-            if !done.isEmpty {
+            if !sections.active.isEmpty {
+                Section("In progress") {
+                    ForEach(sections.active) { ThreadRow(thread: $0) }
+                }
+            }
+            if !sections.done.isEmpty {
                 Section("Done") {
-                    ForEach(done) { ThreadRow(thread: $0) }
+                    ForEach(sections.done) { ThreadRow(thread: $0) }
                 }
             }
         }
@@ -76,7 +104,7 @@ private struct ThreadSidebar: View {
         .overlay {
             if model.threads.isEmpty {
                 Text("No threads yet").foregroundStyle(.secondary)
-            } else if matches.isEmpty {
+            } else if sections.matches.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
         }
@@ -143,7 +171,16 @@ private struct ThreadDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ConversationView(profile: profile, messages: model.messages)
+            ConversationView(
+                profile: profile,
+                messages: model.messages,
+                slackThread: model.selectedSlackThread,
+                slackTodos: model.selectedSlackTodos,
+                onCompleteTodo: { todoId in
+                    guard let threadId = model.selectedThreadId else { return }
+                    model.completeSlackTodo(todoId, threadId: threadId)
+                }
+            )
             ThreadComposer(profile: profile)
                 .background(.bar)
         }

@@ -7,6 +7,7 @@ struct LazyHistory: View {
     let profile: DoriProfile
     let messages: [DockMessage]
     let compact: Bool
+    var requesterName: String? = nil
 
     private enum Space { case history }
 
@@ -24,7 +25,8 @@ struct LazyHistory: View {
             StableWidth(end: end) {
                 LazyVStack(alignment: .leading, spacing: spacing) {
                     ForEach(messages) { message in
-                        MessageRow(profile: profile, message: message, compact: compact)
+                        MessageRow(profile: profile, message: message, compact: compact,
+                                   requesterName: requesterName)
                             .equatable()
                             .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
                                 width - 2 * padding

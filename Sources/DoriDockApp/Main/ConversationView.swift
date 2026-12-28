@@ -6,13 +6,35 @@ struct ConversationView: View {
     let profile: DoriProfile
     let messages: [DockMessage]
     var compact = false
+    var slackThread: SlackThread? = nil
+    var slackTodos: [SlackTodo] = []
+    var onCompleteTodo: ((String) -> Void)? = nil
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let slackThread {
+                SlackThreadCard(
+                    profile: profile,
+                    slackThread: slackThread,
+                    messages: messages,
+                    todos: slackTodos,
+                    compact: compact,
+                    onCompleteTodo: onCompleteTodo
+                )
+                Divider()
+            }
+            history
+        }
+    }
+
+    private var history: some View {
         Group {
             if EagerHistory.fits(messages) {
-                EagerHistory(profile: profile, messages: messages, compact: compact)
+                EagerHistory(profile: profile, messages: messages, compact: compact,
+                             requesterName: slackThread?.requesterName)
             } else {
-                LazyHistory(profile: profile, messages: messages, compact: compact)
+                LazyHistory(profile: profile, messages: messages, compact: compact,
+                            requesterName: slackThread?.requesterName)
             }
         }
         // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own view.
@@ -33,18 +55,132 @@ struct ConversationView: View {
     }
 }
 
+/// Summary card at the top of a Slack-linked conversation: requester, channel, permalink, Slack answers, and to-dos.
+struct SlackThreadCard: View {
+    let profile: DoriProfile
+    let slackThread: SlackThread
+    let messages: [DockMessage]
+    let todos: [SlackTodo]
+    var compact = false
+    var onCompleteTodo: ((String) -> Void)? = nil
+
+    var headerText: String {
+        "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
+    }
+
+    var answerHeaderText: String {
+        "Answered on Slack as \(profile.slackAppName)"
+    }
+
+    var displayedAnswers: [DockMessage] {
+        let answers = messages.filter { $0.role == .dori && $0.source == .slack }
+        return Array(answers.suffix(compact ? 1 : 3))
+    }
+
+    var openTodoCount: Int {
+        todos.reduce(into: 0) { count, todo in
+            if todo.status == .open { count += 1 }
+        }
+    }
+
+    func todoBinding(for todo: SlackTodo) -> Binding<Bool> {
+        let isDone = todo.status == .done
+        return Binding(
+            get: { isDone },
+            set: { checked in
+                if checked, !isDone {
+                    onCompleteTodo?(todo.id)
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                SlackBadge()
+                Text(verbatim: headerText)
+                    .font((compact ? Font.caption : Font.callout).weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let url = slackThread.permalinkURL {
+                    Link(destination: url) {
+                        Label("Open in Slack", systemImage: "arrow.up.right.square")
+                            .font(.caption.weight(.medium))
+                    }
+                    .fixedSize()
+                }
+            }
+
+            if !displayedAnswers.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(answerHeaderText, systemImage: "checkmark.bubble")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(displayedAnswers) { answer in
+                        Text(verbatim: answer.text)
+                            .font(compact ? .caption : .callout)
+                            .foregroundStyle(.primary)
+                            .lineLimit(compact ? 2 : 3)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if !todos.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Label("To-dos", systemImage: "checklist")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        if openTodoCount > 0 {
+                            SlackTodoCountBadge(count: openTodoCount)
+                        }
+                    }
+                    ForEach(todos) { todo in
+                        let isDone = todo.status == .done
+                        Toggle(isOn: todoBinding(for: todo)) {
+                            Text(verbatim: todo.text)
+                                .font(compact ? .caption : .callout)
+                                .strikethrough(isDone)
+                                .foregroundStyle(isDone ? .secondary : .primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(isDone || onCompleteTodo == nil)
+                    }
+                }
+            }
+        }
+        .padding(compact ? 10 : 12)
+        .background(Color.indigo.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.indigo.opacity(0.18))
+        )
+        .padding(.horizontal, compact ? 12 : 20)
+        .padding(.vertical, compact ? 8 : 10)
+    }
+}
+
 /// Equatable so an unchanged message skips its body, which parses markdown and lays out long text.
 struct MessageRow: View, Equatable {
     let profile: DoriProfile
     let message: DockMessage
     let compact: Bool
+    var requesterName: String? = nil
 
     var body: some View {
         switch message.role {
         case .owner: ownerBubble
+        case .requester: requesterBubble
         case .dori: doriBubble
         case .lane: laneCard
-        case .system, .requester: systemNote
+        case .system: systemNote
         }
     }
 
@@ -80,12 +216,52 @@ struct MessageRow: View, Equatable {
         }
     }
 
+    var resolvedRequesterName: String {
+        if let name = requesterName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return "Slack requester"
+    }
+
+    var showsSentToSlackLabel: Bool {
+        message.role == .dori && message.source == .slack
+    }
+
+    private var requesterBubble: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if !compact { SlackRequesterAvatar(name: resolvedRequesterName, size: 26) }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(verbatim: resolvedRequesterName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.indigo)
+                    SlackBadge()
+                    time
+                }
+                content
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.indigo.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.indigo.opacity(0.24))
+                    )
+            }
+            Spacer(minLength: compact ? 24 : 80)
+        }
+    }
+
     private var doriBubble: some View {
         HStack(alignment: .top, spacing: 8) {
             if !compact { DoriAvatar(name: profile.name, size: 26) }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(profile.name).font(.caption.weight(.semibold))
+                    if showsSentToSlackLabel {
+                        SentToSlackLabel()
+                    }
                     time
                     ReplySpeechButton(message: message)
                 }
@@ -131,6 +307,18 @@ struct MessageRow: View, Equatable {
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
+    }
+}
+
+private struct SentToSlackLabel: View {
+    var body: some View {
+        Text("Sent to Slack")
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.indigo)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(.indigo.opacity(0.12), in: Capsule())
+            .fixedSize()
     }
 }
 

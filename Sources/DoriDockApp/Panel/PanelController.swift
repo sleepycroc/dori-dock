@@ -92,7 +92,7 @@ final class PanelController {
     private func setExpanded(_ value: Bool) {
         expanded = value
         resize()
-        if value { window.makeKey() }
+        if value, window.isVisible { window.makeKey() }
     }
 
     func resize() {
@@ -105,7 +105,7 @@ final class PanelController {
             origin.x = max(area.minX, min(origin.x, area.maxX - size.width))
             origin.y = max(area.minY, min(origin.y, area.maxY - size.height))
         }
-        window.setFrame(NSRect(origin: origin, size: size), display: true)
+        window.setFrame(NSRect(origin: origin, size: size), display: window.isVisible)
     }
 
     func toggleListening() {

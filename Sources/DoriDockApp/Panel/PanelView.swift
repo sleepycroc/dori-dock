@@ -147,10 +147,15 @@ struct PanelView: View {
                 controller.showingHistory.toggle()
             }
             .disabled(conversation.state.active)
-            Text(headerTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(headerTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                if showsHeaderSlackBadge {
+                    SlackBadge()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             roundButton("square.and.pencil", help: "New thread", action: controller.startNewThread)
                 .disabled(conversation.state.active)
             roundButton("macwindow", help: "Open in main window", action: controller.openInMainWindow)
@@ -161,9 +166,13 @@ struct PanelView: View {
         .frame(height: 44)
     }
 
-    private var headerTitle: String {
+    var headerTitle: String {
         if controller.showingHistory { return "History" }
         return model.selectedThread?.displayTitle ?? "New thread"
+    }
+
+    var showsHeaderSlackBadge: Bool {
+        !controller.showingHistory && model.selectedSlackThread != nil
     }
 
     @ViewBuilder
@@ -180,7 +189,17 @@ struct PanelView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
                 }
-                ConversationView(profile: profile, messages: model.messages, compact: true)
+                ConversationView(
+                    profile: profile,
+                    messages: model.messages,
+                    compact: true,
+                    slackThread: model.selectedSlackThread,
+                    slackTodos: model.selectedSlackTodos,
+                    onCompleteTodo: { todoId in
+                        guard let threadId = model.selectedThreadId else { return }
+                        model.completeSlackTodo(todoId, threadId: threadId)
+                    }
+                )
                 if !conversation.state.active {
                     ThreadComposer(profile: profile, compact: true)
                 }
