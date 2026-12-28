@@ -46,7 +46,32 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["Keep this"])
         XCTAssertNil(messages.first?.slackAuthor)
         XCTAssertEqual(try store.slackThread(threadId: "t")?.requesterName, "Sam")
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["4"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["5"])
+    }
+
+    func testV4KeepsAuthorAndAddsNullableMentionMetadata() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try FileManager.default.createDirectory(at: paths.profileDirectory("a"), withIntermediateDirectories: true)
+        do {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(paths.storeFile("a").path, &db), SQLITE_OK)
+            defer { sqlite3_close_v2(db) }
+            let fixture = """
+                CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+                INSERT INTO schema_migrations VALUES (1),(2),(3),(4);
+                CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence,
+                                      slack_user_id,slack_user_name);
+                INSERT INTO messages VALUES ('m','t','requester','Keep this',NULL,'slack',1,NULL,'[]','U1','Sam');
+                """
+            XCTAssertEqual(sqlite3_exec(db, fixture, nil, nil, nil), SQLITE_OK)
+        }
+        let store = try ThreadStore(profileId: "a", paths: paths)
+        let old = try XCTUnwrap(store.messages(threadId: "t").first)
+        XCTAssertEqual(old.slackAuthor?.userName, "Sam")
+        XCTAssertNil(old.slackVia)
+        XCTAssertNil(old.slackMention)
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["5"])
     }
 
     func testV2HistorySurvivesAndNewSlackTablesAreWritable() throws {

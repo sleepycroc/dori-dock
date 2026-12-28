@@ -80,6 +80,7 @@ extension SettingsValidationError {
     public var formField: ProfileForm.Field? {
         switch self {
         case .invalidSpeechURL, .emptySpeechModel, .invalidSlackNames, .invalidSlackMember, .sharedSlackApp: nil
+        case .missingSlackOwner, .invalidSlackChannel, .invalidSlackGroup, .slackRulesTooLong, .slackTokenInRules: nil
         case .invalidId, .duplicateId, .unknownProfile: .id
         case .emptyName: .name
         case .sharedConfigPath, .unreadableConfig: .configPath

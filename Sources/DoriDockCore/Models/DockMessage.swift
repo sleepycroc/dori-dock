@@ -1,5 +1,8 @@
 import Foundation
 
+public enum SlackVia: String, Codable, Sendable { case app, owner, both }
+public enum SlackMention: String, Codable, Sendable { case personal, here, channel, group }
+
 /// Who wrote a message.
 public enum MessageRole: String, Codable, Sendable, CaseIterable {
     case owner
@@ -25,6 +28,8 @@ public struct DockMessage: Codable, Hashable, Sendable, Identifiable {
 
     /// Absent for requests recorded before schema v4.
     public internal(set) var slackAuthor: SlackAuthor?
+    public internal(set) var slackVia: SlackVia?
+    public internal(set) var slackMention: SlackMention?
     public var id: String
     public var threadId: String
     public var role: MessageRole

@@ -115,7 +115,8 @@ account and its backups. Remove stored tokens before reusing a profile ID.
 dori-dock slack manifest --dori ID
 dori-dock slack token --dori ID --kind bot|app|user [--remove]
 dori-dock slack status --dori ID
-dori-dock slack policy --dori ID
+dori-dock slack policy --dori ID [--thread REF]
+dori-dock slack mention --dori ID [--thread REF] [options]
 dori-dock slack listen --dori ID
 dori-dock slack read --dori ID --channel <#name|ID> [--thread TS] [--limit N]
 dori-dock slack reply --dori ID --thread REF --text T [--todo T] [--as-owner]
@@ -129,6 +130,29 @@ By default, guests are excluded, work requests become to-dos, and conversation t
 secrets stay private. Catch-up checks channel history since the last cursor; it does not import history
 before the first connection. For local mock testing only, set `DORI_DOCK_SLACK_API` to a loopback API
 base URL and use a separate `DORI_DOCK_HOME` with fake credentials.
+
+### Owner mentions
+
+Off by default. Link your own member ID in Settings, enable owner mentions, then apply the updated
+manifest to the existing Slack app and have the administrator reinstall it. This adds `message.channels`,
+`message.groups` and `usergroups:read`. Linking identifies you; it never grants permission to send as you.
+Messages you write in Slack, including bot DMs, are not requests while your account is linked.
+
+Run `slack policy --dori ID --thread REF` before every answer to see the latest request's route and
+effective channel policy. By default Dori notifies you in the dock thread and waits for permission.
+Allowed work requests get an acknowledgement and a to-do, not execution. Replies to owner mentions
+always use the app identity.
+
+`slack mention --dori ID` prints settings. Changes require an existing non-Slack dock thread:
+
+```sh
+dori-dock slack mention --dori ID --thread REF --channels '#dev,G123' --channel-reply '#dev=notify'
+dori-dock slack mention --dori ID --thread REF --groups 'here,channel,@devs' --reply answer
+```
+
+Use `--channels all`, `--groups none` or `--channel-reply '#dev=default'` to reset selections.
+See `dori-dock --help` for lookup, handoff, approval, reply and custom rule options. The command
+cannot link or unlink an account.
 
 ## Use
 

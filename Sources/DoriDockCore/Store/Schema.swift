@@ -77,7 +77,14 @@ extension SQLite {
                 ALTER TABLE messages ADD COLUMN slack_user_name TEXT;
                 INSERT INTO schema_migrations VALUES (4);
                 """)
-        case 4: break
+            fallthrough
+        case 4:
+            try execute("""
+                ALTER TABLE messages ADD COLUMN slack_via TEXT CHECK(slack_via IN ('app','owner','both'));
+                ALTER TABLE messages ADD COLUMN slack_mention TEXT CHECK(slack_mention IN ('personal','here','channel','group'));
+                INSERT INTO schema_migrations VALUES (5);
+                """)
+        case 5: break
         case let version?: throw ThreadStoreError.unsupportedSchema(version)
         }
         try execute("COMMIT")

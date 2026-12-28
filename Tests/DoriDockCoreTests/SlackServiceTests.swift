@@ -5,6 +5,13 @@ actor SlackFixture: SlackTransport {
     private(set) var posts: [[String: String]] = []
     private(set) var historyReads = 0
     private var responses: [String: String] = [:]
+    private var replies: [String] = []
+    private var missed: String?
+    private var missingScope = false
+
+    func setReplies(_ messages: [String]) { replies = messages }
+    func setMissed(_ message: String) { missed = message }
+    func removeGroupScope() { missingScope = true }
     private var socketURL = "ws://127.0.0.1:0/socket?ticket=unverified"
 
     func respond(to token: String, with body: String) {
@@ -39,16 +46,33 @@ actor SlackFixture: SlackTransport {
         case "apps.connections.open":
             body = #"{"ok":true,"url":"\#(socketURL)"}"#
         case "users.info":
-            let guest = value("user") == "U2"
-            body = #"{"ok":true,"user":{"name":"Sam","is_restricted":\#(guest)}}"#
+            let id = try XCTUnwrap(value("user"))
+            let team = id == "UOTHER" ? "T2" : "T1"
+            body = """
+            {"ok":true,"user":{"id":"\(id)","team_id":"\(team)","name":"Sam","is_restricted":\(id == "U2"),
+            "deleted":\(id == "UOLD"),"is_bot":\(id == "UBOT"),"profile":{"display_name":"\(id == "U3" ? "Lee" : "")"}}}
+            """
+        case "usergroups.list":
+            guard request.httpMethod == "GET", value("include_users") == "true",
+                  request.value(forHTTPHeaderField: "Authorization") == "Bearer xoxb-private" else {
+                throw SlackError.invalidResponse
+            }
+            body = missingScope ? #"{"ok":false,"error":"missing_scope"}"# : """
+            {"ok":true,"usergroups":[{"id":"S1","handle":"devs","name":"Devs","users":["U3","U1"]},
+                                     {"id":"S2","handle":"ops","name":"Ops","users":["U1"]}]}
+            """
         case "users.conversations":
             body = #"{"ok":true,"channels":[{"id":"C1","name":"dev","is_member":true}]}"#
         case "conversations.info":
             let id = try XCTUnwrap(value("channel"))
             body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_member":\#(id != "C9")}}"#
+        case "conversations.replies":
+            let ts = try XCTUnwrap(value("ts"))
+            let root = #"{"type":"message","user":"U1","ts":"\#(ts)","text":"<@U3> status?"}"#
+            body = #"{"ok":true,"messages":[\#(([root] + replies).joined(separator: ","))]}"#
         case "conversations.history":
             historyReads += 1
-            body = """
+            body = missed.map { #"{"ok":true,"messages":[\#($0)]}"# } ?? """
             {"ok":true,"messages":[
               {"type":"message","text":"<@U0> missed","ts":"12.000001","user":"U1"},
               {"type":"message","text":"ordinary","ts":"11.000001","user":"U1"}]}

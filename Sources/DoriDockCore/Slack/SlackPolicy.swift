@@ -42,6 +42,11 @@ extension SlackSettings {
             "groups:read", "im:history", "im:read", "users:read",
         ]]
         if sendAsOwner { scopes["user"] = ["chat:write"] }
+        var events = ["app_mention", "message.im"]
+        if ownerMention.enabled {
+            events += ["message.channels", "message.groups"]
+            scopes["bot", default: []].append("usergroups:read")
+        }
         let manifest: [String: Any] = [
             "display_information": ["name": appName],
             "features": [
@@ -51,7 +56,7 @@ extension SlackSettings {
             "oauth_config": ["scopes": scopes],
             "settings": [
                 "socket_mode_enabled": true,
-                "event_subscriptions": ["bot_events": ["app_mention", "message.im"]],
+                "event_subscriptions": ["bot_events": events],
             ],
         ]
         let data = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys, .prettyPrinted])
@@ -79,6 +84,31 @@ extension SlackSettings {
         Read only invited channels\(readScope == .invitedChannelsOnly ? "" : " and direct messages to this app").
         \(sendAsOwner ? "Use --as-owner only on explicit owner instruction in dori-dock." : "Never send as owner.")
         Offline catch-up is \(catchUpWhenOffline ? "on" : "off").
-        """
+        """ + (ownerMention.enabled ? "\n\n" + ownerMention.instructions(owner: ownerName) : "")
+    }
+
+    func policy(thread: String, in threads: ThreadService) throws -> String {
+        let id = try threads.requireThread(thread).id
+        guard let link = try threads.store.slackThread(threadId: id), teamId == nil || teamId == link.teamId else {
+            throw UsageError(message: "Expected a Slack-linked thread in this workspace.")
+        }
+        let request = try threads.store.latestSlackRequest(threadId: id)
+        let mode = ownerMention.replyMode(for: link.channelId)
+        let action = switch request.via {
+        case .app: "Use the app policy."
+        case .owner: mode.instruction(ownerName)
+        case .both where ownerMention.answerOnceWhenBothMentioned:
+            "Answer the app question only once as the app, then notify the owner. Do not send a second answer."
+        case .both: "Answer the app question. For the separate owner mention: " + mode.instruction(ownerName)
+        }
+        return policy + """
+
+
+        This request
+        Channel: \(link.channelId.hasPrefix("D") ? "DM" : "#" + link.channelName) (\(link.channelId))
+        Via: \(request.via.rawValue)
+        Mention: \(request.mention?.rawValue ?? "none")
+        Effective owner reply mode: \(mode.rawValue). \(action)
+        """ + (request.via == .app ? "" : "\n" + ownerMention.stayOutInstruction)
     }
 }

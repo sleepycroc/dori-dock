@@ -123,7 +123,8 @@ public final class ThreadStore: @unchecked Sendable {
     }
 
     private static let messageColumns = """
-        id, thread_id, role, text, raw_input, source, created_at, lane_key, evidence, slack_user_id, slack_user_name
+        id, thread_id, role, text, raw_input, source, created_at, lane_key, evidence, slack_user_id, slack_user_name,
+        slack_via, slack_mention
         """
 
     /// Returns false for an already imported ID. The insert and activity trigger commit together.
@@ -131,13 +132,14 @@ public final class ThreadStore: @unchecked Sendable {
     public func appendMessage(_ message: DockMessage) throws -> Bool {
         let evidence = try JSONEncoder().encode(message.evidence)
         return try write("""
-            INSERT INTO messages (\(Self.messageColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (\(Self.messageColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO NOTHING
             """, [
                 .text(message.id), .text(message.threadId), .text(message.role.rawValue),
                 .text(message.text), .text(message.rawInput), .text(message.source.rawValue),
                 .date(message.createdAt), .text(message.laneKey), .text(String(decoding: evidence, as: UTF8.self)),
                 .text(message.slackAuthor?.userId), .text(message.slackAuthor?.userName),
+                .text(message.slackVia?.rawValue), .text(message.slackMention?.rawValue),
             ])
     }
 
@@ -172,6 +174,8 @@ public final class ThreadStore: @unchecked Sendable {
                 if let userId = row.text(9), let userName = row.text(10) {
                     message.slackAuthor = .init(userId: userId, userName: userName)
                 }
+                message.slackVia = row.text(11).flatMap(SlackVia.init(rawValue:))
+                message.slackMention = row.text(12).flatMap(SlackMention.init(rawValue:))
                 return message
             }
         }

@@ -9,6 +9,19 @@ public struct SlackThread: Sendable, Equatable {
 struct SlackRequest {
     let link: SlackThread
     let ts, text: String
+    var via: SlackVia = .app
+    var mention: SlackMention?
+    var ownerName: String?
+}
+
+struct SlackRequestContext: Equatable {
+    let id: String
+    let via: SlackVia
+    let mention: SlackMention?
+    let ownerResponded: Bool
+
+    // Request IDs are slack:<channel>:<message ts>, not the thread root ts.
+    var timestamp: Double? { id.split(separator: ":").last.flatMap { Double($0) } }
 }
 
 public struct SlackTodo: Sendable, Equatable, Identifiable {
@@ -39,6 +52,23 @@ extension ThreadStore {
 
     public func slackThreads() throws -> [SlackThread] {
         try readRows("SELECT \(Self.linkColumns) FROM slack_threads", [], decode: Self.decodeLink)
+    }
+
+    func latestSlackRequest(threadId: String) throws -> SlackRequestContext {
+        let result = try readRows("""
+            SELECT m.id, m.slack_via, m.slack_mention, EXISTS(
+                SELECT 1 FROM messages o WHERE o.thread_id = m.thread_id AND o.role = 'owner'
+                    AND o.created_at > m.created_at
+            ) FROM messages m WHERE m.thread_id = ? AND m.role = 'requester'
+            ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
+            """, [.text(threadId)]) { row in
+            guard let id = row.text(0) else { throw ThreadStoreError.invalidRow }
+            return SlackRequestContext(id: id, via: row.text(1).flatMap(SlackVia.init(rawValue:)) ?? .app,
+                                       mention: row.text(2).flatMap(SlackMention.init(rawValue:)),
+                                       ownerResponded: row.text(3) == "1")
+        }
+        guard let request = result.first else { throw UsageError(message: "No Slack request in this thread.") }
+        return request
     }
 
     public func slackTodos(threadId: String) throws -> [SlackTodo] {
@@ -97,9 +127,10 @@ extension ThreadStore {
                 guard existing.teamId == link.teamId else { throw ThreadStoreError.invalidRow }
             } else {
                 let suffix = link.channelId.hasPrefix("D") ? " (DM)" : " in #\(link.channelName)"
+                let title = link.requesterName + (request.ownerName.map { " mentioned \($0)" } ?? "") + suffix
                 _ = try db.change("""
                     INSERT INTO threads(id,title,status,created_at,updated_at) VALUES (?,?,'working',?,?)
-                    """, [.text(link.threadId), .text(link.requesterName + suffix), .date(link.createdAt), .date(link.createdAt)])
+                    """, [.text(link.threadId), .text(title), .date(link.createdAt), .date(link.createdAt)])
                 _ = try db.change("INSERT INTO slack_threads (\(Self.linkColumns)) VALUES (?,?,?,?,?,?,?,?,?)", [
                     .text(link.threadId), .text(link.teamId), .text(link.channelId), .text(link.channelName),
                     .text(link.threadTs), .text(link.requesterId), .text(link.requesterName),
@@ -112,6 +143,8 @@ extension ThreadStore {
             )
             message.slackAuthor = .init(userId: SlackContent.redacted(link.requesterId),
                                         userName: SlackContent.redacted(link.requesterName))
+            message.slackVia = request.via
+            message.slackMention = request.mention
             try db.saveSlackMessage(message, status: .working)
             try deliver(message)
             return true
@@ -134,11 +167,13 @@ extension ThreadStore {
 private extension SQLite {
     func saveSlackMessage(_ message: DockMessage, status: ThreadStatus) throws {
         _ = try change("""
-            INSERT INTO messages(id, thread_id, role, text, source, created_at, evidence, slack_user_id, slack_user_name)
-            VALUES (?,?,?,?,'slack',?,'[]',?,?)
+            INSERT INTO messages(id, thread_id, role, text, source, created_at, evidence, slack_user_id, slack_user_name,
+                                 slack_via, slack_mention)
+            VALUES (?,?,?,?,'slack',?,'[]',?,?,?,?)
             """, [.text(message.id), .text(message.threadId), .text(message.role.rawValue),
                   .text(message.text), .date(message.createdAt),
-                  .text(message.slackAuthor?.userId), .text(message.slackAuthor?.userName)])
+                  .text(message.slackAuthor?.userId), .text(message.slackAuthor?.userName),
+                  .text(message.slackVia?.rawValue), .text(message.slackMention?.rawValue)])
         _ = try change("UPDATE threads SET status = ?, finished_at = NULL WHERE id = ?",
                        [.text(status.rawValue), .text(message.threadId)])
     }
