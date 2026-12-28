@@ -74,10 +74,7 @@ public struct SlackAccount: Sendable, Equatable {
             // Some app-level tokens can only prove their identity in a Socket Mode hello.
         }
         let url = try await api.open(app)
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        guard !items.contains(where: { $0.name == "app_id" && $0.value != expected }) else {
-            throw SlackError.identityMismatch
-        }
+        // The URL's app_id is an opaque hash; the hello message carries the real app ID.
         try await SocketModeClient.connect(url: url, appId: expected, listen: listen)
     }
 
