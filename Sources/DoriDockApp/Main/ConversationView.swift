@@ -44,7 +44,7 @@ struct MessageRow: View, Equatable {
         case .owner: ownerBubble
         case .dori: doriBubble
         case .lane: laneCard
-        case .system: systemNote
+        case .system, .requester: systemNote
         }
     }
 
