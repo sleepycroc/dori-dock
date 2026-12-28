@@ -8,10 +8,11 @@ struct ProfileEditor: View {
     @State private var form: ProfileForm
     @State private var invalidField: ProfileForm.Field?
     @State private var message = ""
-    private let editing: Bool
+    private let originalProfile: DoriProfile?
+    private var editing: Bool { originalProfile != nil }
 
     init(profile: DoriProfile?) {
-        editing = profile != nil
+        originalProfile = profile
         _form = State(initialValue: ProfileForm(profile))
     }
 
@@ -35,6 +36,7 @@ struct ProfileEditor: View {
                     TextField("Lead session ID", text: $form.leadSession, prompt: Text("Optional"))
                     delivery
                 }
+                SlackProfileSection(form: $form, originalProfile: originalProfile)
             }
             .formStyle(.grouped)
             .onChange(of: form) { message = "" }
