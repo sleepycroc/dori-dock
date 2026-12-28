@@ -85,6 +85,48 @@ personal   config ~/.dori/config.json           ("stateDir": "~/.dori/state")   
 
 Register both in Settings, install hooks for each, and paste each profile's instructions into its own lead. Switch between them at the top of the main window.
 
+## Slack
+
+Attach a separate Slack app to each profile. Mentions in invited channels and direct messages to the bot
+create linked dock threads. Follow-ups in the Slack thread reuse that conversation. A requester arrives as
+`slack`, never `owner`, over the same inbound file or omo delivery. The bridge does not run work. Dori can
+answer in the linked thread and pass a request to the owner as a to-do. Only the owner in dori-dock can
+authorize work. Refresh the lead's instructions after attaching Slack.
+
+1. Attach Slack to a profile in Settings and choose the app name, owner name and sharing rules.
+2. Run `dori-dock slack manifest --dori ID` and create a Slack app from that JSON in the intended workspace.
+   Socket Mode is enabled. Generate an **app-level token** with `connections:write` separately in Basic Information.
+3. Have the workspace administrator install the app. Store its bot token and the app-level token in Settings
+   or pipe each from a secret manager into `dori-dock slack token --dori ID --kind bot` or `--kind app`.
+   Never put a token in an argument. A user token with `chat:write` is optional, only for sending as the
+   owner with explicit permission. Reinstall after changing OAuth scopes.
+4. Run `dori-dock slack status --dori ID` to verify the workspace and bind its IDs. Invite the app to the
+   channels it should see. Leave dori-dock running or run `slack listen` headlessly instead.
+
+Each profile stores tokens separately in `~/.dori-dock/<id>/slack/credentials.json` (directory `0700`,
+file `0600`, under `DORI_DOCK_HOME` if set), never in `settings.json`. The file lets the headless command
+read credentials without a Keychain prompt after each ad hoc rebuild. It is not encrypted: protect the
+account and its backups. Remove stored tokens before reusing a profile ID.
+
+```text
+dori-dock slack manifest --dori ID
+dori-dock slack token --dori ID --kind bot|app|user [--remove]
+dori-dock slack status --dori ID
+dori-dock slack policy --dori ID
+dori-dock slack listen --dori ID
+dori-dock slack read --dori ID --channel <#name|ID> [--thread TS] [--limit N]
+dori-dock slack reply --dori ID --thread REF --text T [--todo T] [--as-owner]
+dori-dock slack todo-done --dori ID --thread REF --todo TODO_ID
+```
+
+Quote channel names such as `'#dev'` in the shell. `read` returns allowed messages oldest first.
+`reply` accepts a dock reference, not a Slack destination. It posts as the app by default.
+`policy` describes audience, sharing, work requests, reading, owner identity and offline catch-up.
+By default, guests are excluded, work requests become to-dos, and conversation text, customer data and
+secrets stay private. Catch-up checks channel history since the last cursor; it does not import history
+before the first connection. For local mock testing only, set `DORI_DOCK_SLACK_API` to a loopback API
+base URL and use a separate `DORI_DOCK_HOME` with fake credentials.
+
 ## Use
 
 - **Floating panel.** A small pill shows the current Dori, its latest answer, how many jobs are running, and a green mark when one finished. It stays above other windows and does not activate dori-dock.
@@ -154,6 +196,7 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
   `lastSeenAt`, `laneKey`, `laneStatus` and `unseenDone`.
 - `messages` returns `thread` and the latest `messages` (default 200), oldest first, without marking seen.
   Messages have `id`, `role`, `text`, `source`, `createdAt`, `laneKey`, `evidence` and `segments`.
+  Slack questions have role `requester` and answers have role `dori`, both with source `slack`.
   Segments are `{"type":"text","text":"..."}` or `{"type":"file","path":"...","exists":true}`.
   Missing managed copies have `exists:false`; other missing paths remain text.
   `hasMore` says whether the thread has older messages. If so, `nextBefore` is the `--before` value that
@@ -205,7 +248,7 @@ Start with `wis` to record decisions, then run `wym` to execute the work. `wym` 
 
 ## Privacy
 
-dori-dock sends no telemetry and contacts no server directly unless you configure a speech server. Server recognition sends recorded audio to the recognition server. Server output sends reply text to the speech server. When you use `omo thread send`, dori-dock runs the local `omo` command, which talks to the local omo daemon; no new network service is contacted. Threads and messages stay in `~/.dori-dock` (or `DORI_DOCK_HOME`).
+dori-dock sends no telemetry. Slack profiles use Slack's Web API and Socket Mode to receive questions, read permitted context and post linked replies. Server recognition sends recorded audio to the configured recognition server. Server output sends reply text to the speech server. When you use `omo thread send`, dori-dock runs the local `omo` command, which talks to the local omo daemon. Local history stays in `~/.dori-dock` (or `DORI_DOCK_HOME`).
 
 System dictation runs on device when your Mac has a model for the chosen language. Otherwise the system may process audio remotely under its own privacy terms.
 

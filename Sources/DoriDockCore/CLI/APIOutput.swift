@@ -123,6 +123,8 @@ enum APIOutput {
 
         func segments(of message: DockMessage) -> [[String: Any]] {
             let text = message.text
+            // Slack text cannot designate files on the owner's Mac.
+            if message.source == .slack { return [["type": "text", "text": text]] }
             let recorded = Set(store.recordedCopies(of: message).map { Data($0.utf8) })
             var result: [[String: Any]] = []
             func segment(_ path: String, exists: Bool) -> [String: Any] {

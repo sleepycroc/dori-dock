@@ -3,6 +3,7 @@ import Foundation
 /// Who wrote a message.
 public enum MessageRole: String, Codable, Sendable, CaseIterable {
     case owner
+    case requester
     case dori
     case lane
     case system
@@ -13,6 +14,7 @@ public enum InputSource: String, Codable, Sendable, CaseIterable {
     case text
     case voice
     case cli
+    case slack
 }
 
 /// One message in a thread.

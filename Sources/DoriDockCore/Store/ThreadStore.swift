@@ -17,10 +17,29 @@ public final class ThreadStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func write(_ sql: String, _ values: [Binding]) throws -> Bool {
+    func write(_ sql: String, _ values: [Binding]) throws -> Bool {
         let changed = try lock.withLock { try database.change(sql, values) }
         if changed { StoreNotifier.post(profileId: profileId) }
         return changed
+    }
+
+    func readRows<T>(_ sql: String, _ values: [Binding], decode: (Row) throws -> T) throws -> [T] {
+        try lock.withLock { try database.query(sql, values, decode: decode) }
+    }
+
+    func transaction(_ body: (SQLite) throws -> Bool) throws {
+        let changed = try lock.withLock {
+            try database.execute("BEGIN IMMEDIATE")
+            do {
+                let changed = try body(database)
+                try database.execute("COMMIT")
+                return changed
+            } catch {
+                try database.execute("ROLLBACK")
+                throw error
+            }
+        }
+        if changed { StoreNotifier.post(profileId: profileId) }
     }
 
     private static let threadColumns = """

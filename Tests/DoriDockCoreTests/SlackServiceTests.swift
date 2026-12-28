@@ -1,0 +1,163 @@
+import XCTest
+@testable import DoriDockCore
+
+actor SlackFixture: SlackTransport {
+    private(set) var posts: [[String: String]] = []
+    private(set) var historyReads = 0
+    private var responses: [String: String] = [:]
+
+    func respond(to token: String, with body: String) {
+        responses["Bearer " + token] = body
+    }
+
+    func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let url = try XCTUnwrap(request.url)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ key: String) -> String? { query.first { $0.name == key }?.value }
+        let body: String
+        switch url.lastPathComponent {
+        case "auth.test":
+            let header = try XCTUnwrap(request.value(forHTTPHeaderField: "Authorization"))
+            if let response = responses[header] {
+                body = response
+            } else {
+                switch header {
+                case "Bearer xoxb-private":
+                    body = #"{"ok":true,"team":"Home","team_id":"T1","user_id":"U0","api_app_id":"A1","user":"Helper"}"#
+                case "Bearer xapp-private":
+                    body = #"{"ok":true,"api_app_id":"A1"}"#
+                case "Bearer xoxp-private":
+                    body = #"{"ok":true,"team_id":"T1","user_id":"UOWNER","app_id":"A1"}"#
+                default: body = #"{"ok":false,"error":"invalid_auth"}"#
+                }
+            }
+        case "apps.connections.open":
+            body = #"{"ok":true,"url":"ws://127.0.0.1:0/socket?ticket=unverified"}"#
+        case "users.info":
+            let guest = value("user") == "U2"
+            body = #"{"ok":true,"user":{"name":"Sam","is_restricted":\#(guest)}}"#
+        case "users.conversations":
+            body = #"{"ok":true,"channels":[{"id":"C1","name":"dev","is_member":true}]}"#
+        case "conversations.info":
+            let id = try XCTUnwrap(value("channel"))
+            body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_member":\#(id != "C9")}}"#
+        case "conversations.history":
+            historyReads += 1
+            body = """
+            {"ok":true,"messages":[
+              {"type":"message","text":"<@U0> missed","ts":"12.000001","user":"U1"},
+              {"type":"message","text":"ordinary","ts":"11.000001","user":"U1"}]}
+            """
+        case "chat.getPermalink":
+            body = #"{"ok":true,"permalink":"https://example.slack.com/archives/C1/p1"}"#
+        case "chat.postMessage":
+            posts.append(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody)))
+            body = #"{"ok":true}"#
+        default: throw SlackError.invalidResponse
+        }
+        return (Data(body.utf8), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200,
+                                                               httpVersion: nil, headerFields: nil)))
+    }
+}
+
+@MainActor
+final class SlackServiceTests: XCTestCase {
+    let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    let transport = SlackFixture()
+    var api: SlackAPI { SlackAPI(transport: transport) }
+    var settings: SettingsStore { SettingsStore(paths: paths, locations: .init()) }
+    var profile = DoriProfile(id: "a", name: "Work", workingDirectory: "~", slack: .init(appName: "App", ownerName: "Me"))
+
+    func service(omo: OmoClient = OmoClient(executable: nil)) async throws -> SlackService {
+        try settings.save(.init(profiles: [profile]))
+        try SlackCredentialStore(paths: paths, profileId: "a").save(kind: .bot, token: "xoxb-private")
+        let account = try SlackAccount(profile: profile, paths: paths)
+        return try await SlackService(account: account, api: api, omo: omo)
+    }
+
+    func event(_ json: String = #"{"type":"app_mention","channel":"C1","ts":"2.1","user":"U1","text":"<@U0> status?"}"#)
+        throws -> SlackEvent {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(SlackEvent.self, from: Data(json.utf8))
+    }
+
+    func testMentionDeduplicatesAndFollowUpUsesSameThread() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await service()
+        let store = app.threads.store
+        let first = try event()
+        async let live: Void = app.ingest(first)
+        async let replay: Void = app.ingest(first)
+        _ = try await (live, replay)
+        let thread = try XCTUnwrap(store.threads().first)
+        XCTAssertEqual(thread.title, "Sam in #dev")
+        XCTAssertEqual(thread.status, .working)
+        XCTAssertEqual(try store.slackThread(threadId: thread.id)?.permalink, "https://example.slack.com/archives/C1/p1")
+        let log = try String(contentsOf: paths.inboundFile("a"), encoding: .utf8)
+        XCTAssertEqual(log.split(separator: "\n").count, 1)
+        XCTAssertTrue(log.hasSuffix(" slack \"status?\" from=U1 channel=C1\n"))
+        try await app.ingest(event("""
+            {"type":"app_mention","channel":"C1","ts":"3.2","thread_ts":"2.1","user":"U1","text":"again"}
+            """))
+        XCTAssertEqual(try store.threads().count, 1)
+        let messages = try store.messages(threadId: thread.id)
+        XCTAssertEqual(messages.map(\.text), ["status?", "again"])
+        XCTAssertEqual(messages.map(\.role), [.requester, .requester])
+    }
+
+    func testGuestsRequireOptInAndDirectMessagesUseOmo() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let guest = try event("""
+            {"type":"message","channel_type":"im","channel":"D1","ts":"3","user":"U2","text":"hi"}
+            """)
+        let app = try await service()
+        try await app.ingest(guest)
+        XCTAssertTrue(try app.threads.store.threads().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.inboundFile("a").path))
+        let omo = try FakeOmo()
+        defer { omo.remove() }
+        profile.delivery = .omoThread(thread: "lead")
+        profile.slack?.whoCanAsk = .membersAndGuests
+        let allowed = try await service(omo: omo.client)
+        try await allowed.ingest(guest)
+        XCTAssertEqual(try allowed.threads.store.threads().first?.title, "Sam (DM)")
+        XCTAssertEqual(try omo.arguments()?.last?.hasSuffix(" slack \"hi\" from=U2 channel=D1"), true)
+    }
+
+    func testCatchUpReplaysOnlyUnseenMentionsAndOffSkipsHistory() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await service()
+        let store = app.threads.store
+        try store.advanceSlackCursor(channelId: "C1", ts: "10.0")
+        try await app.catchUp()
+        try await app.catchUp()
+        let thread = try XCTUnwrap(store.threads().first)
+        XCTAssertEqual(try store.messages(threadId: thread.id).map(\.text), ["missed"])
+        profile.slack?.catchUpWhenOffline = false
+        let off = try await service()
+        let before = await transport.historyReads
+        try await off.catchUp()
+        let after = await transport.historyReads
+        XCTAssertEqual(after, before)
+    }
+
+    func testReplyPostsToRootAndStoresAnswerAndOpenTodo() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await service()
+        try await app.ingest(event())
+        let store = app.threads.store
+        let id = try XCTUnwrap(store.threads().first?.id)
+        try await app.reply(.init(thread: "dock:" + id, text: "Passed on", todo: "Deploy", asOwner: false))
+        let posts = await transport.posts
+        XCTAssertEqual(posts, [["channel": "C1", "thread_ts": "2.1", "text": "Passed on"]])
+        let answer = try XCTUnwrap(store.messages(threadId: id).last)
+        XCTAssertEqual(answer.role, .dori)
+        XCTAssertEqual(answer.source, .slack)
+        let todo = try XCTUnwrap(store.slackTodos(threadId: id).first)
+        XCTAssertEqual(todo.status, .open)
+        XCTAssertEqual(todo.text, "Deploy")
+        try store.completeSlackTodo(threadId: id, todoId: todo.id)
+        XCTAssertEqual(try store.slackTodos(threadId: id).first?.status, .done)
+    }
+}

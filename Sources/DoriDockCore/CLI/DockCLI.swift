@@ -5,11 +5,11 @@ public struct CLIResult: Sendable {
     public let stdout: String
     public let stderr: String
 
-    fileprivate static func success(_ output: String = "") -> Self {
+    static func success(_ output: String = "") -> Self {
         Self(exitCode: 0, stdout: output, stderr: "")
     }
 
-    fileprivate static func failure(_ message: String, code: Int32 = 1) -> Self {
+    static func failure(_ message: String, code: Int32 = 1) -> Self {
         let line = message.split(whereSeparator: \.isNewline).joined(separator: " ")
         return Self(exitCode: code, stdout: "", stderr: "dori-dock: \(line)")
     }
@@ -29,6 +29,21 @@ public struct DockCLI: Sendable {
     }
 
     /// Arguments exclude argv[0]. The caller writes each nonempty stream with a trailing newline.
+    public func execute(_ arguments: [String], api: SlackAPI = SlackAPI(),
+                        emit: @Sendable (String) -> Void = { _ in }) async -> CLIResult {
+        guard arguments.first == "slack" else { return run(arguments, emit: emit) }
+        do {
+            let command = try SlackCommand(arguments.dropFirst())
+            return .success(try await command.run(paths: paths, api: api, omo: omo))
+        } catch SlackCredentialStore.Failure.invalidToken {
+            return .failure(SlackCredentialStore.Failure.invalidToken.localizedDescription, code: 64)
+        } catch ThreadServiceError.invalidThread, ThreadStoreError.missingThread {
+            return .failure("Expected a Slack-linked thread.", code: 64)
+        } catch {
+            return .failure(SlackError.report(error), code: error is UsageError ? 64 : 1)
+        }
+    }
+
     /// `inbound` without `--once` does not return until it fails; it passes each new line to `emit`.
     public func run(_ arguments: [String], emit: (String) -> Void = { _ in }) -> CLIResult {
         switch arguments {

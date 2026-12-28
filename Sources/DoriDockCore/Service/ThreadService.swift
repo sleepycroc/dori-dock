@@ -110,7 +110,7 @@ public struct ThreadService: Sendable {
         }
     }
 
-    private func deliver(_ line: InboundLine, message: DockMessage, journal: SendJournal?) throws {
+    func deliver(_ line: InboundLine, message: DockMessage, journal: SendJournal?) throws {
         switch profile.delivery {
         case .inboundFile:
             guard let journal else { return try writer.append(line) }

@@ -52,6 +52,8 @@ final class AppModel {
     @ObservationIgnored private var services: [DoriProfile: ThreadService] = [:]
     @ObservationIgnored private var observer: StoreNotifier.Token?
     @ObservationIgnored private var periodic: Task<Void, Never>?
+    private let slackListeners = SlackListeners()
+    var slackStatus: [String: SlackStatus] { slackListeners.status }
 
     init() {
         reloadSettings()
@@ -66,6 +68,7 @@ final class AppModel {
             try state.reload(from: settingsStore)
             activateProfile()
         } catch {
+            slackListeners.reconcile([])
             lastError = String(describing: error)
         }
     }
@@ -88,6 +91,7 @@ final class AppModel {
 
     private func activateProfile() {
         periodic?.cancel()
+        slackListeners.reconcile(profiles)
         observer = nil
         services = services.filter { profiles.contains($0.key) }
         messages = []
@@ -118,7 +122,19 @@ final class AppModel {
                 }
                 self?.refresh()
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                self?.refreshSlackSettings()
             }
+        }
+    }
+
+    private func refreshSlackSettings() {
+        do {
+            // Also pick up token rotations and connection checks performed by the CLI.
+            if try settingsStore.load() != settings { reloadSettings() }
+            else { slackListeners.reconcile(profiles) }
+        } catch {
+            slackListeners.reconcile([])
+            lastError = String(describing: error)
         }
     }
 

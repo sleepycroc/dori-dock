@@ -50,7 +50,7 @@ enum APICommand {
             self = try .messages(required("--dori"), required("--thread"), before: take("--before"), limit: limit)
         case "send":
             let id = try SendJournal.canonicalID(take("--message-id") ?? UUID().uuidString)
-            guard let source = InputSource(rawValue: take("--source") ?? "text"), source != .cli else {
+            guard let source = InputSource(rawValue: take("--source") ?? "text"), [.text, .voice].contains(source) else {
                 throw UsageError(message: "Expected --source text or voice")
             }
             let text = take("--text") ?? ""

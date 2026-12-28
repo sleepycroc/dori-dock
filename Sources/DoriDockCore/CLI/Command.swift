@@ -29,6 +29,16 @@ enum Command {
       --help
       --version
 
+    Slack (create an app-level token with connections:write separately):
+      slack reply --dori ID --thread REF --text T [--todo T] [--as-owner]
+      slack todo-done --dori ID --thread REF --todo TODO_ID
+      slack read --dori ID --channel <#name|ID> [--thread TS] [--limit N]
+      slack policy --dori ID
+      slack status --dori ID
+      slack token --dori ID --kind bot|app|user [--remove] (token from stdin only)
+      slack manifest --dori ID
+      slack listen --dori ID
+
     API for external clients (JSON, additive-only within version 1):
       api version
       api profiles

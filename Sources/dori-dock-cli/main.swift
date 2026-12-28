@@ -1,9 +1,8 @@
 import DoriDockCore
 import Foundation
 
-let result = DockCLI().run(Array(CommandLine.arguments.dropFirst()), emit: {
-    print($0)
-    fflush(stdout)
+let result = await DockCLI().execute(Array(CommandLine.arguments.dropFirst()), emit: {
+    FileHandle.standardOutput.write(Data(($0 + "\n").utf8))
 })
 if !result.stdout.isEmpty { print(result.stdout) }
 if !result.stderr.isEmpty {

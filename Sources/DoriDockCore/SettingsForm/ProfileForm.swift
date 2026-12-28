@@ -20,10 +20,16 @@ public struct ProfileForm: Sendable, Equatable {
     public var omoThread: String
     /// KEY=value pairs separated by whitespace.
     public var omoEnvironment: String
+    public var slack: SlackSettings?
+
+    public mutating func attachSlack() {
+        if slack == nil { slack = SlackSettings(appName: name, ownerName: name) }
+    }
 
     public init(_ profile: DoriProfile? = nil) {
         id = profile?.id ?? ""
         name = profile?.name ?? ""
+        slack = profile?.slack
         workingDirectory = profile?.workingDirectory ?? ""
         configPath = profile?.configPath ?? DoriProfile.defaultConfigPath
         stateDirOverride = profile?.stateDirOverride ?? ""
@@ -55,7 +61,7 @@ public struct ProfileForm: Sendable, Equatable {
             id: id, name: name, workingDirectory: workingDirectory,
             configPath: configPath.isEmpty ? DoriProfile.defaultConfigPath : configPath,
             stateDirOverride: stateDirOverride.isEmpty ? nil : stateDirOverride,
-            runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead
+            runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead, slack: slack
         )
     }
 
@@ -73,7 +79,7 @@ public struct ProfileForm: Sendable, Equatable {
 extension SettingsValidationError {
     public var formField: ProfileForm.Field? {
         switch self {
-        case .invalidSpeechURL, .emptySpeechModel: nil
+        case .invalidSpeechURL, .emptySpeechModel, .invalidSlackNames, .invalidSlackMember, .sharedSlackApp: nil
         case .invalidId, .duplicateId, .unknownProfile: .id
         case .emptyName: .name
         case .sharedConfigPath, .unreadableConfig: .configPath
