@@ -127,17 +127,12 @@ struct ProfileEditor: View {
 
     private func save() {
         do {
-            let profileToSave = try SlackProfileEditorState.profileForSave(
+            try SlackProfileEditorState.saveProfile(
                 form: &form,
                 baselineOwnerMention: &baselineOwnerMention,
                 editing: editing,
                 store: model.settingsStore
             )
-            if editing {
-                try model.settingsStore.update(profileToSave)
-            } else {
-                try model.settingsStore.add(profileToSave)
-            }
             model.reloadSettings()
             dismiss()
         } catch {

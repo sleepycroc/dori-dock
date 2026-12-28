@@ -1,3 +1,4 @@
+import Darwin
 import DoriDockCore
 @testable import DoriDockApp
 import Foundation
@@ -122,6 +123,27 @@ private actor ObservingSlackTransport: SlackTransport {
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         observed.append(try store.load())
         return slackResponse(validBotIdentity, for: request)
+    }
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func get() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: Value) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
     }
 }
 
@@ -730,16 +752,92 @@ struct SlackSettingsUITests {
         try store.update(cliUpdated)
 
         // Saving the form preserves the CLI's ownerMention changes alongside the user's name edit.
-        let toSave = try SlackProfileEditorState.profileForSave(
+        try SlackProfileEditorState.saveProfile(
             form: &form,
             baselineOwnerMention: &baseline,
             editing: true,
             store: store
         )
-        try store.update(toSave)
         let persisted = try store.load().profiles.first!
         #expect(persisted.name == "Work Updated")
         #expect(persisted.slack?.ownerMention == cliUpdated.slack?.ownerMention)
+
+        // When a CLI write holds the data-root exclusive lock and commits an ownerMention change right before
+        // saveProfile acquires the lock, the locked save loads the fresh CLI changes and preserves untouched ownerMention,
+        // while explicit form edits to ownerMention still win.
+        let lockFD = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        #expect(lockFD >= 0)
+        defer { if lockFD >= 0 { close(lockFD) } }
+        #expect(flock(lockFD, LOCK_EX) == 0)
+
+        let untouchedForm = {
+            var copy = ProfileForm(persisted)
+            copy.name = "Work Locked Save"
+            return copy
+        }()
+        let untouchedBaseline = persisted.slack!.ownerMention
+
+        let arrivedBox = LockedBox(false)
+        let finished = DispatchSemaphore(value: 0)
+        let saveOutcome = LockedBox<Result<(ProfileForm, SlackOwnerMention), Error>?>(nil)
+        let worker = Thread {
+            var localForm = untouchedForm
+            var localBaseline = untouchedBaseline
+            arrivedBox.set(true)
+            let result = Result {
+                try SlackProfileEditorState.saveProfile(
+                    form: &localForm,
+                    baselineOwnerMention: &localBaseline,
+                    editing: true,
+                    store: store
+                )
+                return (localForm, localBaseline)
+            }
+            saveOutcome.set(result)
+            finished.signal()
+        }
+        worker.start()
+        // Wait until worker has started and is blocked on flock(LOCK_EX) (flock cannot immediately acquire while lockFD holds LOCK_EX).
+        while !arrivedBox.get() {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
+        }
+        // Verify saveOutcome is still nil while lockFD holds LOCK_EX, proving saveProfile blocks on the data-root lock.
+        #expect(saveOutcome.get() == nil)
+        var currentSettings = try store.load()
+        currentSettings.profiles[0].slack?.ownerMention.rules = "CLI edit right before locked save"
+        currentSettings.profiles[0].slack?.ownerMention.lookup = .knownContext
+        try store.save(currentSettings)
+        #expect(saveOutcome.get() == nil)
+        #expect(flock(lockFD, LOCK_UN) == 0)
+
+        #expect(finished.wait(timeout: .now() + 5) == .success)
+        let (reconciledForm, reconciledBaseline) = try saveOutcome.get()!.get()
+        let afterLockedSave = try store.load().profiles.first!
+        #expect(afterLockedSave.name == "Work Locked Save")
+        #expect(afterLockedSave.slack?.ownerMention.rules == "CLI edit right before locked save")
+        #expect(afterLockedSave.slack?.ownerMention.lookup == .knownContext)
+        #expect(reconciledForm.slack?.ownerMention.rules == "CLI edit right before locked save")
+        #expect(reconciledBaseline.rules == "CLI edit right before locked save")
+
+        // When the form DID edit ownerMention, form edits still win over external ownerMention changes.
+        var editedForm = ProfileForm(afterLockedSave)
+        var editedBaseline = afterLockedSave.slack!.ownerMention
+        editedForm.name = "Work Form Wins"
+        editedForm.slack?.ownerMention.rules = "Form explicit rule"
+
+        var competingSettings = try store.load()
+        competingSettings.profiles[0].slack?.ownerMention.rules = "Background CLI rule"
+        try store.save(competingSettings)
+
+        try SlackProfileEditorState.saveProfile(
+            form: &editedForm,
+            baselineOwnerMention: &editedBaseline,
+            editing: true,
+            store: store
+        )
+        let afterFormWins = try store.load().profiles.first!
+        #expect(afterFormWins.name == "Work Form Wins")
+        #expect(afterFormWins.slack?.ownerMention.rules == "Form explicit rule")
 
         // Also verify live reconciliation updates the form while open when untouched,
         // but keeps explicit form edits to ownerMention when the user did edit ownerMention.

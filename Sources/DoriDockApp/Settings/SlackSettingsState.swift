@@ -557,24 +557,37 @@ struct SlackProfileEditorState: Equatable {
         }
     }
 
-    /// Ensures the profile being saved does not overwrite external `ownerMention` changes from `dori-dock slack mention`
-    /// when the user did not edit `ownerMention` in this form.
-    static func profileForSave(
+    /// Saves an edited or added profile while serializing against concurrent `dori-dock slack mention`
+    /// writes under the data-root exclusive lock so untouched `ownerMention` settings are preserved.
+    static func saveProfile(
         form: inout ProfileForm,
         baselineOwnerMention: inout SlackOwnerMention,
         editing: Bool,
         store: SettingsStore
-    ) throws -> DoriProfile {
-        if editing, form.slack != nil {
-            let latestSaved = try store.load().profiles.first(where: { $0.id == form.id })
-            if let savedMention = latestSaved?.slack?.ownerMention,
-               savedMention != baselineOwnerMention,
-               form.slack?.ownerMention == baselineOwnerMention {
-                form.slack?.ownerMention = savedMention
-                baselineOwnerMention = savedMention
+    ) throws {
+        if editing {
+            var nextForm = form
+            var nextBaseline = baselineOwnerMention
+            try store.update(id: form.id) { latestSaved in
+                var workingForm = nextForm
+                var workingBaseline = nextBaseline
+                if workingForm.slack != nil,
+                   let savedMention = latestSaved.slack?.ownerMention,
+                   savedMention != workingBaseline,
+                   workingForm.slack?.ownerMention == workingBaseline {
+                    workingForm.slack?.ownerMention = savedMention
+                    workingBaseline = savedMention
+                }
+                let prepared = workingForm.profile
+                nextForm = workingForm
+                nextBaseline = workingBaseline
+                return prepared
             }
+            form = nextForm
+            baselineOwnerMention = nextBaseline
+        } else {
+            try store.add(form.profile)
         }
-        return form.profile
     }
 
     static func parseMemberIDs(_ text: String) -> [String] {
