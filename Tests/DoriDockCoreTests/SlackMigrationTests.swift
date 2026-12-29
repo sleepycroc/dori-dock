@@ -46,7 +46,7 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["Keep this"])
         XCTAssertNil(messages.first?.slackAuthor)
         XCTAssertEqual(try store.slackThread(threadId: "t")?.requesterName, "Sam")
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["5"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["6"])
     }
 
     func testV4KeepsAuthorAndAddsNullableMentionMetadata() throws {
@@ -60,6 +60,7 @@ final class SlackMigrationTests: XCTestCase {
             let fixture = """
                 CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
                 INSERT INTO schema_migrations VALUES (1),(2),(3),(4);
+                CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY, channel_id TEXT);
                 CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence,
                                       slack_user_id,slack_user_name);
                 INSERT INTO messages VALUES ('m','t','requester','Keep this',NULL,'slack',1,NULL,'[]','U1','Sam');
@@ -71,7 +72,42 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(old.slackAuthor?.userName, "Sam")
         XCTAssertNil(old.slackVia)
         XCTAssertNil(old.slackMention)
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["5"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["6"])
+    }
+
+    func testV5PreservesRoutesAndBackfillsFirstReplyAndLatestSlackActivity() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try FileManager.default.createDirectory(at: paths.profileDirectory("a"), withIntermediateDirectories: true)
+        do {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(paths.storeFile("a").path, &db), SQLITE_OK)
+            defer { sqlite3_close_v2(db) }
+            let fixture = """
+                CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+                INSERT INTO schema_migrations VALUES (5);
+                CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY, channel_id TEXT);
+                INSERT INTO slack_threads VALUES ('t','C1');
+                CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence,
+                    slack_user_id,slack_user_name,slack_via TEXT CHECK(slack_via IN ('app','owner','both')),slack_mention);
+                INSERT INTO messages VALUES
+                    ('a','t','dori','First',NULL,'slack',10,NULL,'[]',NULL,NULL,NULL,NULL),
+                    ('b','t','dori','Second',NULL,'slack',20,NULL,'[]',NULL,NULL,NULL,NULL),
+                    ('slack:C1:978307230.5','t','requester','More',NULL,'slack',40,NULL,'[]','U1','Sam','both','here'),
+                    ('c','t','dori','Local',NULL,'cli',50,NULL,'[]',NULL,NULL,NULL,NULL);
+                """
+            XCTAssertEqual(sqlite3_exec(db, fixture, nil, nil, nil), SQLITE_OK)
+        }
+        let store = try ThreadStore(profileId: "a", paths: paths)
+        let messages = try store.messages(threadId: "t")
+        XCTAssertEqual(messages.map(\.text), ["First", "Second", "More", "Local"])
+        XCTAssertEqual(messages[2].slackVia, .both)
+        XCTAssertEqual(messages[2].slackMention, .here)
+        let times = try store.readRows("SELECT app_replied_at, last_activity_at FROM slack_threads", []) {
+            [$0.text(0), $0.text(1)]
+        }
+        XCTAssertEqual(times, [["978307210.0", "978307230.5"]])
+        XCTAssertTrue(try store.write("UPDATE messages SET slack_via = 'followUp' WHERE id = 'a'", []))
     }
 
     func testV2HistorySurvivesAndNewSlackTablesAreWritable() throws {
