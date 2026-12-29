@@ -92,6 +92,7 @@ public struct ProfileForm: Sendable, Equatable {
 extension SettingsValidationError {
     public var formField: ProfileForm.Field? {
         switch self {
+        case .invalidGitHubLogin, .sharedGitHubLogin: nil
         case .invalidSlackRequest: nil
         case .invalidSpeechURL, .emptySpeechModel, .invalidSlackNames, .invalidSlackMember, .sharedSlackApp, .invalidSlackMode: nil
         case .missingSlackOwner, .invalidSlackChannel, .invalidSlackGroup, .slackRulesTooLong, .slackTokenInRules: nil

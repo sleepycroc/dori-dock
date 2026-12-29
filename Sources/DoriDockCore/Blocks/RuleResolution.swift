@@ -1,10 +1,22 @@
 import Foundation
 
 extension DockRule {
+    var canonicalOrigins: [String]? {
+        guard when.rawValue.hasPrefix("github.") else { return conditions.origins }
+        return conditions.origins?.map { $0.lowercased() }
+    }
+
+    var normalizedOriginsRule: Self {
+        var rule = self
+        rule.conditions.origins = canonicalOrigins
+        return rule
+    }
+
     func matches(_ event: SourceEvent) -> Bool {
+        let origin = event.source == .github ? event.container.lowercased() : event.container
         guard enabled, when == event.kind,
               conditions.senders?.contains(event.senderId) != false,
-              conditions.origins?.contains(event.container) != false else { return false }
+              canonicalOrigins?.contains(origin) != false else { return false }
         switch (conditions.requester, event.requester) {
         case (nil, _), (.owner, .owner), (.other, .other): return true
         default: return false

@@ -81,6 +81,7 @@ final class AppModel {
     @ObservationIgnored private var observer: StoreNotifier.Token?
     @ObservationIgnored private var periodic: Task<Void, Never>?
     private let slackListeners: SlackListeners
+    let githubListeners: GitHubListeners
     var slackStatus: [String: SlackStatus] { slackListeners.status }
 
     init(
@@ -93,6 +94,7 @@ final class AppModel {
         self.runsPeriodicSync = runsPeriodicSync
         settingsStore = SettingsStore(paths: paths, locations: locations)
         slackListeners = SlackListeners(paths: paths)
+        githubListeners = GitHubListeners(paths: paths)
         reloadSettings()
     }
 
@@ -105,7 +107,7 @@ final class AppModel {
             try state.reload(from: settingsStore)
             activateProfile()
         } catch {
-            slackListeners.reconcile([])
+            reconcileListeners([])
             lastError = String(describing: error)
         }
     }
@@ -128,7 +130,7 @@ final class AppModel {
 
     private func activateProfile() {
         periodic?.cancel()
-        if runsPeriodicSync { slackListeners.reconcile(profiles) }
+        if runsPeriodicSync { reconcileListeners(profiles) }
         observer = nil
         services = services.filter { profiles.contains($0.key) }
         let currentProfileId = selectedProfile?.id
@@ -175,18 +177,23 @@ final class AppModel {
                 }
                 self?.refresh()
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                self?.refreshSlackSettings()
+                self?.refreshListenerSettings()
             }
         }
     }
 
-    private func refreshSlackSettings() {
+    private func reconcileListeners(_ profiles: [DoriProfile]) {
+        slackListeners.reconcile(profiles)
+        githubListeners.reconcile(profiles)
+    }
+
+    private func refreshListenerSettings() {
         do {
             // Also pick up token rotations and connection checks performed by the CLI.
             if try settingsStore.load() != settings { reloadSettings() }
-            else { slackListeners.reconcile(profiles) }
+            else { reconcileListeners(profiles) }
         } catch {
-            slackListeners.reconcile([])
+            reconcileListeners([])
             lastError = String(describing: error)
         }
     }

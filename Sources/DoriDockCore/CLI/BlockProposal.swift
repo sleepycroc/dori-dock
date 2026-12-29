@@ -21,7 +21,7 @@ extension BlockCommand {
             if op == "add" {
                 guard value("--rule") == nil else { throw Self.invalid }
             } else if original == nil { throw Self.invalid }
-            let proposed = try rule(op, profile, original)
+            let proposed = try rule(op, profile, original)?.normalizedOriginsRule
             let snapshot = DefaultRuleSnapshot(original: original, proposed: proposed, slack: profile.slack)
             return (.rule(original: original, proposed: proposed, snapshot: snapshot),
                     "\(op) rule \((proposed ?? original)?.summary ?? "")")
@@ -70,8 +70,7 @@ extension BlockCommand {
         let kind: DockEventKind = try parse(value("--when") ?? old?.when.rawValue ?? "")
         let action: DockRuleAction = try parse(value("--action") ?? old?.action.rawValue ?? "")
         var rule = old ?? DockRule(name: kind.rawValue, when: kind, action: action,
-                                   placement: kind.rawValue.hasPrefix("github.") ? .newConversation : .slackDori,
-                                   createdAt: Date())
+                                   placement: kind.rawValue.hasPrefix("github.") ? .newConversation : .slackDori)
         rule.when = kind
         rule.action = action
         if let name = value("--name") { rule.name = name }

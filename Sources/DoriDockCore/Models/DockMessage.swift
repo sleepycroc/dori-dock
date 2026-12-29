@@ -18,6 +18,7 @@ public enum InputSource: String, Codable, Sendable, CaseIterable {
     case voice
     case cli
     case slack
+    case github
 }
 
 /// One message in a thread.

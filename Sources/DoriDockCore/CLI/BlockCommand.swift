@@ -138,9 +138,13 @@ struct BlockCommand {
                 return
             }
             guard current == old else { throw stale }
+            let new = new?.normalizedOriginsRule
             if let i = state.rules.firstIndex(where: { $0.id == id }) {
                 if let new { state.rules[i] = new } else { state.rules.remove(at: i) }
-            } else if let new { state.rules.append(new) }
+            } else if var new {
+                new.createdAt = Date()
+                state.rules.append(new)
+            }
         case ("view", .views(let old, let new)):
             guard state.effectiveViews == old else { throw stale }
             state.views = new

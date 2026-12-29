@@ -30,7 +30,25 @@ public struct DockCLI: Sendable {
 
     /// Arguments exclude argv[0]. The caller writes each nonempty stream with a trailing newline.
     public func execute(_ arguments: [String], api: SlackAPI = SlackAPI(),
+                        githubTransport: (any GitHubTransport)? = nil,
+                        stdin: @Sendable () -> String? = { readLine() },
                         emit: @Sendable (String) -> Void = { _ in }) async -> CLIResult {
+        if arguments.first == "github" {
+            do {
+                let command = try GitHubCommand(arguments.dropFirst())
+                return try await command.run(paths: paths, transport: githubTransport, omo: omo, stdin: stdin)
+            } catch let error as UsageError {
+                return .failure(error.message, code: 64)
+            } catch let error as GitHubError {
+                return .failure(error.localizedDescription)
+            } catch let error as GitHubCredentialStore.Failure {
+                return .failure(error.localizedDescription)
+            } catch SettingsValidationError.sharedGitHubLogin {
+                return .failure(SettingsValidationError.sharedGitHubLogin.description)
+            } catch {
+                return .failure("GitHub operation failed.")
+            }
+        }
         guard arguments.first == "slack" else { return run(arguments, emit: emit) }
         do {
             let command = try SlackCommand(arguments.dropFirst())
