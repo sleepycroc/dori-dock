@@ -607,4 +607,40 @@ struct BlocksSettingsUITests {
         #expect(try account.loadToken() == nil)
         #expect(connection.login == nil)
     }
+
+    @Test(arguments: [false, true])
+    func disconnectFromAnotherEditorOrTheCliRetiresAPendingConnect(viaCLI: Bool) async throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+        let account = GitHubAccount(
+            paths: fixture.paths, profileId: "work", locations: ProfileLocations(homeDirectory: fixture.root.path)
+        )
+        try await account.connect(
+            token: "ghp_originaltoken0123456789", expectedLogin: "sleepycroc",
+            transport: GitHubUserFixture(login: "sleepycroc")
+        )
+        let gate = GatedGitHubTransport(login: "octocat")
+        var arrivals = gate.arrivals.makeAsyncIterator()
+        var dismissed: GitHubConnectionModel? = GitHubConnectionModel(account: account, login: "sleepycroc", transport: gate)
+        dismissed?.beginChange()
+        dismissed?.expectedLogin = "octocat"
+        dismissed?.token = "ghp_replacement0123456789"
+        let pending = Task { [dismissed] in await dismissed?.connect() }
+        _ = await arrivals.next()
+        dismissed = nil
+
+        if viaCLI {
+            let result = await DockCLI(paths: fixture.paths).execute(["github", "disconnect", "--dori", "work"])
+            #expect(result.exitCode == 0, Comment(rawValue: result.stderr))
+        } else {
+            let reopened = GitHubConnectionModel(account: account, login: "sleepycroc")
+            reopened.disconnect()
+            #expect(reopened.login == nil)
+        }
+        #expect(try fixture.work().github == nil)
+        gate.release()
+        await pending.value
+        #expect(try fixture.work().github == nil)
+        #expect(try account.loadToken() == nil)
+    }
 }
