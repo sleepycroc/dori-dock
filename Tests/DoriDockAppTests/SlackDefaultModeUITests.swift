@@ -68,7 +68,7 @@ struct SlackDefaultModeUITests {
         let view: NSHostingView<V>
     }
 
-    private func render<V: View>(_ rootView: V, width: CGFloat = 680, height: CGFloat = 1600) -> Hosted<V> {
+    private func render<V: View>(_ rootView: V, width: CGFloat = 680, height: CGFloat = 2400) -> Hosted<V> {
         _ = Self.keepAliveWindow
         let frame = CGRect(x: -30_000, y: -30_000, width: width, height: height)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -108,6 +108,22 @@ struct SlackDefaultModeUITests {
             if let button = subview as? NSButton, !button.title.isEmpty { values.insert(button.title) }
         }
         return values
+    }
+
+    private func renderedStringCounts(in view: NSView) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for subview in descendants(of: view) where !subview.isHiddenOrHasHiddenAncestor {
+            if let field = subview as? NSTextField, !field.stringValue.isEmpty {
+                counts[field.stringValue, default: 0] += 1
+            }
+            if let textView = subview as? NSTextView, !textView.string.isEmpty {
+                counts[textView.string, default: 0] += 1
+            }
+            if let button = subview as? NSButton, !button.title.isEmpty {
+                counts[button.title, default: 0] += 1
+            }
+        }
+        return counts
     }
 
     private func toggleSwitches(in view: NSView) -> [NSSwitch] {
@@ -173,6 +189,68 @@ struct SlackDefaultModeUITests {
         harness.form.slack?.ownerMention.ownerUserName = "Geonhee"
         settleLayout(hosted.view)
         #expect(renderedStrings(in: hosted.view).contains("Needs your linked Slack account (Linked: Geonhee, UOWNER)"))
+    }
+
+    @Test func defaultLabelsStayVisibleAndChangedMarksAppearWhenSavedProfileDiffersFromCoreDefaults() throws {
+        let (root, _, store) = makeScratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let initial = makeSavedWorkProfile(root: root)
+        try store.add(initial)
+
+        let coreDefaults = SlackSettings(appName: "", ownerName: "")
+        let freshForm = ProfileForm(initial)
+        let freshHarness = HostedDefaultModeHarness(form: freshForm)
+        let freshHosted = render(HostedDefaultModeView(harness: freshHarness), height: 2600)
+        defer { close(freshHosted) }
+
+        let freshStrings = renderedStrings(in: freshHosted.view)
+        let freshCounts = renderedStringCounts(in: freshHosted.view)
+        #expect(freshCounts["Default: On"] == 10)
+        #expect(freshCounts["Default: Off"] == 4)
+        #expect(freshCounts["Default: \(SlackDefaultModeEditorState.actionLabel(coreDefaults.capabilities.requests.defaultAction))"] == 1)
+        #expect(freshCounts["Default: Everyone (members, guests, Slack Connect, other bots)"] == 1)
+        #expect(freshCounts["Default: Channels it was invited to and its DMs"] == 1)
+        #expect(freshCounts["Default: No overrides"] == 3)
+        #expect(!freshStrings.contains { $0.contains("Changed from default") })
+
+        let writeStore = SlackModesStore(profileId: "work", settingsStore: store)
+        var editForm = ProfileForm(initial)
+        var editState = SlackDefaultModeEditorState(slack: editForm.slack)
+        #expect(editState.setCapability(\.receipt, to: false, in: &editForm, store: writeStore))
+        #expect(editState.setDefaultRequestAction(.now, in: &editForm, store: writeStore))
+
+        let reloaded = try #require(store.load().profiles.first { $0.id == "work" })
+        #expect(reloaded.slack?.capabilities.receipt == false)
+        #expect(reloaded.slack?.capabilities.requests.defaultAction == .now)
+
+        let savedHarness = HostedDefaultModeHarness(form: ProfileForm(reloaded), store: writeStore)
+        let savedHosted = render(HostedDefaultModeView(harness: savedHarness), height: 2600)
+        defer { close(savedHosted) }
+
+        let savedCounts = renderedStringCounts(in: savedHosted.view)
+        #expect(savedCounts["Default: On · Changed from default"] == 1)
+        #expect(savedCounts["Default: To-do until my OK · Changed from default"] == 1)
+        #expect(savedCounts["Default: On"] == 9)
+        #expect(savedCounts["Default: Off"] == 4)
+        #expect(savedCounts["Default: Everyone (members, guests, Slack Connect, other bots)"] == 1)
+        #expect(savedCounts["Default: Channels it was invited to and its DMs"] == 1)
+        #expect(savedCounts["Default: No overrides"] == 3)
+        #expect(savedCounts.filter { $0.key.contains("Changed from default") }.values.reduce(0, +) == 2)
+
+        let switches = toggleSwitches(in: savedHosted.view)
+        #expect(switches.count == 14)
+        #expect(switches.filter { $0.state == .on }.count == 9)
+        #expect(switches.filter { $0.state == .off }.count == 5)
+        // Ordered capability switches: [0] DM, [1] @app, [2] untagged, [3] postFirst, [4] editOwn, [5] receipt, [6] settingsFromSlack, [7] sendAsOwner, [8..13] sharing
+        #expect(switches.map(\.state) == [
+            .on, .on, .off,
+            .on, .on, .off, .on,
+            .off,
+            .on, .on, .on, .on, .off, .off,
+        ])
+
+        let savedButtonTitles = descendants(of: savedHosted.view).compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty }
+        #expect(savedButtonTitles.contains("Do now"))
     }
 
     @Test func savedProfileCapabilityWriteThroughAppliesOnlyTouchedFieldPreservingConcurrentDiskEdits() throws {

@@ -35,6 +35,89 @@ struct SlackDefaultModeEditorState: Equatable, Sendable {
         var errorDescription: String? { SlackModesEditorState.slackNotSavedMessage }
     }
 
+    static let coreDefaultCapabilities = SlackCapabilities()
+    static let coreDefaultRequestPolicy = SlackRequestPolicy()
+    static let coreDefaultSlackSettings = SlackSettings(appName: "", ownerName: "")
+
+    static func toggleLabel(_ value: Bool) -> String {
+        value ? "On" : "Off"
+    }
+
+    static func audienceLabel(_ choice: SlackAudienceChoice) -> String {
+        switch choice {
+        case .everyone: "Everyone (members, guests, Slack Connect, other bots)"
+        case .members: "Workspace members, guests excluded"
+        case .membersAndGuests: "Members and guests"
+        case .selectedPeople: "Selected people"
+        }
+    }
+
+    static func audienceLabel(_ audience: SlackAudience) -> String {
+        audienceLabel(SlackProfileEditorState.audienceChoice(for: audience))
+    }
+
+    static func readScopeLabel(_ scope: SlackReadScope) -> String {
+        switch scope {
+        case .invitedChannelsAndDirectMessages: "Channels it was invited to and its DMs"
+        case .invitedChannelsOnly: "Invited channels only"
+        case .publicChannels: "Public channels too"
+        }
+    }
+
+    static func defaultStatusText(defaultLabel: String, changed: Bool) -> String {
+        changed ? "Default: \(defaultLabel) · Changed from default" : "Default: \(defaultLabel)"
+    }
+
+    static func capabilityStatusText(
+        _ keyPath: KeyPath<SlackCapabilities, Bool>,
+        in slack: SlackSettings
+    ) -> String {
+        let defaultValue = coreDefaultCapabilities[keyPath: keyPath]
+        let currentValue = slack.capabilities[keyPath: keyPath]
+        return defaultStatusText(defaultLabel: toggleLabel(defaultValue), changed: currentValue != defaultValue)
+    }
+
+    static func defaultRequestActionStatusText(in slack: SlackSettings) -> String {
+        let defaultValue = coreDefaultRequestPolicy.defaultAction
+        let currentValue = slack.capabilities.requests.defaultAction
+        return defaultStatusText(defaultLabel: actionLabel(defaultValue), changed: currentValue != defaultValue)
+    }
+
+    static func overridesStatusText<Key: Hashable>(
+        current: [Key: SlackRequestPolicy.Action],
+        defaultMap: [Key: SlackRequestPolicy.Action]
+    ) -> String {
+        let defaultLabel = defaultMap.isEmpty ? "No overrides" : "\(defaultMap.count) overrides"
+        return defaultStatusText(defaultLabel: defaultLabel, changed: current != defaultMap)
+    }
+
+    static func audienceStatusText(in slack: SlackSettings) -> String {
+        let defaultValue = coreDefaultSlackSettings.whoCanAsk
+        let currentValue = slack.whoCanAsk
+        return defaultStatusText(defaultLabel: audienceLabel(defaultValue), changed: currentValue != defaultValue)
+    }
+
+    static func readScopeStatusText(in slack: SlackSettings) -> String {
+        let defaultValue = coreDefaultSlackSettings.readScope
+        let currentValue = slack.readScope
+        return defaultStatusText(defaultLabel: readScopeLabel(defaultValue), changed: currentValue != defaultValue)
+    }
+
+    static func sendAsOwnerStatusText(in slack: SlackSettings) -> String {
+        let defaultValue = coreDefaultSlackSettings.sendAsOwner
+        let currentValue = slack.sendAsOwner
+        return defaultStatusText(defaultLabel: toggleLabel(defaultValue), changed: currentValue != defaultValue)
+    }
+
+    static func sharingStatusText(
+        _ keyPath: KeyPath<SlackSharing, Bool>,
+        in slack: SlackSettings
+    ) -> String {
+        let defaultValue = coreDefaultSlackSettings.sharing[keyPath: keyPath]
+        let currentValue = slack.sharing[keyPath: keyPath]
+        return defaultStatusText(defaultLabel: toggleLabel(defaultValue), changed: currentValue != defaultValue)
+    }
+
     static func actionLabel(_ action: SlackRequestPolicy.Action) -> String {
         switch action {
         case .now: "Do now"

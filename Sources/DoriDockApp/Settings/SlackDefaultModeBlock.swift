@@ -7,7 +7,7 @@ struct SlackDefaultModeBlock: View {
     let store: SlackModesStore?
 
     private var slack: SlackSettings {
-        form.slack ?? SlackSettings(appName: "", ownerName: "")
+        form.slack ?? SlackDefaultModeEditorState.coreDefaultSlackSettings
     }
 
     var body: some View {
@@ -28,84 +28,127 @@ struct SlackDefaultModeBlock: View {
             caption(SlackDefaultModeEditorState.ownerLinkStatusText(slack.ownerMention))
                 .textSelection(.enabled)
         }
-        Toggle("Your DMs to the app", isOn: capabilityBinding(\.ownerCommands.directMessage, default: true))
-        Toggle("Your @app messages in channels", isOn: capabilityBinding(\.ownerCommands.appMention, default: true))
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Your untagged channel messages", isOn: capabilityBinding(\.ownerCommands.untaggedChannel, default: false))
-            caption("Includes replies to teammates; commands sent while the Mac was off follow the catch-up setting.")
-                .textSelection(.enabled)
-        }
+        capabilityToggleRow("Your DMs to the app", id: "owner-dm", keyPath: \.ownerCommands.directMessage)
+        capabilityToggleRow("Your @app messages in channels", id: "owner-app-mention", keyPath: \.ownerCommands.appMention)
+        capabilityToggleRow(
+            "Your untagged channel messages",
+            id: "owner-untagged",
+            keyPath: \.ownerCommands.untaggedChannel,
+            note: "Includes replies to teammates; commands sent while the Mac was off follow the catch-up setting."
+        )
     }
 
     @ViewBuilder
     private var appCapabilitiesRows: some View {
-        Toggle("Post first as the app (only when you ask)", isOn: capabilityBinding(\.postFirst, default: true))
-        Toggle("Edit the app's own messages", isOn: capabilityBinding(\.editOwnMessages, default: true))
-        Toggle("Eyes reaction when a message is received", isOn: capabilityBinding(\.receipt, default: true))
-        Toggle(
+        capabilityToggleRow("Post first as the app (only when you ask)", id: "post-first", keyPath: \.postFirst)
+        capabilityToggleRow("Edit the app's own messages", id: "edit-own", keyPath: \.editOwnMessages)
+        capabilityToggleRow("Eyes reaction when a message is received", id: "receipt", keyPath: \.receipt)
+        capabilityToggleRow(
             "Change settings and modes from Slack (you only, after a one-line confirmation)",
-            isOn: capabilityBinding(\.settingsFromSlack, default: true)
+            id: "settings-from-slack",
+            keyPath: \.settingsFromSlack
         )
     }
 
     @ViewBuilder
     private var requestsRows: some View {
-        Picker("Requests from others (people and bots)", selection: defaultActionBinding) {
-            ForEach(SlackRequestPolicy.Action.allCases, id: \.self) { action in
-                Text(SlackDefaultModeEditorState.actionLabel(action)).tag(action)
+        VStack(alignment: .leading, spacing: 3) {
+            Picker("Requests from others (people and bots)", selection: defaultActionBinding) {
+                ForEach(SlackRequestPolicy.Action.allCases, id: \.self) { action in
+                    Text(SlackDefaultModeEditorState.actionLabel(action)).tag(action)
+                }
             }
+            defaultCaption(SlackDefaultModeEditorState.defaultRequestActionStatusText(in: slack))
         }
         SlackRequestOverridesView(form: $form, state: $state, store: store)
     }
 
     @ViewBuilder
     private var accessAndSharingRows: some View {
-        Picker("Who is received", selection: audienceChoiceBinding) {
-            Text("Everyone (members, guests, Slack Connect, other bots)").tag(SlackAudienceChoice.everyone)
-            Text("Workspace members, guests excluded").tag(SlackAudienceChoice.members)
-            Text("Members and guests").tag(SlackAudienceChoice.membersAndGuests)
-            Text("Selected people").tag(SlackAudienceChoice.selectedPeople)
+        VStack(alignment: .leading, spacing: 3) {
+            Picker("Who is received", selection: audienceChoiceBinding) {
+                ForEach(SlackAudienceChoice.allCases, id: \.self) { choice in
+                    Text(SlackDefaultModeEditorState.audienceLabel(choice)).tag(choice)
+                }
+            }
+            defaultCaption(SlackDefaultModeEditorState.audienceStatusText(in: slack))
         }
         if case .selectedPeople = slack.whoCanAsk {
             TextField("Member IDs", text: selectedMembersBinding, prompt: Text("U012ABCDEF, W034GHIJKL"))
             caption("Comma- or space-separated Slack member IDs starting with U or W.")
         }
 
-        Picker("What Dori can read", selection: readScopeBinding) {
-            Text("Channels it was invited to and its DMs").tag(SlackReadScope.invitedChannelsAndDirectMessages)
-            Text("Invited channels only").tag(SlackReadScope.invitedChannelsOnly)
-            Text("Public channels too").tag(SlackReadScope.publicChannels)
+        VStack(alignment: .leading, spacing: 3) {
+            Picker("What Dori can read", selection: readScopeBinding) {
+                ForEach(SlackReadScope.allCases, id: \.self) { scope in
+                    Text(SlackDefaultModeEditorState.readScopeLabel(scope)).tag(scope)
+                }
+            }
+            defaultCaption(SlackDefaultModeEditorState.readScopeStatusText(in: slack))
         }
 
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Toggle("Send as the owner", isOn: sendAsOwnerBinding)
+                .accessibilityIdentifier("default-mode-send-as-owner")
+            defaultCaption(SlackDefaultModeEditorState.sendAsOwnerStatusText(in: slack))
             caption("Used only when you say so in dori-dock. Requires an optional user token (xoxp-) and reinstalling the app if user scopes change.")
                 .textSelection(.enabled)
         }
 
         VStack(alignment: .leading, spacing: 6) {
             Text("What others can see").textSelection(.enabled)
-            Toggle("Work in progress", isOn: sharingBinding(\.workInProgress, default: true))
-            Toggle("Pull requests", isOn: sharingBinding(\.pullRequests, default: true))
-            Toggle("Deploy status", isOn: sharingBinding(\.deployStatus, default: true))
-            Toggle("Next steps", isOn: sharingBinding(\.nextSteps, default: true))
-            Toggle("Conversation text", isOn: sharingBinding(\.conversationText, default: false))
-            Toggle("Customer data", isOn: sharingBinding(\.customerData, default: false))
+            sharingToggleRow("Work in progress", id: "sharing-work", keyPath: \.workInProgress)
+            sharingToggleRow("Pull requests", id: "sharing-prs", keyPath: \.pullRequests)
+            sharingToggleRow("Deploy status", id: "sharing-deploy", keyPath: \.deployStatus)
+            sharingToggleRow("Next steps", id: "sharing-next", keyPath: \.nextSteps)
+            sharingToggleRow("Conversation text", id: "sharing-conversation", keyPath: \.conversationText)
+            sharingToggleRow("Customer data", id: "sharing-customer", keyPath: \.customerData)
             caption("Secrets are never shared.").textSelection(.enabled)
         }
         .padding(.vertical, 2)
     }
 
-    private func capabilityBinding(_ keyPath: WritableKeyPath<SlackCapabilities, Bool>, default fallback: Bool) -> Binding<Bool> {
+    @ViewBuilder
+    private func capabilityToggleRow(
+        _ title: String,
+        id: String,
+        keyPath: WritableKeyPath<SlackCapabilities, Bool>,
+        note: String? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Toggle(title, isOn: capabilityBinding(keyPath))
+                .accessibilityIdentifier("default-mode-\(id)")
+            defaultCaption(SlackDefaultModeEditorState.capabilityStatusText(keyPath, in: slack))
+            if let note {
+                caption(note)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sharingToggleRow(
+        _ title: String,
+        id: String,
+        keyPath: WritableKeyPath<SlackSharing, Bool>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(title, isOn: sharingBinding(keyPath))
+                .accessibilityIdentifier("default-mode-\(id)")
+            defaultCaption(SlackDefaultModeEditorState.sharingStatusText(keyPath, in: slack))
+        }
+    }
+
+    private func capabilityBinding(_ keyPath: WritableKeyPath<SlackCapabilities, Bool>) -> Binding<Bool> {
         Binding(
-            get: { form.slack?.capabilities[keyPath: keyPath] ?? fallback },
+            get: { slack.capabilities[keyPath: keyPath] },
             set: { _ = state.setCapability(keyPath, to: $0, in: &form, store: store) }
         )
     }
 
     private var defaultActionBinding: Binding<SlackRequestPolicy.Action> {
         Binding(
-            get: { form.slack?.capabilities.requests.defaultAction ?? .todo },
+            get: { slack.capabilities.requests.defaultAction },
             set: { _ = state.setDefaultRequestAction($0, in: &form, store: store) }
         )
     }
@@ -126,23 +169,31 @@ struct SlackDefaultModeBlock: View {
 
     private var readScopeBinding: Binding<SlackReadScope> {
         Binding(
-            get: { form.slack?.readScope ?? .invitedChannelsAndDirectMessages },
+            get: { slack.readScope },
             set: { _ = state.setReadScope($0, in: &form, store: store) }
         )
     }
 
     private var sendAsOwnerBinding: Binding<Bool> {
         Binding(
-            get: { form.slack?.sendAsOwner ?? false },
+            get: { slack.sendAsOwner },
             set: { _ = state.setSendAsOwner($0, in: &form, store: store) }
         )
     }
 
-    private func sharingBinding(_ keyPath: WritableKeyPath<SlackSharing, Bool>, default fallback: Bool) -> Binding<Bool> {
+    private func sharingBinding(_ keyPath: WritableKeyPath<SlackSharing, Bool>) -> Binding<Bool> {
         Binding(
-            get: { form.slack?.sharing[keyPath: keyPath] ?? fallback },
+            get: { slack.sharing[keyPath: keyPath] },
             set: { _ = state.setSharing(keyPath, to: $0, in: &form, store: store) }
         )
+    }
+
+    private func defaultCaption(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
 
     private func caption(_ text: String) -> some View {

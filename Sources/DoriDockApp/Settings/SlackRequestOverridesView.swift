@@ -7,7 +7,7 @@ struct SlackRequestOverridesView: View {
     let store: SlackModesStore?
 
     private var requests: SlackRequestPolicy {
-        form.slack?.capabilities.requests ?? SlackRequestPolicy()
+        form.slack?.capabilities.requests ?? SlackDefaultModeEditorState.coreDefaultRequestPolicy
     }
 
     var body: some View {
@@ -22,6 +22,10 @@ struct SlackRequestOverridesView: View {
             Text("Per-person overrides")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+            defaultCaption(SlackDefaultModeEditorState.overridesStatusText(
+                current: requests.people,
+                defaultMap: SlackDefaultModeEditorState.coreDefaultRequestPolicy.people
+            ))
             ForEach(requests.people.keys.sorted(), id: \.self) { id in
                 overrideRow(
                     id: id,
@@ -52,6 +56,10 @@ struct SlackRequestOverridesView: View {
             Text("Per-channel overrides")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+            defaultCaption(SlackDefaultModeEditorState.overridesStatusText(
+                current: requests.channels,
+                defaultMap: SlackDefaultModeEditorState.coreDefaultRequestPolicy.channels
+            ))
             ForEach(requests.channels.keys.sorted(), id: \.self) { id in
                 overrideRow(
                     id: id,
@@ -82,6 +90,10 @@ struct SlackRequestOverridesView: View {
             Text("Per-work-type overrides")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+            defaultCaption(SlackDefaultModeEditorState.overridesStatusText(
+                current: requests.workTypes,
+                defaultMap: SlackDefaultModeEditorState.coreDefaultRequestPolicy.workTypes
+            ))
             ForEach(sortedWorkTypeKeys, id: \.self) { key in
                 let label = SlackDefaultModeEditorState.workTypeRowLabel(for: key)
                 overrideRow(
@@ -173,6 +185,14 @@ struct SlackRequestOverridesView: View {
                 state.channelError = ""
             }
         )
+    }
+
+    private func defaultCaption(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
 
     private func inlineError(_ text: String) -> some View {
