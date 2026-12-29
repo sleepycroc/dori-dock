@@ -71,6 +71,8 @@ final class SlackMigrationTests: XCTestCase {
             let fixture = """
                 CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
                 INSERT INTO schema_migrations VALUES (1),(2),(3);
+                CREATE TABLE threads(id TEXT PRIMARY KEY);
+                INSERT INTO threads VALUES ('t');
                 CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence);
                 INSERT INTO messages VALUES ('m','t','requester','Keep this',NULL,'slack',1,NULL,'[]');
                 CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY,team_id,channel_id,channel_name,thread_ts,
@@ -85,7 +87,7 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertNil(messages.first?.slackAuthor)
         XCTAssertEqual(try store.slackThread(threadId: "t")?.requesterName, "Sam")
         XCTAssertEqual(try store.slackThread(threadId: "t")?.origin, .request)
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["7"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["8"])
     }
 
     func testV4KeepsAuthorAndAddsNullableMentionMetadata() throws {
@@ -99,7 +101,9 @@ final class SlackMigrationTests: XCTestCase {
             let fixture = """
                 CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
                 INSERT INTO schema_migrations VALUES (1),(2),(3),(4);
-                CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY, channel_id TEXT);
+                CREATE TABLE threads(id TEXT PRIMARY KEY);
+                INSERT INTO threads VALUES ('t');
+                CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY, channel_id TEXT, channel_name TEXT);
                 CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence,
                                       slack_user_id,slack_user_name);
                 INSERT INTO messages VALUES ('m','t','requester','Keep this',NULL,'slack',1,NULL,'[]','U1','Sam');
@@ -111,7 +115,7 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(old.slackAuthor?.userName, "Sam")
         XCTAssertNil(old.slackVia)
         XCTAssertNil(old.slackMention)
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["7"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["8"])
     }
 
     func testV5PreservesRoutesAndBackfillsFirstReplyAndLatestSlackActivity() throws {
@@ -128,6 +132,9 @@ final class SlackMigrationTests: XCTestCase {
                 CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY, channel_id TEXT);
                 INSERT INTO slack_threads VALUES ('t','C1');
                 INSERT INTO slack_threads VALUES ('mixed','C2'),('unknown','C3'),('app','C4'),('owner','C5');
+                ALTER TABLE slack_threads ADD COLUMN channel_name TEXT DEFAULT 'dev';
+                CREATE TABLE threads(id TEXT PRIMARY KEY);
+                INSERT INTO threads SELECT thread_id FROM slack_threads;
                 CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence,
                     slack_user_id,slack_user_name,slack_via TEXT CHECK(slack_via IN ('app','owner','both')),slack_mention);
                 INSERT INTO messages VALUES

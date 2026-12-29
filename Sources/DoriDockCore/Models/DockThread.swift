@@ -1,5 +1,8 @@
 import Foundation
 
+public enum ThreadPlacement: String, Codable, Sendable, CaseIterable { case main, slackDori }
+public enum DockSource: String, Codable, Sendable, CaseIterable { case dock, slack, github }
+
 /// What a thread is doing, as the owner sees it.
 public enum ThreadStatus: String, Codable, Sendable, CaseIterable {
     /// Dori or a lane is working on it.
@@ -38,6 +41,10 @@ public struct DockThread: Codable, Hashable, Sendable, Identifiable {
     public var lastSeenAt: Date?
     /// When the current done state began, if known.
     public var finishedAt: Date?
+    public var placement: ThreadPlacement
+    public var source: DockSource
+    public var customStatus: String?
+    public var labels: [String]
 
     public init(
         id: String,
@@ -47,7 +54,11 @@ public struct DockThread: Codable, Hashable, Sendable, Identifiable {
         updatedAt: Date,
         lane: LaneLink? = nil,
         lastSeenAt: Date? = nil,
-        finishedAt: Date? = nil
+        finishedAt: Date? = nil,
+        placement: ThreadPlacement = .main,
+        source: DockSource = .dock,
+        customStatus: String? = nil,
+        labels: [String] = []
     ) {
         self.id = id
         self.title = title
@@ -57,6 +68,23 @@ public struct DockThread: Codable, Hashable, Sendable, Identifiable {
         self.lane = lane
         self.lastSeenAt = lastSeenAt
         self.finishedAt = finishedAt
+        self.placement = placement
+        self.source = source
+        self.customStatus = customStatus
+        self.labels = labels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(id: c.decode(String.self, forKey: .id), title: c.decodeIfPresent(String.self, forKey: .title),
+                      status: c.decode(ThreadStatus.self, forKey: .status), createdAt: c.decode(Date.self, forKey: .createdAt),
+                      updatedAt: c.decode(Date.self, forKey: .updatedAt), lane: c.decodeIfPresent(LaneLink.self, forKey: .lane),
+                      lastSeenAt: c.decodeIfPresent(Date.self, forKey: .lastSeenAt),
+                      finishedAt: c.decodeIfPresent(Date.self, forKey: .finishedAt),
+                      placement: c.decodeIfPresent(ThreadPlacement.self, forKey: .placement) ?? .main,
+                      source: c.decodeIfPresent(DockSource.self, forKey: .source) ?? .dock,
+                      customStatus: c.decodeIfPresent(String.self, forKey: .customStatus),
+                      labels: c.decodeIfPresent([String].self, forKey: .labels) ?? [])
     }
 
     /// The messenger thread reference Dori stores on its lanes.

@@ -42,6 +42,8 @@ enum APIOutput {
             "updatedAt": timestamp(thread.updatedAt), "finishedAt": thread.finishedAt.map(timestamp) as Any,
             "lastSeenAt": thread.lastSeenAt.map(timestamp) as Any, "laneKey": thread.lane?.laneKey as Any,
             "laneStatus": thread.lane?.laneStatus as Any, "unseenDone": thread.hasUnseenFinish,
+            "placement": thread.placement.rawValue, "source": thread.source.rawValue,
+            "customStatus": thread.customStatus as Any, "labels": thread.labels,
         ]
     }
 
