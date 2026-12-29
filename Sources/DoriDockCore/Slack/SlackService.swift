@@ -169,7 +169,7 @@ struct SlackService: Sendable {
     }
 
     func reply(_ reply: Reply) async throws {
-        let live = try account.currentSettings(identity)
+        let (live, blocks) = try account.currentPolicy(identity)
         guard !reply.asOwner || live.sendAsOwner else {
             throw UsageError(message: "Sending as owner is disabled.")
         }
@@ -203,7 +203,7 @@ struct SlackService: Sendable {
         }
         let sender = reply.asOwner ? try await account.checkUser(identity, api: api) : token
         guard try threads.store.latestSlackRequest(threadId: id).id == request.id,
-              try account.currentSettings(identity) == live else {
+              try account.currentPolicy(identity) == (live, blocks) else {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }
         try Task.checkCancellation()
@@ -212,7 +212,8 @@ struct SlackService: Sendable {
         try threads.store.recordSlackReply(
             DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: text,
                         source: .slack, createdAt: Date()), todo: reply.todo.map(SlackContent.redacted),
-            post: .init(timestamp: timestamp, asOwner: reply.asOwner)
+            post: .init(timestamp: timestamp, asOwner: reply.asOwner),
+            pullOut: blocks.enabled(.app) && blocks.enabled(.work)
         )
     }
 

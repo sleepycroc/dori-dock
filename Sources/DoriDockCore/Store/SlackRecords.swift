@@ -195,9 +195,13 @@ extension ThreadStore {
             } else {
                 let suffix = link.channelId.hasPrefix("D") ? " (DM)" : " in #\(link.channelName)"
                 let title = link.requesterName + (request.ownerName.map { " mentioned \($0)" } ?? "") + suffix
+                let main = request.rules?.placement == .newConversation
                 _ = try db.change("""
-                    INSERT INTO threads(id,title,status,created_at,updated_at) VALUES (?,?,'working',?,?)
-                    """, [.text(link.threadId), .text(origin == .owner ? nil : title), .date(link.createdAt), .date(link.createdAt)])
+                    INSERT INTO threads(id,title,status,created_at,updated_at,source,placement,pulled_out_at)
+                    VALUES (?,?,'working',?,?,'slack',?,?)
+                    """, [.text(link.threadId), .text(origin == .owner ? nil : title), .date(link.createdAt),
+                          .date(link.createdAt), .text(main ? "main" : "slackDori"), .date(main ? link.createdAt : nil)])
+                try Self.insertLabels(["source:slack", "channel:\(link.channelName)"], for: link.threadId, in: db)
                 _ = try db.change("""
                     INSERT INTO slack_threads (\(Self.linkColumns), last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
                     """, [
@@ -243,7 +247,7 @@ extension ThreadStore {
         let asOwner: Bool
     }
 
-    func recordSlackReply(_ message: DockMessage, todo: String?, post: SlackPost? = nil) throws {
+    func recordSlackReply(_ message: DockMessage, todo: String?, post: SlackPost? = nil, pullOut: Bool = true) throws {
         try transaction { db in
             try db.saveSlackMessage(message, status: .waiting)
             if let post {
@@ -258,6 +262,11 @@ extension ThreadStore {
                 _ = try db.change("INSERT INTO slack_todos VALUES (?, ?, ?, 'open', ?, NULL)", [
                     .text(UUID().uuidString), .text(message.threadId), .text(todo), .date(message.createdAt),
                 ])
+                if pullOut {
+                    _ = try db.change("""
+                        UPDATE threads SET placement='main', pulled_out_at=? WHERE id=? AND placement='slackDori'
+                        """, [.date(message.createdAt), .text(message.threadId)])
+                }
             }
             return true
         }
