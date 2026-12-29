@@ -596,7 +596,8 @@ struct SlackProfileEditorState: Equatable {
                     workingForm.slack?.ownerMention = savedMention
                     workingBaseline = savedMention
                 }
-                let prepared = workingForm.profile
+                var prepared = workingForm.profile
+                prepared.github = latestSaved.github
                 nextForm = workingForm
                 nextBaseline = workingBaseline
                 return prepared

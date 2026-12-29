@@ -135,7 +135,7 @@ public struct AttachmentStore: Sendable {
         switch message.source {
         case .text: return rebuiltCopies(of: message)
         case .voice: return (rebuiltCopies(of: message) + inlineCopies(in: message.text)).filter { wasCreated($0, for: message) }
-        case .cli, .slack: return []
+        case .cli, .slack, .github: return []
         }
     }
 

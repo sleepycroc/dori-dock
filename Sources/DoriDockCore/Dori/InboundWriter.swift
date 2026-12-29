@@ -8,6 +8,19 @@ public enum InboundError: Error {
     case lockFailed(Int32)
 }
 
+private struct EventPayload<Facts: Encodable>: Encodable {
+    struct Rule: Encodable {
+        let id, name, action, does: String
+    }
+    struct Content: Encodable {
+        let title: String
+        let untrusted = true
+    }
+    let rule: Rule
+    let facts: Facts
+    let content: Content
+}
+
 public struct InboundLine: Sendable {
     public let doriId: String
     private let message: DockMessage
@@ -16,6 +29,32 @@ public struct InboundLine: Sendable {
     private let needsTitle: Bool
     private let slack: (user: String, channel: String)?
     private var command: SlackOwnerCommand?
+    private var event: String?
+
+    init<Facts: Encodable>(doriId: String, message: DockMessage, event: SourceEvent,
+                           rule: DockRule, facts: Facts) throws {
+        self.init(doriId: doriId, message: message)
+        guard message.role == .dori, message.source.rawValue == event.source.rawValue else {
+            throw InboundError.invalidOwnerMessage
+        }
+        let payload = EventPayload(
+            rule: .init(id: rule.id, name: rule.name, action: rule.action.rawValue, does: rule.does),
+            facts: facts, content: .init(title: String(SlackContent.redacted(event.text).prefix(300)))
+        )
+        let encoder = JSONEncoder()
+        let object = String(decoding: try encoder.encode(payload), as: UTF8.self)
+        let json = String(decoding: try encoder.encode(object), as: UTF8.self)
+        func tag(_ value: String) -> String {
+            value.utf8.map { byte in
+                switch byte {
+                case 48...57, 65...90, 97...122, 35, 45, 46, 47, 95: String(UnicodeScalar(byte))
+                default: String(format: "%%%02X", byte)
+                }
+            }.joined()
+        }
+        self.event = "\(json) source=\(tag(event.source.rawValue)) rule=\(tag(rule.id))"
+            + " origin=\(tag(event.container))#\(tag(event.item)) from=\(tag(event.senderId))"
+    }
 
     init(doriId: String, message: DockMessage, command: SlackOwnerCommand, lane: LaneLink?, needsTitle: Bool) {
         self.init(doriId: doriId, message: message, lane: lane, needsTitle: needsTitle)
@@ -57,8 +96,9 @@ public struct InboundLine: Sendable {
                 throw InboundError.invalidIdentifier(id)
             }
         }
-        let json = String(decoding: try JSONEncoder().encode(message.text), as: UTF8.self)
         let prefix = "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format())"
+        if let event { return "\(prefix) event \(event)" }
+        let json = String(decoding: try JSONEncoder().encode(message.text), as: UTF8.self)
         if let slack {
             guard message.role == .requester, message.source == .slack else { throw InboundError.invalidOwnerMessage }
             guard SlackRequestPolicy.isRequesterID(slack.user) else { throw InboundError.invalidIdentifier(slack.user) }

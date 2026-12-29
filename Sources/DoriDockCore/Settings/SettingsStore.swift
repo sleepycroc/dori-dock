@@ -16,6 +16,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case emptySpeechModel
     case invalidSlackNames, invalidSlackMember, sharedSlackApp, invalidSlackMode, invalidSlackRequest
     case missingSlackOwner, invalidSlackChannel, invalidSlackGroup, slackRulesTooLong, slackTokenInRules
+    case sharedGitHubLogin, invalidGitHubLogin
 
     public var errorDescription: String? { description }
 
@@ -31,6 +32,8 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
         case .slackRulesTooLong: "Limit Slack owner rules to 2000 characters."
         case .slackTokenInRules: "Remove Slack tokens from owner rules before saving."
         case .sharedSlackApp: "Use a different Slack app for each profile."
+        case .sharedGitHubLogin: "Use a different GitHub login for each profile."
+        case .invalidGitHubLogin: "Expected a GitHub login."
         case .invalidSpeechURL:
             "Enter an HTTP or HTTPS speech server URL with a host and no credentials, query or fragment."
         case .emptySpeechModel: "Enter a model for the speech server."
@@ -162,7 +165,16 @@ public struct SettingsStore: Sendable {
         var configs = Set<String>()
         var apps = Set<String>()
         var bots = Set<String>()
+        var githubLogins = Set<String>()
         for profile in settings.profiles {
+            if let login = profile.github?.login {
+                guard login.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil, !SlackContent.containsToken(login) else {
+                    throw SettingsValidationError.invalidGitHubLogin
+                }
+                guard githubLogins.insert(login.lowercased()).inserted else {
+                    throw SettingsValidationError.sharedGitHubLogin
+                }
+            }
             if let slack = profile.slack {
                 try slack.ownerMention.validate()
                 try slack.validateModes()

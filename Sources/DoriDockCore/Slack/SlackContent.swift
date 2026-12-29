@@ -2,7 +2,7 @@ import Foundation
 
 enum SlackContent {
     static func containsToken(_ value: String) -> Bool {
-        value.contains(/xox[a-z]-|xapp-/)
+        value.contains(/xox[a-z]-|xapp-/) || GitHubCredentialStore.prefixes.contains { value.contains($0) }
     }
 
     // Drop the whole field: an echoed credential need not be one of the stored tokens
