@@ -36,7 +36,7 @@ enum Command {
       slack policy --dori ID [--thread REF]
       slack mode --dori ID list | show ID | templates
       slack mode --dori ID draft --thread REF [--mode-id ID]
-        [--from-template ID | --name NAME --situation ownerMention|appMention|directMessage|anySlack --when T --does T]
+        [--from-template ID | --name NAME --situation ownerMention|appMention|threadFollowUp|directMessage|anySlack --when T --does T]
         [--channels, --channel-reply, --reply, --lookup, --handoff, --draft-needs-ok, --stay-out, --answer-once as below]
       slack mode --dori ID confirm --thread REF --draft DRAFT_ID
       slack mode --dori ID enable|disable|remove ID --thread REF

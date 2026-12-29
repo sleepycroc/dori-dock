@@ -21,8 +21,9 @@ struct SlackModeResolution {
         let applicable = candidates.filter { mode in
             guard mode.enabled, mode.channels.isEmpty || mode.channels.contains(channel) else { return false }
             switch mode.situation {
-            case .ownerMention: return via != .app
-            case .appMention: return !direct && via != .owner
+            case .ownerMention: return via == .owner || via == .both
+            case .appMention: return !direct && (via == .app || via == .both)
+            case .threadFollowUp: return via == .followUp
             case .directMessage: return direct
             case .anySlack: return true
             }

@@ -81,7 +81,7 @@ extension ThreadStore {
     public func slackThreadRoutes() throws -> [String: SlackVia] {
         let rows = try readRows("""
             SELECT thread_id, slack_via FROM messages
-            WHERE role = 'requester' AND slack_via IS NOT NULL
+            WHERE role = 'requester' AND slack_via != 'followUp'
             ORDER BY created_at, rowid
             """, []) { row -> (String, SlackVia)? in
             guard let threadId = row.text(0),
@@ -157,10 +157,12 @@ extension ThreadStore {
                 _ = try db.change("""
                     INSERT INTO threads(id,title,status,created_at,updated_at) VALUES (?,?,'working',?,?)
                     """, [.text(link.threadId), .text(title), .date(link.createdAt), .date(link.createdAt)])
-                _ = try db.change("INSERT INTO slack_threads (\(Self.linkColumns)) VALUES (?,?,?,?,?,?,?,?,?)", [
+                _ = try db.change("""
+                    INSERT INTO slack_threads (\(Self.linkColumns), last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+                    """, [
                     .text(link.threadId), .text(link.teamId), .text(link.channelId), .text(link.channelName),
                     .text(link.threadTs), .text(link.requesterId), .text(link.requesterName),
-                    .text(link.permalink), .date(link.createdAt),
+                    .text(link.permalink), .date(link.createdAt), .text(request.ts),
                 ])
             }
             var message = DockMessage(
@@ -177,9 +179,20 @@ extension ThreadStore {
         }
     }
 
-    func recordSlackReply(_ message: DockMessage, todo: String?) throws {
+    struct SlackPost {
+        let timestamp: Double
+        let asOwner: Bool
+    }
+
+    func recordSlackReply(_ message: DockMessage, todo: String?, post: SlackPost? = nil) throws {
         try transaction { db in
             try db.saveSlackMessage(message, status: .waiting)
+            let time = String(post?.timestamp ?? message.createdAt.timeIntervalSince1970)
+            _ = try db.change("""
+                UPDATE slack_threads SET app_replied_at = coalesce(app_replied_at, ?),
+                    last_activity_at = max(coalesce(last_activity_at, 0), CAST(? AS REAL))
+                WHERE thread_id = ?
+                """, [.text(post?.asOwner == true ? nil : time), .text(time), .text(message.threadId)])
             if let todo {
                 _ = try db.change("INSERT INTO slack_todos VALUES (?, ?, ?, 'open', ?, NULL)", [
                     .text(UUID().uuidString), .text(message.threadId), .text(todo), .date(message.createdAt),

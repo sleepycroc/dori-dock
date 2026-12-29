@@ -2,7 +2,7 @@ import Foundation
 
 public struct SlackMode: Codable, Hashable, Sendable, Identifiable {
     public enum Situation: String, Codable, CaseIterable, Sendable {
-        case ownerMention, appMention, directMessage, anySlack
+        case ownerMention, appMention, threadFollowUp, directMessage, anySlack
     }
 
     public var id = UUID().uuidString.lowercased()

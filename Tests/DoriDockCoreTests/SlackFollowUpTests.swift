@@ -1,0 +1,154 @@
+import XCTest
+@testable import DoriDockCore
+
+extension SlackServiceTests {
+    func testFollowUpModesExcludeMentionsAndRoundTripThroughModeFiles() throws {
+        var app = SlackMode()
+        app.situation = .appMention
+        app.replyMode = .answerAndNotify
+        let defaults = SlackModeResolution([.ownerDefault, app], via: .followUp, channel: "C1")
+        XCTAssertTrue(defaults.modes.isEmpty)
+        XCTAssertEqual(defaults.replyMode, .notifyOnly)
+        XCTAssertTrue(defaults.requiresOwnerResponse)
+        XCTAssertTrue(defaults.stayOutWhenOwnerReplied)
+
+        var follow = SlackMode()
+        follow.name = "Thread answers"
+        follow.when = "A requester follows up"
+        follow.situation = try XCTUnwrap(SlackMode.Situation(rawValue: "threadFollowUp"))
+        follow.replyMode = .answerAndNotify
+        XCTAssertEqual(try SlackMode.imported(from: follow.exported()).situation, .threadFollowUp)
+        var common = SlackMode()
+        common.situation = .anySlack
+        common.lookup = .knownContext
+        let behavior = SlackModeResolution([.ownerDefault, app, follow, common], via: .followUp, channel: "C1")
+        XCTAssertEqual(behavior.modes, [follow, common])
+        XCTAssertFalse(behavior.requiresOwnerResponse)
+        XCTAssertEqual(behavior.lookup, .knownContext)
+        for via in [SlackVia.app, .owner, .both] {
+            XCTAssertTrue(SlackModeResolution([follow], via: via, channel: "C1").modes.isEmpty)
+        }
+    }
+
+    private func answeredThread(linked: Bool = true) async throws -> (SlackService, String) {
+        profile.slack?.ownerMention.ownerUserId = linked ? "U3" : nil
+        profile.slack?.sendAsOwner = true
+        let app = try await service()
+        try await app.ingest(question("<@U0> status?"))
+        let id = try XCTUnwrap(app.threads.store.threads().first?.id)
+        try await app.reply(.init(thread: id, text: "Ready", todo: nil, asOwner: false))
+        return (app, id)
+    }
+
+    func testUntaggedReplyReusesThreadAndRequiresOwnerPermission() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        let followUp = try question("  When? 👍  ", ts: "12.000001")
+        try await app.ingest(followUp)
+        try await app.ingest(followUp)
+        let store = app.threads.store
+        XCTAssertEqual(try store.threads().map(\.id), [id])
+        let messages = try store.messages(threadId: id)
+        XCTAssertEqual(messages.map(\.role), [.requester, .dori, .requester])
+        XCTAssertEqual(messages.last?.slackVia, .followUp)
+        XCTAssertNil(messages.last?.slackMention)
+        let log = try String(contentsOf: paths.inboundFile("a"), encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(log.count, 2)
+        XCTAssertTrue(try XCTUnwrap(log.last).hasSuffix(#" slack "When? 👍" from=U1 channel=C1 via=follow-up"#))
+        let policy = await command(["policy", "--thread", id])
+        XCTAssertTrue(policy.stdout.contains("Via: followUp"))
+        let args = ["reply", "--thread", id, "--text", "Tomorrow"]
+        let denied = await command(args)
+        XCTAssertTrue(denied.stderr.contains("Notify only"))
+        let impersonation = await command(args + ["--todo", "Check", "--as-owner"])
+        XCTAssertTrue(impersonation.stderr.contains("--as-owner"))
+    }
+
+    func testUnansweredThreadDoesNotForward() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await linkedService()
+        try await app.ingest(question("<@U0> status?"))
+        try await app.ingest(question("When?", ts: "12.0"))
+        XCTAssertFalse(try app.threads.store.hasSeenSlack(channelId: "C1", ts: "12.0"))
+    }
+
+    func testUnlinkedOwnerDisablesFollowUps() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread(linked: false)
+        try await app.ingest(question("When?", ts: "12.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).count, 2)
+    }
+
+    func testExpiredFollowUpIsDroppedEvenOnReplayButRefreshesActivity() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        let late = try question("Too late", ts: "259211.000002")
+        try await app.ingest(late)
+        try await app.ingest(late)
+        try await app.ingest(question("New question", ts: "259212.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready", "New question"])
+    }
+
+    func testIgnoredChatterKeepsThreeDayBoundaryWithoutMovingBackwards() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        try await app.ingest(question("Guest", ts: "200000.0", user: "U2"))
+        try await app.ingest(question(":eyes:", ts: "13.0"))
+        try await app.ingest(question("Still there?", ts: "459200.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready", "Still there?"])
+    }
+
+    func testFollowUpsSkipOwnerBotsDeletedUsersGuestsAndEmojiOnly() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        for (i, user) in ["U3", "UBOT", "UOLD", "U2", "U0"].enumerated() {
+            try await app.ingest(question("When?", ts: "12.\(i)", user: user))
+        }
+        for (i, text) in ["  ", ":wave: :+1::skin-tone-3:", "👨‍👩‍👧‍👦 👍🏽 🇰🇷", " :eyes: ❤️ 1️⃣"].enumerated() {
+            try await app.ingest(question(text, ts: "13.\(i)"))
+        }
+        try await app.ingest(question("1", ts: "14.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready", "1"])
+    }
+
+    func testOwnerReplyAfterFirstAppResponseStopsFollowUps() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        let owner = #"{"type":"message","user":"U3","ts":"11.5","thread_ts":"10.1","text":"Handled"}"#
+        await transport.setReplies([owner])
+        try await app.reply(.init(thread: id, text: "Another answer", todo: nil, asOwner: false))
+        try await app.ingest(question("When?", ts: "13.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.role), [.requester, .dori, .dori])
+    }
+
+    func testTaggedThreadReplyDeduplicatesInEitherEventOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        for (i, mentionFirst) in [true, false].enumerated() {
+            let ts = "12.00000\(i)"
+            let message = try question("<@U0> More?", ts: ts)
+            let mention = try event("""
+                {"type":"app_mention","channel":"C1","thread_ts":"10.1","ts":"\(ts)","user":"U1","text":"<@U0> More?"}
+                """)
+            for incoming in mentionFirst ? [mention, message] : [message, mention] {
+                try await app.ingest(incoming)
+            }
+        }
+        let messages = try app.threads.store.messages(threadId: id)
+        XCTAssertEqual(messages.map(\.slackVia), [.app, nil, .app, .app])
+        let log = try String(contentsOf: paths.inboundFile("a"), encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(log.count, 3)
+        XCTAssertTrue(log.suffix(2).allSatisfy { $0.hasSuffix(#" slack "More?" from=U1 channel=C1"#) })
+    }
+
+    func testCatchUpRoutesAndRedactsThreadReplyAfterEarlierOwnerMessage() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        await transport.setReplies([#"{"type":"message","user":"U3","ts":"10.5","thread_ts":"10.1","text":"Looking"}"#])
+        await transport.setMissed(#"{"type":"message","user":"U1","ts":"12.0","thread_ts":"10.1","text":"xoxb-fake"}"#)
+        try await app.catchUp()
+        let message = try XCTUnwrap(app.threads.store.messages(threadId: id).last)
+        XCTAssertEqual(message.slackVia, .followUp)
+        XCTAssertEqual(message.text, "[redacted]")
+    }
+}

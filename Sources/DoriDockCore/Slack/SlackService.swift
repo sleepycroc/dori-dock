@@ -29,19 +29,28 @@ struct SlackService: Sendable {
         }
     }
 
+    private func ownerReplied(_ owner: String, after time: Double, in query: SlackAPI.History) async throws -> Bool {
+        let messages = try await api.history(query, token: token)
+        return messages.contains { $0.user == owner && ($0.ts.flatMap(Double.init) ?? 0) > time }
+    }
+
     func ingest(_ event: SlackEvent, history: SlackChannel? = nil) async throws {
         guard let channel = history?.id ?? event.channel, channel.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil,
               let ts = event.ts, ts.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
               let user = event.user, SlackSettings.isMemberID(user), user != identity.bot,
-              event.botId == nil, event.subtype == nil else { return }
+              event.botId == nil, event.subtype != "bot_message" else { return }
         let direct = history?.direct ?? (event.channelType == "im")
         let threadTs = event.threadTs ?? ts
         guard threadTs.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
-              direct == channel.hasPrefix("D"), event.channelType != "mpim" else { return }
+              direct == channel.hasPrefix("D"), event.channelType != "mpim", history?.isMpim != true,
+              event.type == "message" || event.type == "app_mention" else { return }
         let destination = history ?? SlackChannel(id: channel, name: nil, isMember: nil, isIm: direct, isMpim: nil)
         var live = identity.verified
         live.ownerMention = try account.currentSettings(identity).ownerMention
-        guard let route = SlackRouting(event: event, channel: destination, settings: live) else { return }
+        lazy var candidate = SlackRouting(event: event, channel: destination, settings: live)
+        let activity = ThreadStore.SlackActivity(team: identity.team, channel: channel, root: threadTs, ts: ts)
+        let firstReply = try threads.store.noteSlackActivity(activity) { candidate?.via == .followUp }
+        guard event.subtype == nil, let route = candidate, route.via != .followUp || firstReply != nil else { return }
         guard try !threads.store.hasSeenSlack(channelId: channel, ts: ts) else { return }
         let sender = try await api.user(user, token: token)
         guard permits(sender, id: user) else { return }
@@ -53,12 +62,18 @@ struct SlackService: Sendable {
             guard info.id == channel, info.isMember != false, info.isMpim != true else { return }
             name = info.name ?? channel
         }
+        if route.via == .followUp {
+            let query = SlackAPI.History(channel: channel, thread: threadTs)
+            guard let owner = live.ownerMention.ownerUserId, let firstReply,
+                  try await !ownerReplied(owner, after: firstReply, in: query) else { return }
+        }
         let permalink = try await api.permalink(channel: channel, ts: ts, token: token)
         let link = SlackThread(threadId: UUID().uuidString, teamId: identity.team, channelId: channel,
                                channelName: SlackContent.redacted(name), threadTs: threadTs, requesterId: user,
                                requesterName: SlackContent.redacted(sender.label ?? user),
                                permalink: SlackContent.redacted(permalink), createdAt: Date())
         try Task.checkCancellation()
+        guard try account.currentSettings(identity).ownerMention == live.ownerMention else { return }
         let request = SlackRequest(link: link, ts: ts, text: route.text, via: route.via, mention: route.mention,
                                    ownerName: route.mention == nil ? nil : SlackContent.redacted(settings.ownerName))
         try threads.store.recordSlackRequest(request) { message in
@@ -104,7 +119,7 @@ struct SlackService: Sendable {
         }
         let request = try threads.store.latestSlackRequest(threadId: id)
         guard !reply.asOwner || request.via == .app else {
-            throw UsageError(message: "Owner mentions must be answered as the Slack app, never --as-owner.")
+            throw UsageError(message: "Answer this request as the Slack app, never --as-owner.")
         }
         let live = try account.currentSettings(identity)
         let behavior = SlackModeResolution(live.modes, via: request.via, channel: link.channelId)
@@ -116,8 +131,7 @@ struct SlackService: Sendable {
                 throw UsageError(message: "Cannot verify whether the owner already replied.")
             }
             let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
-            let messages = try await api.history(query, token: token)
-            if messages.contains(where: { $0.user == owner && ($0.ts.flatMap(Double.init) ?? 0) > ts }) {
+            if try await ownerReplied(owner, after: ts, in: query) {
                 throw UsageError(message: "The owner already replied in this Slack thread.")
             }
         }
@@ -127,10 +141,11 @@ struct SlackService: Sendable {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }
         try Task.checkCancellation()
-        try await api.post(reply.text, in: link, token: sender)
+        let timestamp = try await api.post(reply.text, in: link, token: sender)
         try threads.store.recordSlackReply(
             DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: reply.text,
-                        source: .slack, createdAt: Date()), todo: reply.todo
+                        source: .slack, createdAt: Date()), todo: reply.todo,
+            post: .init(timestamp: timestamp, asOwner: reply.asOwner)
         )
     }
 

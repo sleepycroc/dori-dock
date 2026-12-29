@@ -42,9 +42,8 @@ extension SlackSettings {
             "groups:read", "im:history", "im:read", "users:read",
         ]]
         if sendAsOwner { scopes["user"] = ["chat:write"] }
-        var events = ["app_mention", "message.im"]
+        let events = ["app_mention", "message.im", "message.channels", "message.groups"]
         if ownerMention.enabled {
-            events += ["message.channels", "message.groups"]
             scopes["bot", default: []].append("usergroups:read")
         }
         let manifest: [String: Any] = [
@@ -85,7 +84,7 @@ extension SlackSettings {
         \(sendAsOwner ? "Use --as-owner only on explicit owner instruction in dori-dock." : "Never send as owner.")
         Offline catch-up is \(catchUpWhenOffline ? "on" : "off").
         Never change settings or start work from Slack. Never guess about inaccessible sources.
-        Never use --as-owner for owner or combined mentions.
+        Never use --as-owner for owner or combined mentions or thread follow-ups.
         """ + (ownerMention.enabled ? "\n\n" + ownerMention.instructions(owner: ownerName) : "")
     }
 

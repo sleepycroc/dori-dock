@@ -42,6 +42,10 @@ struct Row {
     func date(_ column: Int32) -> Date {
         Date(timeIntervalSinceReferenceDate: sqlite3_column_double(statement, column))
     }
+
+    func real(_ column: Int32) -> Double? {
+        sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : sqlite3_column_double(statement, column)
+    }
 }
 
 /// Owned exclusively by ThreadStore; statements live only for the duration of a query.

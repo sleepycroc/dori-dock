@@ -89,7 +89,9 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 ## Slack
 
 Attach a separate Slack app to each profile. Mentions in invited channels and direct messages to the bot
-create linked dock threads. Follow-ups in the Slack thread reuse that conversation. A requester arrives as
+create linked dock threads. With the owner linked, untagged channel replies reuse that conversation after
+the app answers, unless the owner has since replied or the thread was idle for more than three days.
+These follow-ups default to notify only. A requester arrives as
 `slack`, never `owner`, over the same inbound file or omo delivery. The bridge does not run work. Dori can
 answer in the linked thread and pass a request to the owner as a to-do. Only the owner in dori-dock can
 authorize work. Refresh the lead's instructions after attaching Slack.
@@ -135,8 +137,9 @@ base URL and use a separate `DORI_DOCK_HOME` with fake credentials.
 ### Owner mentions
 
 Off by default. Link your own member ID in Settings, enable owner mentions, then apply the updated
-manifest to the existing Slack app and have the administrator reinstall it. This adds `message.channels`,
-`message.groups` and `usergroups:read`. Linking identifies you; it never grants permission to send as you.
+manifest to the existing Slack app and have the administrator reinstall it. This adds `usergroups:read`.
+The manifest always subscribes to `message.channels` and `message.groups` for thread follow-ups.
+Linking identifies you; it never grants permission to send as you.
 Messages you write in Slack, including bot DMs, are not requests while your account is linked.
 
 Run `slack policy --dori ID --thread REF` before every answer to see the latest request's route and

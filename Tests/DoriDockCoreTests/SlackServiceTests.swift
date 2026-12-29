@@ -6,6 +6,7 @@ actor SlackFixture: SlackTransport {
     private(set) var historyReads = 0
     private var responses: [String: String] = [:]
     private var replies: [String] = []
+    private var postedReplies: [String: [String]] = [:]
     private var missed: String?
     private var missingScope = false
 
@@ -69,7 +70,8 @@ actor SlackFixture: SlackTransport {
         case "conversations.replies":
             let ts = try XCTUnwrap(value("ts"))
             let root = #"{"type":"message","user":"U1","ts":"\#(ts)","text":"<@U3> status?"}"#
-            body = #"{"ok":true,"messages":[\#(([root] + replies).joined(separator: ","))]}"#
+            let messages = [root] + (postedReplies[ts] ?? []) + replies
+            body = #"{"ok":true,"messages":[\#(messages.joined(separator: ","))]}"#
         case "conversations.history":
             historyReads += 1
             body = missed.map { #"{"ok":true,"messages":[\#($0)]}"# } ?? """
@@ -80,8 +82,19 @@ actor SlackFixture: SlackTransport {
         case "chat.getPermalink":
             body = #"{"ok":true,"permalink":"https://example.slack.com/archives/C1/p1"}"#
         case "chat.postMessage":
-            posts.append(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody)))
-            body = #"{"ok":true}"#
+            let post = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+            posts.append(post)
+            let root = try XCTUnwrap(post["thread_ts"])
+            let ts = "\(10 + posts.count).000001"
+            var message = ["type": "message", "ts": ts, "thread_ts": root, "text": try XCTUnwrap(post["text"])]
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer xoxb-private" {
+                message["bot_id"] = "B1"
+                message["user"] = "U0"
+            } else {
+                message["user"] = "UOWNER"
+            }
+            postedReplies[root, default: []].append(String(decoding: try JSONEncoder().encode(message), as: UTF8.self))
+            body = #"{"ok":true,"ts":"\#(ts)"}"#
         default: throw SlackError.invalidResponse
         }
         return (Data(body.utf8), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200,
