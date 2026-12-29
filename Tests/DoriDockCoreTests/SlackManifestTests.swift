@@ -2,6 +2,26 @@ import XCTest
 @testable import DoriDockCore
 
 final class SlackManifestTests: XCTestCase {
+    func testBotScopesFollowPostingReadAndReceiptCapabilitiesIndependently() throws {
+        struct Manifest: Decodable {
+            struct OAuth: Decodable { let scopes: [String: [String]] }
+            let oauth_config: OAuth
+        }
+        var settings = SlackSettings(appName: "App", ownerName: "Me")
+        func scopes() throws -> Set<String> {
+            let value = try JSONDecoder().decode(Manifest.self, from: Data(settings.manifest().utf8))
+            return Set(try XCTUnwrap(value.oauth_config.scopes["bot"]))
+                .intersection(["reactions:write", "chat:write.public", "im:write", "channels:join"])
+        }
+        XCTAssertEqual(try scopes(), ["reactions:write", "chat:write.public", "im:write"])
+        settings.capabilities.receipt = false
+        XCTAssertEqual(try scopes(), ["chat:write.public", "im:write"])
+        settings.capabilities.postFirst = false
+        XCTAssertEqual(try scopes(), [])
+        settings.readScope = .publicChannels
+        XCTAssertEqual(try scopes(), ["channels:join"])
+    }
+
     func testChannelEventsAreAlwaysSubscribedButGroupScopeRequiresOwnerMentions() throws {
         struct Manifest: Decodable {
             struct OAuth: Decodable { let scopes: [String: [String]] }

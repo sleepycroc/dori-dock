@@ -84,7 +84,8 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["Keep this"])
         XCTAssertNil(messages.first?.slackAuthor)
         XCTAssertEqual(try store.slackThread(threadId: "t")?.requesterName, "Sam")
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["6"])
+        XCTAssertEqual(try store.slackThread(threadId: "t")?.origin, .request)
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["7"])
     }
 
     func testV4KeepsAuthorAndAddsNullableMentionMetadata() throws {
@@ -110,7 +111,7 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(old.slackAuthor?.userName, "Sam")
         XCTAssertNil(old.slackVia)
         XCTAssertNil(old.slackMention)
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["6"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["7"])
     }
 
     func testV5PreservesRoutesAndBackfillsFirstReplyAndLatestSlackActivity() throws {

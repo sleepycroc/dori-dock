@@ -9,6 +9,8 @@ struct SlackCommand {
         case policy(String?)
         case mention(String?, [String: String])
         case mode(String?, SlackModeCommand)
+        case settings(SlackSettingsCommand)
+        case post(SlackService.Publication), edit(String, ThreadStore.PostKey, String), posts(String?, Int)
         case manifest, status, listen
     }
 
@@ -22,7 +24,7 @@ struct SlackCommand {
         var words: [String] = []
         var iterator = arguments.dropFirst().makeIterator()
         while let key = iterator.next() {
-            if name == "mode", !key.hasPrefix("-") {
+            if name == "mode" || name == "settings", !key.hasPrefix("-") {
                 words.append(key)
                 continue
             }
@@ -33,7 +35,7 @@ struct SlackCommand {
                  "--enabled", "--channels", "--channel-reply", "--groups", "--reply", "--lookup",
                  "--handoff", "--draft-needs-ok", "--stay-out", "--answer-once", "--rules",
                  "--name", "--situation", "--when", "--does", "--from-template", "--mode-id", "--draft",
-                 "--out", "--file":
+                 "--out", "--file", "--work-type", "--set", "--ts", "--post":
                 guard let value = iterator.next(), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       !value.hasPrefix("--") || ["--text", "--todo", "--rules", "--when", "--does"].contains(key) else { throw usage }
                 options[key] = value
@@ -47,9 +49,29 @@ struct SlackCommand {
         }
         id = try require("--dori")
         switch name {
+        case "post":
+            action = try .post(.init(thread: require("--thread"), channel: require("--channel"),
+                                     text: require("--text"), asOwner: take("--as-owner") != nil))
+        case "posts":
+            guard let limit = Int(take("--limit") ?? "50"), limit > 0 else { throw usage }
+            action = .posts(take("--thread"), limit)
+        case "edit":
+            let key: ThreadStore.PostKey
+            if let id = take("--post") { key = .id(id) }
+            else { key = try .location(require("--channel"), require("--ts")) }
+            action = try .edit(require("--thread"), key, require("--text"))
+        case "settings":
+            if words == ["confirm"] { action = try .settings(.confirm(require("--thread"), require("--draft"))) }
+            else if !words.isEmpty { throw usage }
+            else if let raw = take("--set") { action = try .settings(.set(require("--thread"), raw)) }
+            else { action = .settings(.show) }
         case "reply":
+            let type = try take("--work-type").map { raw in
+                guard let value = SlackWorkType(rawValue: raw) else { throw usage }
+                return value
+            }
             action = try .reply(.init(thread: require("--thread"), text: require("--text"),
-                                      todo: take("--todo"), asOwner: take("--as-owner") != nil))
+                                      todo: take("--todo"), asOwner: take("--as-owner") != nil, workType: type))
         case "todo-done": action = try .done(thread: require("--thread"), todo: require("--todo"))
         case "read":
             guard let limit = Int(take("--limit") ?? "50"), limit > 0 else { throw usage }
@@ -90,6 +112,16 @@ struct SlackCommand {
             return service
         }
         switch action {
+        case .post(let publication): return try await .success(service().publish(publication))
+        case .edit(let thread, let key, let text): try await service().edit(thread: thread, key: key, text: text)
+        case .posts(let reference, let limit):
+            let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
+            let thread = try reference.map { try threads.requireThread($0).id }
+            let posts = try threads.store.appPosts(thread: thread, limit: limit)
+            return try .success(posts.map {
+                "\($0.id) \($0.date.ISO8601Format()) \($0.channel) \($0.ts) \(try modeJSON(SlackContent.redacted($0.text)))"
+            }.joined(separator: "\n"))
+        case .settings(let command): return try await command.run(account: account(), api: api)
         case .token(let kind, let remove):
             let credentials = SlackCredentialStore(paths: paths, profileId: id)
             if remove { try credentials.remove(kind: kind) }
@@ -104,7 +136,7 @@ struct SlackCommand {
         case .mention(let thread, let flags):
             if flags.isEmpty { return try .success(modeJSON(MentionOutput(settings: settings))) }
             let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
-            let owner = try OwnerConversation(thread, in: threads)
+            let owner = try OwnerConversation(thread, in: threads, settings: settings)
             return try await account().editMentions(flags, in: owner, api: api)
         case .policy(let thread):
             guard let thread else { return .success(settings.policy) }

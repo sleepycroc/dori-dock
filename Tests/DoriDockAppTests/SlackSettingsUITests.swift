@@ -192,11 +192,13 @@ struct SlackSettingsUITests {
         #expect(try store.hasToken(kind: .bot) == false)
     }
 
-    @Test func audienceChoicesAndMemberIDParsingRoundTrip() {
+    @Test func audienceChoicesAndMemberIDParsingRoundTrip() throws {
         var form = ProfileForm(DoriProfile(id: "work", name: "Geonhee", workingDirectory: "~"))
         form.attachSlack()
         var state = SlackProfileEditorState(slack: form.slack)
-        #expect(SlackProfileEditorState.audienceChoice(for: form.slack!.whoCanAsk) == .everyone)
+        let attached = try #require(form.slack)
+        #expect(SlackProfileEditorState.audienceChoice(for: attached.whoCanAsk) == .everyone)
+        #expect(SlackProfileEditorState.audienceChoice(for: state.audience(for: .members)) == .members)
 
         state.selectedMemberIDsText = " U01ABC, W02DEF \n U03GHI "
         form.slack?.whoCanAsk = state.audience(for: .selectedPeople)

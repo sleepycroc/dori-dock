@@ -28,6 +28,7 @@ public struct ProfileForm: Sendable, Equatable {
     public mutating func adoptSavedModes(from saved: SlackSettings?) {
         slack?.modes = saved?.modes ?? [.ownerDefault]
         slack?.pendingModes = saved?.pendingModes ?? []
+        slack?.pendingSettings = saved?.pendingSettings ?? []
     }
 
     public mutating func attachSlack() {

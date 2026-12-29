@@ -15,6 +15,12 @@ public struct InboundLine: Sendable {
     private let skillText: String
     private let needsTitle: Bool
     private let slack: (user: String, channel: String)?
+    private var command: SlackOwnerCommand?
+
+    init(doriId: String, message: DockMessage, command: SlackOwnerCommand, lane: LaneLink?, needsTitle: Bool) {
+        self.init(doriId: doriId, message: message, lane: lane, needsTitle: needsTitle)
+        self.command = command
+    }
 
     public init(
         doriId: String, message: DockMessage, lane: LaneLink? = nil, typed: String? = nil, needsTitle: Bool = false
@@ -55,14 +61,20 @@ public struct InboundLine: Sendable {
         let prefix = "INBOUND dock \(doriId) \(message.threadId) \(message.createdAt.ISO8601Format())"
         if let slack {
             guard message.role == .requester, message.source == .slack else { throw InboundError.invalidOwnerMessage }
-            guard SlackSettings.isMemberID(slack.user) else { throw InboundError.invalidIdentifier(slack.user) }
+            guard SlackRequestPolicy.isRequesterID(slack.user) else { throw InboundError.invalidIdentifier(slack.user) }
             guard slack.channel.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil else {
                 throw InboundError.invalidIdentifier(slack.channel)
             }
             let suffix = message.slackVia == .followUp ? " via=follow-up" : ""
             return "\(prefix) slack \(json) from=\(slack.user) channel=\(slack.channel)\(suffix)"
         }
-        guard message.role == .owner, message.source != .slack else { throw InboundError.invalidOwnerMessage }
+        guard message.role == .owner else { throw InboundError.invalidOwnerMessage }
+        if message.source == .slack {
+            guard let command, message.slackVia == .ownerCommand, message.id == command.messageID,
+                  message.slackAuthor?.userId == command.author, message.text == command.text else {
+                throw InboundError.invalidOwnerMessage
+            }
+        }
         var suffix = reopen.map { " reopen=\($0)" } ?? ""
         if let skill { suffix += " skill=\(skill)" }
         if needsTitle { suffix += " title=missing" }

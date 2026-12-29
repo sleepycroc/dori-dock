@@ -158,8 +158,9 @@ public struct ThreadService: Sendable {
             ))
         }
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let body = try store.slackThread(threadId: id) == nil ? text : SlackContent.redacted(text)
             try store.appendMessage(DockMessage(
-                id: makeId(), threadId: id, role: .dori, text: text, source: .cli,
+                id: makeId(), threadId: id, role: .dori, text: body, source: .cli,
                 createdAt: date, laneKey: laneKey
             ))
         }

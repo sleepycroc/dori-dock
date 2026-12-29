@@ -41,7 +41,7 @@ enum SlackError: LocalizedError, Equatable {
 }
 
 struct SlackIdentity: Decodable {
-    let teamId, team, userId, user, apiAppId, appId: String?
+    let teamId, team, userId, user, apiAppId, appId, botId: String?
 }
 
 struct SlackUser: Decodable {
@@ -61,10 +61,14 @@ struct SlackChannel: Decodable {
     let id: String
     let name: String?
     let isMember, isIm, isMpim: Bool?
+    var isPrivate: Bool?
     var direct: Bool { isIm == true || id.hasPrefix("D") }
 }
 
 struct SlackEvent: Decodable {
+    struct BotProfile: Decodable { let appId, name: String? }
+    let botProfile: BotProfile?
+    let appId, username: String?
     let type, subtype, channel, channelType, user, botId, text, ts, threadTs: String?
 }
 
@@ -93,7 +97,7 @@ public struct SlackAPI: Sendable {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         switch method {
-        case "chat.postMessage":
+        case "chat.postMessage", "chat.update", "reactions.add", "conversations.open", "conversations.join":
             request.httpMethod = "POST"
             request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(fields)
@@ -109,6 +113,13 @@ public struct SlackAPI: Sendable {
         for attempt in 0...1 {
             try Task.checkCancellation()
             let (data, response) = try await transport.send(request)
+            // A gateway failure can follow a successful write, even with a JSON error body.
+            if method == "chat.postMessage" {
+                guard response.statusCode < 500 else { throw SlackError.invalidResponse }
+                if response.statusCode == 429, (try? decoder.decode(Result.self, from: data))?.ok != false {
+                    throw SlackError.invalidResponse
+                }
+            }
             if response.statusCode == 429 {
                 guard attempt == 0 else { throw SlackError.api("ratelimited") }
                 let seconds = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1
@@ -145,13 +156,40 @@ public struct SlackAPI: Sendable {
         return url
     }
 
-    func post(_ text: String, in link: SlackThread, token: String) async throws -> Double {
+    func react(channel: String, ts: String, name: String, token: String) async throws {
+        do {
+            let _: Result = try await call("reactions.add", token, ["channel": channel, "timestamp": ts, "name": name])
+        } catch SlackError.api("already_reacted") { return }
+    }
+
+    func post(_ text: String, in link: SlackThread, token: String) async throws -> String {
+        try await post(text, channel: link.channelId, threadTs: link.threadTs, token: token)
+    }
+
+    func post(_ text: String, channel: String, threadTs: String?, token: String) async throws -> String {
         struct Posted: Decodable { let ts: String }
-        let posted: Posted = try await call("chat.postMessage", token, [
-            "channel": link.channelId, "thread_ts": link.threadTs, "text": text,
-        ])
-        guard let time = Double(posted.ts), time.isFinite else { throw SlackError.invalidResponse }
-        return time
+        var fields = ["channel": channel, "text": text]
+        fields["thread_ts"] = threadTs
+        let posted: Posted = try await call("chat.postMessage", token, fields)
+        guard posted.ts.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil else { throw SlackError.invalidResponse }
+        return posted.ts
+    }
+
+    func update(channel: String, ts: String, text: String, token: String) async throws {
+        let _: Result = try await call("chat.update", token, ["channel": channel, "ts": ts, "text": text])
+    }
+
+    func openDirect(user: String, token: String) async throws -> String {
+        struct Response: Decodable { let channel: SlackChannel }
+        let result: Response = try await call("conversations.open", token, ["users": user])
+        guard result.channel.id.wholeMatch(of: /D[A-Z0-9]+/) != nil else { throw SlackError.invalidResponse }
+        return result.channel.id
+    }
+
+    func join(channel: String, token: String) async throws {
+        struct Response: Decodable { let channel: SlackChannel }
+        let result: Response = try await call("conversations.join", token, ["channel": channel])
+        guard result.channel.id == channel else { throw SlackError.invalidResponse }
     }
 
     func permalink(channel: String, ts: String, token: String) async throws -> String {
@@ -189,12 +227,12 @@ public struct SlackAPI: Sendable {
         }
     }
 
-    func channels(scope: SlackReadScope, token: String) async throws -> [SlackChannel] {
-        let types = "public_channel,private_channel" + (scope == .invitedChannelsOnly ? "" : ",im")
+    func channels(scope: SlackReadScope, token: String, publicOnly: Bool = false) async throws -> [SlackChannel] {
+        let types = publicOnly ? "public_channel" : "public_channel,private_channel" + (scope == .invitedChannelsOnly ? "" : ",im")
         var fields = ["types": types, "limit": "200", "exclude_archived": "true"]
         var result: [SlackChannel] = []
         repeat {
-            let page: Page<SlackChannel> = try await call("users.conversations", token, fields)
+            let page: Page<SlackChannel> = try await call(publicOnly ? "conversations.list" : "users.conversations", token, fields)
             guard let channels = page.channels else { throw SlackError.invalidResponse }
             result += channels
             fields["cursor"] = page.responseMetadata?.nextCursor

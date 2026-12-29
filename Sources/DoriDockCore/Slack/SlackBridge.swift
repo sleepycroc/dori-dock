@@ -19,7 +19,7 @@ public struct SlackBridge: Sendable {
             await status(.connecting)
             let started = ContinuousClock.now
             do {
-                let service = try await SlackService(account: account, api: api)
+                let service = try await SlackService(account: account, api: api, status: status)
                 try await account.checkApp(service.identity, api: api) { socket in
                     try account.bind(service.identity)
                     await status(.connected)
@@ -56,6 +56,7 @@ struct SocketEnvelope: Decodable {
 
 struct SocketModeClient {
     let service: SlackService
+    private enum Input: Sendable { case event(SlackEvent), changed }
 
     static func connect(url: URL, appId: String,
                         listen: (@Sendable (URLSessionWebSocketTask) async throws -> Void)?) async throws {
@@ -76,7 +77,11 @@ struct SocketModeClient {
 
     func run(_ socket: URLSessionWebSocketTask) async throws {
         // Keep reading and acknowledging while history, users.info or omo is slow.
-        let (events, queue) = AsyncStream<SlackEvent>.makeStream(bufferingPolicy: .bufferingOldest(512))
+        let (events, queue) = AsyncStream<Input>.makeStream(bufferingPolicy: .bufferingOldest(512))
+        let observer = try StoreNotifier.observe(profileId: service.account.profile.id, queue: .global()) {
+            queue.yield(.changed)
+        }
+        defer { observer.cancel() }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 defer { queue.finish() }
@@ -84,7 +89,7 @@ struct SocketModeClient {
                     let envelope = try await Self.receive(socket)
                     if envelope.type == "disconnect" { break }
                     if let event = envelope.event(for: service.identity) {
-                        guard case .enqueued = queue.yield(event) else { throw SlackError.connection }
+                        guard case .enqueued = queue.yield(.event(event)) else { throw SlackError.connection }
                     }
                     if let id = envelope.envelopeId {
                         let data = try JSONEncoder().encode(["envelope_id": id])
@@ -95,9 +100,11 @@ struct SocketModeClient {
             group.addTask {
                 defer { socket.cancel(with: .goingAway, reason: nil) }
                 try await service.catchUp()
+                try await service.mirrorReplies()
                 for await event in events {
                     try Task.checkCancellation()
-                    try await service.ingest(event)
+                    if case .event(let message) = event { try await service.ingest(message) }
+                    try await service.mirrorReplies()
                 }
             }
             while try await group.next() != nil {}

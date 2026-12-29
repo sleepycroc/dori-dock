@@ -1,16 +1,25 @@
 import Foundation
 
+struct SlackOwnerCommand: Sendable {
+    let author, messageID, text: String
+    fileprivate init(author: String, messageID: String, text: String) {
+        self.author = author
+        self.messageID = messageID
+        self.text = text
+    }
+}
+
 struct SlackRouting {
+    private(set) var command: SlackOwnerCommand?
     let text: String
     let via: SlackVia
     let mention: SlackMention?
 
     init?(event: SlackEvent, channel: SlackChannel, settings: SlackSettings) {
-        guard let raw = event.text, let bot = settings.botUserId,
-              event.user != settings.ownerMention.ownerUserId else { return nil }
+        guard let raw = event.text, let bot = settings.botUserId else { return nil }
         if channel.direct {
             guard channel.id.hasPrefix("D"), event.type == "message",
-                  settings.readScope == .invitedChannelsAndDirectMessages else { return nil }
+                  settings.readScope != .invitedChannelsOnly else { return nil }
         } else {
             guard event.type == "message" || event.type == "app_mention",
                   channel.isMember != false, channel.isMpim != true else { return nil }
@@ -30,6 +39,18 @@ struct SlackRouting {
             }
             return String(match.0)
         }
+        text = SlackContent.containsToken(raw) ? SlackContent.redacted(raw) :
+            SlackContent.redacted(body.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let owner = settings.ownerMention.ownerUserId, event.user == owner {
+            let flags = settings.capabilities.ownerCommands
+            guard event.subtype == nil, event.botId == nil, event.botProfile == nil, event.appId == nil,
+                  let ts = event.ts, SlackSettings.isMemberID(owner), owner != bot,
+                  channel.direct ? flags.directMessage : (app ? flags.appMention : flags.untaggedChannel) else { return nil }
+            command = SlackOwnerCommand(author: owner, messageID: "slack:\(channel.id):\(ts)", text: text)
+            via = .ownerCommand
+            mention = nil
+            return
+        }
         mention = channel.direct ? nil : settings.ownerMention.reason(tags: tags, channel: channel.id)
         if app || mention != nil {
             via = app ? (mention == nil ? .app : .both) : .owner
@@ -38,8 +59,6 @@ struct SlackRouting {
                   settings.ownerMention.ownerUserId != nil, Self.hasText(raw) else { return nil }
             via = .followUp
         }
-        text = SlackContent.containsToken(raw) ? SlackContent.redacted(raw) :
-            SlackContent.redacted(body.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private static func hasText(_ raw: String) -> Bool {

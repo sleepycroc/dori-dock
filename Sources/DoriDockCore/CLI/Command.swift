@@ -30,7 +30,16 @@ enum Command {
       --version
 
     Slack (create an app-level token with connections:write separately):
-      slack reply --dori ID --thread REF --text T [--todo T] [--as-owner]
+      slack reply --dori ID --thread REF --text T [--todo T] [--as-owner] [--work-type TYPE]
+      slack post --dori ID --thread REF --channel <#name|C/G/D/U ID> --text T [--as-owner]
+      slack posts --dori ID [--thread REF] [--limit N]
+      slack edit --dori ID --thread REF (--post POST_ID | --channel ID --ts TS) --text T
+      slack settings --dori ID [--thread REF --set key=value,...]
+      slack settings --dori ID --thread REF confirm --draft DRAFT_ID
+        on|off: owner-dm, owner-app-mention, owner-untagged, post-first, edit-own, receipt, settings-from-slack, send-as-owner
+        who=everyone|members-and-guests|members, read=invited-and-dm|invited|public, requests-default=now|todo|decline
+        request-person:ID, request-channel:ID or request-channel:#name, request-type:TYPE = now|todo|decline|default
+        TYPE: code|merge-deploy|lane|message|settings|other. Slack owner changes require a newer confirmation.
       slack todo-done --dori ID --thread REF --todo TODO_ID
       slack read --dori ID --channel <#name|ID> [--thread TS] [--limit N]
       slack policy --dori ID [--thread REF]
@@ -42,11 +51,11 @@ enum Command {
       slack mode --dori ID enable|disable|remove ID --thread REF
       slack mode --dori ID export ID --out PATH
       slack mode --dori ID import --file PATH --thread REF
-      Use a non-Slack dock thread. Enable, disable and remove print a pending draft (exit 64), not a saved change.
+      Use an owner thread. Enable, disable and remove print a pending draft (exit 64), not a saved change.
       Show the draft and run confirm with its id only after a new owner approval in that thread.
       Imports start disabled. Request and confirm enable in the importing thread.
-      slack mention --dori ID [--thread REF] (changes require a non-Slack owner thread)
-        --enabled, --channels and --groups apply immediately. Other options print a pending draft (exit 64).
+      slack mention --dori ID [--thread REF] (changes require an owner thread)
+        --enabled, --channels and --groups apply immediately only in dock. Other changes print a pending draft (exit 64).
         After owner approval use slack mode confirm --dori ID --thread REF --draft DRAFT_ID.
         [--enabled on|off] [--channels all|#name,CID,GID] [--channel-reply #name=notify|answer|default,...]
         [--groups none|here,channel,SID,@handle] [--reply notify|answer] [--lookup known|search]
