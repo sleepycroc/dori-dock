@@ -24,6 +24,10 @@ final class AppModel {
     private(set) var slackThreadRoutes: [String: SlackVia] = [:]
     private(set) var slackOpenTodoCounts: [String: Int] = [:]
     private(set) var slackLinkedThreadIds: Set<String> = []
+    private(set) var threadLabels: [String: [String]] = [:]
+    private(set) var threadPlacements: [String: ThreadPlacement] = [:]
+    private(set) var threadCustomStatuses: [String: String] = [:]
+    private(set) var blocks = DockBlocks()
     private(set) var selectedSlackTodos: [SlackTodo] = []
     private(set) var pillState: PillState?
     private(set) var panelState = PanelState(profile: nil, pill: nil, latest: nil, messages: [])
@@ -45,25 +49,13 @@ final class AppModel {
     var settings: DockSettings { state.settings }
     var profiles: [DoriProfile] { settings.profiles }
     var selectedProfile: DoriProfile? { state.selectedProfile }
-    var blocks: DockBlocks { selectedProfile?.blocks ?? DockBlocks() }
     var effectiveViews: [DockView] { blocks.effectiveViews }
     var customStatuses: [CustomStatus] { blocks.statuses }
     var threads: [DockThread] { state.threads }
-    var threadLabels: [String: [String]] {
-        Dictionary(uniqueKeysWithValues: threads.map { ($0.id, $0.labels) })
-    }
-    var threadPlacements: [String: ThreadPlacement] {
-        Dictionary(uniqueKeysWithValues: threads.map { ($0.id, $0.placement) })
-    }
-    var threadCustomStatuses: [String: String] {
-        Dictionary(uniqueKeysWithValues: threads.compactMap { thread in
-            thread.customStatus.map { (thread.id, $0) }
-        })
-    }
     var availableLabelPrefixes: [String] {
         var prefixes = Set<String>()
-        for thread in threads {
-            for label in thread.labels {
+        for labels in threadLabels.values {
+            for label in labels {
                 if let colon = label.firstIndex(of: ":"), colon != label.startIndex {
                     let prefix = String(label[...colon])
                     if label.count > prefix.count { prefixes.insert(prefix) }
@@ -147,6 +139,10 @@ final class AppModel {
             slackThreadRoutes = [:]
             slackOpenTodoCounts = [:]
             slackLinkedThreadIds = []
+            threadLabels = [:]
+            threadPlacements = [:]
+            threadCustomStatuses = [:]
+            blocks = selectedProfile?.blocks ?? DockBlocks()
             selectedSlackTodos = []
             laneReadErrors = []
             pillState = nil
@@ -154,6 +150,8 @@ final class AppModel {
             sendError = nil
             generalError = nil
         }
+        let latestBlocks = selectedProfile?.blocks ?? DockBlocks()
+        if latestBlocks != blocks { blocks = latestBlocks }
         guard let profile = selectedProfile else { return }
         do {
             observer = try StoreNotifier.observe(profileId: profile.id) { [weak self] in
@@ -194,16 +192,39 @@ final class AppModel {
     }
 
     private func refresh() {
-        guard let profile = selectedProfile else { return }
+        guard var profile = selectedProfile else { return }
         do {
-            let service = try service(for: profile)
             // Refresh runs every few seconds; assign only what changed so unchanged views,
             // including long conversations, are not rebuilt.
             var next = state
+            if let diskSettings = try? settingsStore.load(), diskSettings != next.settings {
+                let previousId = next.selectedProfile?.id
+                try? next.reload(from: settingsStore)
+                if next.selectedProfile?.id != previousId {
+                    reloadSettings()
+                    return
+                }
+                if let refreshedProfile = next.selectedProfile {
+                    profile = refreshedProfile
+                }
+            }
+            let service = try service(for: profile)
             next.replaceThreads(try service.store.threads())
-            if next.threads != state.threads || next.selectedThreadId != state.selectedThreadId {
+            if next.settings != state.settings
+                || next.threads != state.threads
+                || next.selectedThreadId != state.selectedThreadId {
                 state = next
             }
+            let nextBlocks = profile.blocks ?? DockBlocks()
+            if nextBlocks != blocks { blocks = nextBlocks }
+            let nextLabels = Dictionary(uniqueKeysWithValues: next.threads.map { ($0.id, $0.labels) })
+            if nextLabels != threadLabels { threadLabels = nextLabels }
+            let nextPlacements = Dictionary(uniqueKeysWithValues: next.threads.map { ($0.id, $0.placement) })
+            if nextPlacements != threadPlacements { threadPlacements = nextPlacements }
+            let nextCustomStatuses = Dictionary(uniqueKeysWithValues: next.threads.compactMap { thread in
+                thread.customStatus.map { (thread.id, $0) }
+            })
+            if nextCustomStatuses != threadCustomStatuses { threadCustomStatuses = nextCustomStatuses }
             let current = try selectedThreadId.map { try service.store.messages(threadId: $0) } ?? []
             if current != messages { messages = current }
             let links = Dictionary(uniqueKeysWithValues: try service.store.slackThreads().map { ($0.threadId, $0) })
@@ -259,15 +280,15 @@ final class AppModel {
     }
 
     func labels(for threadId: String) -> [String] {
-        threads.first { $0.id == threadId }?.labels ?? []
+        threadLabels[threadId] ?? []
     }
 
     func placement(for threadId: String) -> ThreadPlacement? {
-        threads.first { $0.id == threadId }?.placement
+        threadPlacements[threadId]
     }
 
     func customStatus(for threadId: String) -> String? {
-        threads.first { $0.id == threadId }?.customStatus
+        threadCustomStatuses[threadId]
     }
 
     func isSlackLinked(_ threadId: String) -> Bool {

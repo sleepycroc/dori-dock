@@ -281,11 +281,21 @@ struct AddViewSheet: View {
     let onCancel: () -> Void
     let onAdd: () -> Void
 
+    private func fieldBinding(_ keyPath: WritableKeyPath<AddViewDraft, String>) -> Binding<String> {
+        Binding(
+            get: { draft[keyPath: keyPath] },
+            set: { value in
+                draft[keyPath: keyPath] = value
+                draft.errorMessage = ""
+            }
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 Section("View") {
-                    TextField("Name", text: $draft.name, prompt: Text("e.g. Open PRs"))
+                    TextField("Name", text: fieldBinding(\.name), prompt: Text("e.g. Open PRs"))
                 }
                 Section("Placement") {
                     placementToggle(.main, label: "Main list")
@@ -305,8 +315,8 @@ struct AddViewSheet: View {
                     sourceToggle(.github, label: "GitHub")
                 }
                 Section("Labels and Time") {
-                    TextField("Labels", text: $draft.labelsText, prompt: Text("Optional, e.g. repo: or channel:dev"))
-                    TextField("Last N days", text: $draft.lastDaysText, prompt: Text("Optional, e.g. 7"))
+                    TextField("Labels", text: fieldBinding(\.labelsText), prompt: Text("Optional, e.g. repo: or channel:dev"))
+                    TextField("Last N days", text: fieldBinding(\.lastDaysText), prompt: Text("Optional, e.g. 7"))
                 }
             }
             .formStyle(.grouped)

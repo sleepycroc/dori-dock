@@ -1,6 +1,7 @@
 import AppKit
 @testable import DoriDockApp
 @testable import DoriDockCore
+import os
 import SwiftUI
 import Testing
 
@@ -290,6 +291,20 @@ struct ViewSidebarTests {
         }
         model.reloadSettings()
         #expect(model.customStatuses.map(\.id) == ["review", "blocked"])
+
+        // Unrelated thread selection (markSeen) does not invalidate stored blocks/labels/placements/slackLinked observations.
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.blocks
+            _ = model.threadLabels
+            _ = model.threadPlacements
+            _ = model.threadCustomStatuses
+            _ = model.slackLinkedThreadIds
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+        model.selectThread("main-linked")
+        #expect(!invalidated.withLock { $0 })
     }
 
     private func makeFixture() throws -> (paths: DockPaths, profile: DoriProfile, store: ThreadStore, model: AppModel) {
