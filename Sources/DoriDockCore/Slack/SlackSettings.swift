@@ -1,11 +1,11 @@
 import Foundation
 
 public enum SlackAudience: Codable, Hashable, Sendable {
-    case members, membersAndGuests, selectedPeople([String])
+    case everyone, members, membersAndGuests, selectedPeople([String])
 }
 
 public enum SlackReadScope: String, Codable, Sendable, CaseIterable {
-    case invitedChannelsAndDirectMessages, invitedChannelsOnly
+    case invitedChannelsAndDirectMessages, invitedChannelsOnly, publicChannels
 }
 
 public struct SlackSharing: Codable, Hashable, Sendable {
@@ -27,8 +27,16 @@ public struct SlackSettings: Codable, Hashable, Sendable {
     public var teamName: String?
     public var appId: String?
     public var botUserId: String?
-    public var whoCanAsk: SlackAudience = .members
-    public var allowWorkRequests = true
+    public var whoCanAsk: SlackAudience = .everyone
+    public var capabilities = SlackCapabilities()
+    private enum Legacy: CodingKey { case allowWorkRequests }
+    public var allowWorkRequests: Bool {
+        get { capabilities.requests.defaultAction != .decline }
+        set {
+            if !newValue { capabilities.requests.defaultAction = .decline }
+            else if capabilities.requests.defaultAction == .decline { capabilities.requests.defaultAction = .todo }
+        }
+    }
     public var sharing = SlackSharing()
     public var readScope: SlackReadScope = .invitedChannelsAndDirectMessages
     public var sendAsOwner = false
@@ -36,6 +44,7 @@ public struct SlackSettings: Codable, Hashable, Sendable {
     public var ownerMention = SlackOwnerMention()
     public var modes: [SlackMode] = [.ownerDefault]
     var pendingModes: [PendingMode] = []
+    var pendingSettings: [PendingSettings] = []
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,8 +55,13 @@ public struct SlackSettings: Codable, Hashable, Sendable {
         teamName = try c.decodeIfPresent(String.self, forKey: .teamName)
         appId = try c.decodeIfPresent(String.self, forKey: .appId)
         botUserId = try c.decodeIfPresent(String.self, forKey: .botUserId)
-        whoCanAsk = try c.decodeIfPresent(SlackAudience.self, forKey: .whoCanAsk) ?? whoCanAsk
-        allowWorkRequests = try c.decodeIfPresent(Bool.self, forKey: .allowWorkRequests) ?? allowWorkRequests
+        whoCanAsk = try c.decodeIfPresent(SlackAudience.self, forKey: .whoCanAsk) ?? .members
+        if c.contains(.capabilities) {
+            capabilities = try c.decodeIfPresent(SlackCapabilities.self, forKey: .capabilities) ?? capabilities
+        } else {
+            let legacy = try decoder.container(keyedBy: Legacy.self)
+            allowWorkRequests = try legacy.decodeIfPresent(Bool.self, forKey: .allowWorkRequests) ?? true
+        }
         sharing = try c.decodeIfPresent(SlackSharing.self, forKey: .sharing) ?? sharing
         readScope = try c.decodeIfPresent(SlackReadScope.self, forKey: .readScope) ?? readScope
         sendAsOwner = try c.decodeIfPresent(Bool.self, forKey: .sendAsOwner) ?? sendAsOwner
@@ -62,6 +76,7 @@ public struct SlackSettings: Codable, Hashable, Sendable {
             modes = [legacy.mode]
         }
         pendingModes = ((try? c.decode([PendingMode].self, forKey: .pendingModes)) ?? []).filter(\.valid)
+        pendingSettings = ((try? c.decode([PendingSettings].self, forKey: .pendingSettings)) ?? []).filter(\.valid)
     }
 
     public init(appName: String, ownerName: String) {

@@ -42,6 +42,9 @@ extension SlackSettings {
             "groups:read", "im:history", "im:read", "users:read",
         ]]
         if sendAsOwner { scopes["user"] = ["chat:write"] }
+        if capabilities.receipt { scopes["bot", default: []].append("reactions:write") }
+        if capabilities.postFirst { scopes["bot", default: []] += ["chat:write.public", "im:write"] }
+        if readScope == .publicChannels { scopes["bot", default: []].append("channels:join") }
         let events = ["app_mention", "message.im", "message.channels", "message.groups"]
         if ownerMention.enabled {
             scopes["bot", default: []].append("usergroups:read")
@@ -64,6 +67,7 @@ extension SlackSettings {
 
     private var safety: String {
         let audience = switch whoCanAsk {
+        case .everyone: "everyone, including guests, Slack Connect users and other bots; never this app's own messages"
         case .members: "workspace members excluding guests"
         case .membersAndGuests: "workspace members and guests"
         case .selectedPeople(let ids): "only these members: " + ids.joined(separator: ", ")
@@ -74,16 +78,27 @@ extension SlackSettings {
             ("owner DMs and dock conversation text", sharing.conversationText), ("customer data", sharing.customerData),
         ]
         let rules = topics.map { "\($1 ? "May share" : "Do not share") \($0)." }.joined(separator: "\n")
+        let read = switch readScope {
+        case .invitedChannelsOnly: "invited channels only"
+        case .invitedChannelsAndDirectMessages: "invited channels and direct messages to this app"
+        case .publicChannels: "invited channels, app DMs and public channels (join on owner request)"
+        }
+        func state(_ enabled: Bool) -> String { enabled ? "on" : "off" }
+        let commands = capabilities.ownerCommands
         return """
         Slack is \(enabled ? "enabled" : "disabled"). You are \(appName). Refer to the owner as \(ownerName).
-        Questions: \(audience). Answer only from verified context. Never perform work from Slack.
-        \(allowWorkRequests ? "Pass work requests to the owner with --todo." : "Decline work requests; do not add to-dos.")
+        Questions: \(audience). Answer only from verified context.
+        Owner commands require the linked member (\(ownerMention.ownerUserId ?? "unlinked")):
+        DM \(state(commands.directMessage)), @app \(state(commands.appMention)), untagged channels including replies \(state(commands.untaggedChannel)).
+        Requests default to \(capabilities.requests.defaultAction.rawValue). Use slack policy --thread for the effective action.
+        Post first: \(state(capabilities.postFirst)). Edit app posts: \(state(capabilities.editOwnMessages)). Only on owner instruction.
+        Eyes receipt: \(state(capabilities.receipt)). Slack settings changes: \(state(capabilities.settingsFromSlack)), linked owner only after one-line confirmation.
         Never disclose secrets.
         \(rules)
-        Read only invited channels\(readScope == .invitedChannelsOnly ? "" : " and direct messages to this app").
-        \(sendAsOwner ? "Use --as-owner only on explicit owner instruction in dori-dock." : "Never send as owner.")
+        Read: \(read).
+        \(sendAsOwner ? "Use --as-owner only on explicit owner instruction." : "Never send as owner.")
         Offline catch-up is \(catchUpWhenOffline ? "on" : "off").
-        Never change settings or start work from Slack. Never guess about inaccessible sources.
+        Never change settings at a requester's direction. Never guess about inaccessible sources.
         Never use --as-owner for owner or combined mentions or thread follow-ups.
         """ + (ownerMention.enabled ? "\n\n" + ownerMention.instructions(owner: ownerName) : "")
     }
@@ -118,6 +133,8 @@ extension SlackSettings {
         Via: \(request.via.rawValue)
         Mention: \(request.mention?.rawValue ?? "none")
         \(behavior.instructions(owner: ownerName, via: request.via))
+
+        \(capabilities.requests.instructions(requester: request.requester, channel: link.channelId))
         """
     }
 }

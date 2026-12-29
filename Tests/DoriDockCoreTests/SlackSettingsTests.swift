@@ -70,7 +70,13 @@ final class SlackSettingsTests: XCTestCase {
         XCTAssertEqual(slack.ownerName, "Work")
         XCTAssertTrue(slack.enabled && slack.allowWorkRequests && slack.catchUpWhenOffline)
         XCTAssertFalse(slack.sendAsOwner)
-        XCTAssertEqual(slack.whoCanAsk, .members)
+        XCTAssertEqual(slack.whoCanAsk, .everyone)
+        let c = slack.capabilities
+        XCTAssertTrue(c.ownerCommands.appMention && c.ownerCommands.directMessage)
+        XCTAssertFalse(c.ownerCommands.untaggedChannel)
+        XCTAssertTrue(c.postFirst && c.editOwnMessages && c.settingsFromSlack && c.receipt)
+        XCTAssertEqual(c.requests.defaultAction, .todo)
+        XCTAssertTrue(c.requests.people.isEmpty && c.requests.channels.isEmpty && c.requests.workTypes.isEmpty)
         XCTAssertEqual(slack.readScope, .invitedChannelsAndDirectMessages)
         let share = slack.sharing
         XCTAssertTrue(share.workInProgress && share.pullRequests && share.deployStatus && share.nextSteps)
@@ -99,6 +105,19 @@ final class SlackSettingsTests: XCTestCase {
         a.slack?.whoCanAsk = .selectedPeople(["U1", "U2 owner"])
         XCTAssertThrowsError(try store.validate(.init(profiles: [a]))) {
             XCTAssertEqual($0 as? SettingsValidationError, .invalidSlackMember)
+        }
+    }
+
+    func testInvalidRequestKeysCannotBeSaved() throws {
+        var p = DoriProfile(id: "a", name: "A", workingDirectory: "~", slack: .init(appName: "A", ownerName: "B"))
+        for (key, invalid) in [(\SlackRequestPolicy.people, "x"), (\.channels, "#dev"), (\.workTypes, ""),
+                               (\.workTypes, "a\nb"), (\.workTypes, String(repeating: "a", count: 41)),
+                               (\.workTypes, "xoxb-sentinel")] {
+            p.slack?.capabilities.requests[keyPath: key] = [invalid: .now]
+            XCTAssertThrowsError(try store.validate(.init(profiles: [p]))) {
+                XCTAssertEqual($0 as? SettingsValidationError, .invalidSlackRequest)
+            }
+            p.slack?.capabilities.requests = .init()
         }
     }
 }

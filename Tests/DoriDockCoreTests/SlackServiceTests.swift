@@ -3,6 +3,11 @@ import XCTest
 
 actor SlackFixture: SlackTransport {
     private(set) var posts: [[String: String]] = []
+    private(set) var reactions: [[String: String]] = []
+    private(set) var updates: [[String: String]] = []
+    private(set) var joins: [String] = []
+    private var errors: [String: String] = [:]
+    func fail(_ method: String, code: String?) { errors[method] = code }
     private(set) var historyReads = 0
     private var responses: [String: String] = [:]
     private var replies: [String] = []
@@ -53,7 +58,7 @@ actor SlackFixture: SlackTransport {
             } else {
                 switch header {
                 case "Bearer xoxb-private":
-                    body = #"{"ok":true,"team":"Home","team_id":"T1","user_id":"U0","api_app_id":"A1","user":"Helper"}"#
+                    body = #"{"ok":true,"team":"Home","team_id":"T1","user_id":"U0","bot_id":"B1","user":"Helper"}"#
                 case "Bearer xapp-private":
                     body = #"{"ok":true,"api_app_id":"A1"}"#
                 case "Bearer xoxp-private":
@@ -68,7 +73,8 @@ actor SlackFixture: SlackTransport {
             let team = id == "UOTHER" ? "T2" : "T1"
             body = """
             {"ok":true,"user":{"id":"\(id)","team_id":"\(team)","name":"Sam","is_restricted":\(id == "U2"),
-            "deleted":\(id == "UOLD"),"is_bot":\(id == "UBOT"),"profile":{"display_name":"\(id == "U3" ? "Lee" : "")"}}}
+            "is_stranger":\(id == "UOTHER"),"deleted":\(id == "UOLD"),"is_bot":\(id == "UBOT" || id == "U0"),
+            "profile":{"display_name":"\(id == "U3" ? "Lee" : "")","api_app_id":\(id == "U0" ? "\"A1\"" : "null")}}}
             """
         case "usergroups.list":
             guard request.httpMethod == "GET", value("include_users") == "true",
@@ -80,10 +86,27 @@ actor SlackFixture: SlackTransport {
                                      {"id":"S2","handle":"ops","name":"Ops","users":["U1"]}]}
             """
         case "users.conversations":
-            body = #"{"ok":true,"channels":[{"id":"C1","name":"dev","is_member":true}]}"#
+            body = #"{"ok":true,"channels":[{"id":"C1","name":"dev","is_private":false}]}"#
+        case "conversations.list":
+            XCTAssertEqual(value("types"), "public_channel")
+            body = #"{"ok":true,"channels":[{"id":"C9","name":"news","is_member":false,"is_private":false}]}"#
+        case "conversations.open", "conversations.join", "chat.update":
+            let fields = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+            XCTAssertEqual(request.httpMethod, "POST")
+            switch url.lastPathComponent {
+            case "conversations.open":
+                XCTAssertEqual(fields, ["users": "U1"])
+                body = #"{"ok":true,"channel":{"id":"D7"}}"#
+            case "conversations.join":
+                joins.append(try XCTUnwrap(fields["channel"]))
+                body = #"{"ok":true,"channel":{"id":"C9","name":"news","is_member":true,"is_private":false}}"#
+            default:
+                updates.append(fields)
+                body = #"{"ok":true,"channel":"C1","ts":"11.000001","message":{"type":"message","text":"edited"}}"#
+            }
         case "conversations.info":
             let id = try XCTUnwrap(value("channel"))
-            body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_member":\#(id != "C9")}}"#
+            body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_private":false,"is_member":\#(id != "C9")}}"#
         case "conversations.replies":
             let ts = try XCTUnwrap(value("ts"))
             let root = #"{"type":"message","user":"\#(rootUser)","ts":"\#(ts)","thread_ts":"\#(ts)","text":"Status?"}"#
@@ -94,24 +117,33 @@ actor SlackFixture: SlackTransport {
             body = #"{"ok":true,"messages":[\#(channelHistory.joined(separator: ","))]}"#
         case "chat.getPermalink":
             body = #"{"ok":true,"permalink":"https://example.slack.com/archives/C1/p1"}"#
+        case "reactions.add":
+            XCTAssertEqual(request.httpMethod, "POST")
+            reactions.append(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody)))
+            body = #"{"ok":true}"#
         case "chat.postMessage":
             let post = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
             posts.append(post)
-            let root = try XCTUnwrap(post["thread_ts"])
+            let channel = try XCTUnwrap(post["channel"])
             postSecond += 1
             let ts = "\(postSecond).000001"
-            var message = ["type": "message", "ts": ts, "thread_ts": root, "text": try XCTUnwrap(post["text"])]
+            var message = ["type": "message", "ts": ts, "text": try XCTUnwrap(post["text"])]
+            message["thread_ts"] = post["thread_ts"]
             if request.value(forHTTPHeaderField: "Authorization") == "Bearer xoxb-private" {
                 message["bot_id"] = "B1"
                 message["user"] = "U0"
             } else {
                 message["user"] = "UOWNER"
             }
-            threadReplies[root, default: []].append(String(decoding: try JSONEncoder().encode(message), as: UTF8.self))
-            body = #"{"ok":true,"ts":"\#(ts)"}"#
+            let json = String(decoding: try JSONEncoder().encode(message), as: UTF8.self)
+            if let root = post["thread_ts"], errors[url.lastPathComponent] == nil {
+                threadReplies[root, default: []].append(json)
+            }
+            body = #"{"ok":true,"ts":"\#(ts)","channel":"\#(channel)","message":\#(json)}"#
         default: throw SlackError.invalidResponse
         }
-        return (Data(body.utf8), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200,
+        let response = errors[url.lastPathComponent].map { #"{"ok":false,"error":"\#($0)"}"# } ?? body
+        return (Data(response.utf8), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200,
                                                                httpVersion: nil, headerFields: nil)))
     }
 }
@@ -162,7 +194,8 @@ final class SlackServiceTests: XCTestCase {
         XCTAssertEqual(messages.map(\.role), [.requester, .requester])
     }
 
-    func testGuestsRequireOptInAndDirectMessagesUseOmo() async throws {
+    func testMembersExcludeGuestsAndDirectMessagesUseOmo() async throws {
+        profile.slack?.whoCanAsk = .members
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let guest = try event("""
             {"type":"message","channel_type":"im","channel":"D1","ts":"3","user":"U2","text":"hi"}

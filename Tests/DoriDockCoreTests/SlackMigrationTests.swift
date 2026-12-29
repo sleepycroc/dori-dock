@@ -3,6 +3,44 @@ import XCTest
 @testable import DoriDockCore
 
 final class SlackMigrationTests: XCTestCase {
+    func testWorkProfilePreservesBehaviorWithoutWritingLegacyFlag() throws {
+        var expected = SlackSettings(appName: "App", ownerName: "Me")
+        expected.teamId = "T1"
+        expected.teamName = "Work"
+        expected.appId = "A1"
+        expected.botUserId = "U1"
+        expected.whoCanAsk = .membersAndGuests
+        expected.sharing.nextSteps = false
+        expected.readScope = .invitedChannelsOnly
+        expected.catchUpWhenOffline = false
+        expected.ownerMention.ownerUserId = "U2"
+        expected.ownerMention.enabled = true
+        expected.ownerMode.does = "Check releases"
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(expected)) as? [String: Any])
+        json.removeValue(forKey: "capabilities")
+        json["allowWorkRequests"] = true
+        let result = try JSONDecoder().decode(SlackSettings.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(result, expected)
+        let encoded = try JSONEncoder().encode(result)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("allowWorkRequests"))
+        XCTAssertEqual(try JSONDecoder().decode(SlackSettings.self, from: encoded), expected)
+    }
+
+    func testLegacyDeclineAndPartialCapabilities() throws {
+        let fields = #""appName":"App","ownerName":"Me","allowWorkRequests":false"#
+        let legacy = try JSONDecoder().decode(SlackSettings.self, from: Data("{\(fields)}".utf8))
+        XCTAssertEqual(legacy.whoCanAsk, .members)
+        XCTAssertEqual(legacy.capabilities.requests.defaultAction, .decline)
+        let json = #"{\#(fields),"capabilities":{"ownerCommands":{},"requests":{"defaultAction":"now"}}}"#
+        var current = try JSONDecoder().decode(SlackSettings.self, from: Data(json.utf8))
+        current.allowWorkRequests = true
+        XCTAssertEqual(current.capabilities.requests.defaultAction, .now)
+        current.allowWorkRequests = false
+        XCTAssertFalse(current.allowWorkRequests)
+        current.allowWorkRequests = true
+        XCTAssertEqual(current.capabilities, SlackCapabilities())
+    }
+
     func testSlackRequestsKeepTheirOwnAuthorsAfterReopen() throws {
         let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: paths.root) }
@@ -46,7 +84,8 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["Keep this"])
         XCTAssertNil(messages.first?.slackAuthor)
         XCTAssertEqual(try store.slackThread(threadId: "t")?.requesterName, "Sam")
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["6"])
+        XCTAssertEqual(try store.slackThread(threadId: "t")?.origin, .request)
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["7"])
     }
 
     func testV4KeepsAuthorAndAddsNullableMentionMetadata() throws {
@@ -72,7 +111,7 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(old.slackAuthor?.userName, "Sam")
         XCTAssertNil(old.slackVia)
         XCTAssertNil(old.slackMention)
-        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["6"])
+        XCTAssertEqual(try store.readRows("SELECT max(version) FROM schema_migrations", []) { $0.text(0) }, ["7"])
     }
 
     func testV5PreservesRoutesAndBackfillsFirstReplyAndLatestSlackActivity() throws {

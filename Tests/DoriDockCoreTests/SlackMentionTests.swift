@@ -138,6 +138,9 @@ extension SlackServiceTests {
     }
 
     func testFiltersAudienceAndOwnerAcrossLiveAndHistory() async throws {
+        profile.slack?.whoCanAsk = .members
+        profile.slack?.capabilities.ownerCommands.directMessage = false
+        profile.slack?.capabilities.ownerCommands.appMention = false
         defer { try? FileManager.default.removeItem(at: paths.root) }
         profile.slack?.ownerMention.ownerUserId = "U3"
         let app = try await service()

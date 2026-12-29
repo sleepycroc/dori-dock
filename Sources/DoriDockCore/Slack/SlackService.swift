@@ -5,10 +5,12 @@ struct SlackService: Sendable {
     let api: SlackAPI
     let identity: SlackAccount.Identity
     let threads: ThreadService
-    private let token: String
-    private var settings: SlackSettings { account.settings }
+    let token: String
+    let status: @Sendable (SlackStatus) async -> Void
 
-    init(account: SlackAccount, api: SlackAPI, omo: OmoClient = OmoClient()) async throws {
+    init(account: SlackAccount, api: SlackAPI, omo: OmoClient = OmoClient(),
+         status: @escaping @Sendable (SlackStatus) async -> Void = { _ in }) async throws {
+        self.status = status
         guard account.settings.enabled else { throw UsageError(message: "Slack is disabled.") }
         self.account = account
         self.api = api
@@ -17,9 +19,10 @@ struct SlackService: Sendable {
         threads = try ThreadService(profile: account.profile, paths: account.paths, omo: omo)
     }
 
-    private func permits(_ user: SlackUser, id: String) -> Bool {
-        guard user.deleted != true, user.isBot != true else { return false }
-        switch settings.whoCanAsk {
+    private func permits(_ user: SlackUser, id: String, audience: SlackAudience) -> Bool {
+        guard user.deleted != true, user.isBot != true || audience == .everyone else { return false }
+        switch audience {
+        case .everyone: return true
         case .members:
             return user.isRestricted != true && user.isUltraRestricted != true && user.isStranger != true
                 && (user.teamId == nil || user.teamId == identity.team)
@@ -46,25 +49,42 @@ struct SlackService: Sendable {
     }
 
     func ingest(_ event: SlackEvent, history: SlackChannel? = nil) async throws {
-        guard let channel = history?.id ?? event.channel, channel.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil,
+        guard event.user != identity.bot, event.subtype == nil || event.subtype == "bot_message",
+              identity.botId == nil || identity.botId != event.botId,
+              let channel = history?.id ?? event.channel, SlackRequestPolicy.isConversationID(channel),
               let ts = event.ts, ts.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
-              let user = event.user, SlackSettings.isMemberID(user), user != identity.bot,
-              event.botId == nil, event.subtype != "bot_message" else { return }
+              try !threads.store.hasSlackPost(channel: channel, ts: ts) else { return }
+        if let app = identity.verified.appId, event.appId == app || event.botProfile?.appId == app { return }
+        var live = try account.currentSettings(identity)
+        live.botUserId = identity.bot
+        let bot = event.botId != nil || event.botProfile != nil || event.appId != nil || event.subtype == "bot_message"
+        guard !bot || live.whoCanAsk == .everyone else { return }
+        let user: String
+        if let member = event.user, SlackSettings.isMemberID(member) { user = member }
+        else if let id = event.botId, id.wholeMatch(of: /B[A-Z0-9]+/) != nil { user = id }
+        else { return }
         let direct = history?.direct ?? (event.channelType == "im")
         let threadTs = event.threadTs ?? ts
         guard threadTs.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
               direct == channel.hasPrefix("D"), event.channelType != "mpim", history?.isMpim != true,
               event.type == "message" || event.type == "app_mention" else { return }
         let destination = history ?? SlackChannel(id: channel, name: nil, isMember: nil, isIm: direct, isMpim: nil)
-        var live = identity.verified
-        live.ownerMention = try account.currentSettings(identity).ownerMention
-        let activity = ThreadStore.SlackActivity(team: identity.team, channel: channel, root: threadTs, ts: ts)
-        let watched = try threads.store.noteSlackActivity(activity)
-        guard event.subtype == nil, let route = SlackRouting(event: event, channel: destination, settings: live),
-              route.via != .followUp || watched else { return }
+        let routing = SlackRouting(event: event, channel: destination, settings: live)
+        if routing?.command == nil {
+            let activity = ThreadStore.SlackActivity(team: identity.team, channel: channel, root: threadTs, ts: ts)
+            let watched = try threads.store.noteSlackActivity(activity)
+            if routing?.via == .followUp && !watched { return }
+        }
+        guard let route = routing else { return }
         guard try !threads.store.hasSeenSlack(channelId: channel, ts: ts) else { return }
-        let sender = try await api.user(user, token: token)
-        guard permits(sender, id: user) else { return }
+        let label: String
+        if route.command != nil { label = live.ownerMention.ownerUserName ?? live.ownerName }
+        else if bot { label = event.botProfile?.name ?? event.username ?? event.botId ?? user }
+        else {
+            let sender = try await api.user(user, token: token)
+            guard permits(sender, id: user, audience: live.whoCanAsk) else { return }
+            label = sender.label ?? user
+        }
         let name: String
         if direct { name = "DM" }
         else if let known = history?.name { name = known }
@@ -81,25 +101,42 @@ struct SlackService: Sendable {
         let permalink = try await api.permalink(channel: channel, ts: ts, token: token)
         let link = SlackThread(threadId: UUID().uuidString, teamId: identity.team, channelId: channel,
                                channelName: SlackContent.redacted(name), threadTs: threadTs, requesterId: user,
-                               requesterName: SlackContent.redacted(sender.label ?? user),
+                               requesterName: SlackContent.redacted(label),
                                permalink: SlackContent.redacted(permalink), createdAt: Date())
         try Task.checkCancellation()
-        guard try account.currentSettings(identity).ownerMention == live.ownerMention else { return }
+        let current = try account.currentSettings(identity)
+        guard current.ownerMention == live.ownerMention, current.whoCanAsk == live.whoCanAsk,
+              current.capabilities.ownerCommands == live.capabilities.ownerCommands, current.readScope == live.readScope else { return }
         let request = SlackRequest(link: link, ts: ts, text: route.text, via: route.via, mention: route.mention,
-                                   ownerName: route.mention == nil ? nil : SlackContent.redacted(settings.ownerName))
-        try threads.store.recordSlackRequest(request) { message in
-            let line = InboundLine(doriId: account.profile.id, message: message, slackUser: user, channel: channel)
-            try threads.deliver(line, message: message, journal: nil)
+                                   ownerName: route.mention == nil ? nil : SlackContent.redacted(live.ownerName))
+        let delivered: Bool
+        if let command = route.command {
+            delivered = try threads.store.recordSlackOwnerCommand(request, command: command) { message, lane, unnamed in
+                let line = InboundLine(doriId: account.profile.id, message: message, command: command,
+                                       lane: lane, needsTitle: unnamed)
+                try threads.deliver(line, message: message, journal: nil)
+            }
+        } else {
+            delivered = try threads.store.recordSlackRequest(request) { message in
+                let line = InboundLine(doriId: account.profile.id, message: message, slackUser: user, channel: channel)
+                try threads.deliver(line, message: message, journal: nil)
+            }
+        }
+        if delivered && current.capabilities.receipt {
+            do { try await api.react(channel: channel, ts: ts, name: "eyes", token: token) }
+            catch SlackError.api(let code) { await status(.error("Slack receipt failed: \(code)")) }
+            catch { await status(.error("Slack receipt failed: \(SlackError.report(error))")) }
         }
         try threads.store.advanceSlackCursor(channelId: channel, ts: ts)
     }
 
     func catchUp() async throws {
+        let settings = try account.currentSettings(identity)
         let since = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Date().timeIntervalSince1970)
         for channel in try await api.channels(scope: settings.readScope, token: token) {
             guard channel.id.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil,
                   channel.isMpim != true, channel.isMember != false,
-                  !channel.direct || settings.readScope == .invitedChannelsAndDirectMessages else { continue }
+                  !channel.direct || settings.readScope != .invitedChannelsOnly else { continue }
             if settings.catchUpWhenOffline, let cursor = try threads.store.slackCursor(channelId: channel.id) {
                 let query = SlackAPI.History(channel: channel.id, oldest: cursor)
                 for message in try await api.history(query, token: token) {
@@ -115,13 +152,12 @@ struct SlackService: Sendable {
         let thread, text: String
         let todo: String?
         let asOwner: Bool
+        var workType: SlackWorkType?
     }
 
     func reply(_ reply: Reply) async throws {
-        guard reply.todo == nil || settings.allowWorkRequests else {
-            throw UsageError(message: "Slack work requests are disabled.")
-        }
-        guard !reply.asOwner || settings.sendAsOwner else {
+        let live = try account.currentSettings(identity)
+        guard !reply.asOwner || live.sendAsOwner else {
             throw UsageError(message: "Sending as owner is disabled.")
         }
         let id = try threads.requireThread(reply.thread).id
@@ -129,10 +165,14 @@ struct SlackService: Sendable {
             throw UsageError(message: "This thread has no Slack link in this workspace.")
         }
         let request = try threads.store.latestSlackRequest(threadId: id)
+        let resolution = live.capabilities.requests.resolve(requester: request.requester, channel: link.channelId,
+                                                           workType: reply.workType)
+        guard reply.todo == nil || resolution.action != .decline else {
+            throw UsageError(message: "Slack work requests from this requester are declined by settings.")
+        }
         guard !reply.asOwner || request.via == .app else {
             throw UsageError(message: "Answer this request as the Slack app, never --as-owner.")
         }
-        let live = try account.currentSettings(identity)
         let behavior = SlackModeResolution(live.modes, via: request.via, channel: link.channelId)
         if behavior.requiresOwnerResponse, reply.todo == nil, !request.ownerResponded {
             throw UsageError(message: "Notify only: wait for the owner to respond in this dock thread.")
@@ -153,34 +193,37 @@ struct SlackService: Sendable {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }
         try Task.checkCancellation()
-        let timestamp = try await api.post(reply.text, in: link, token: sender)
+        let text = SlackContent.redacted(reply.text)
+        let timestamp = try await api.post(text, in: link, token: sender)
         try threads.store.recordSlackReply(
-            DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: reply.text,
-                        source: .slack, createdAt: Date()), todo: reply.todo,
+            DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: text,
+                        source: .slack, createdAt: Date()), todo: reply.todo.map(SlackContent.redacted),
             post: .init(timestamp: timestamp, asOwner: reply.asOwner)
         )
     }
 
     func read(channel target: String, thread: String?, limit: Int) async throws -> String {
+        let settings = try account.currentSettings(identity)
         let denied = UsageError(message: "Slack conversation outside the bot's allowed memberships.")
         let channel: SlackChannel
         if target.hasPrefix("#") {
-            let channels = try await api.channels(scope: settings.readScope, token: token)
-            guard let match = channels.first(where: { $0.name == String(target.dropFirst()) }) else { throw denied }
-            channel = match
+            channel = try await namedChannel(target, includePublic: settings.readScope == .publicChannels)
         } else {
             guard target.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil else { throw denied }
             do { channel = try await api.channel(target, token: token) }
             catch SlackError.api("channel_not_found"), SlackError.api("not_in_channel") { throw denied }
             guard channel.id == target else { throw denied }
         }
-        guard channel.isMpim != true, channel.isMember != false else { throw denied }
-        if channel.direct {
-            guard settings.readScope == .invitedChannelsAndDirectMessages else { throw denied }
-        }
-        if !target.hasPrefix("#"), channel.isMember == nil {
+        guard channel.isMpim != true, !channel.direct || settings.readScope != .invitedChannelsOnly else { throw denied }
+        var member = channel.isMember ?? target.hasPrefix("#")
+        if !member, channel.isMember == nil {
             let joined = try await api.channels(scope: settings.readScope, token: token)
-            guard joined.contains(where: { $0.id == channel.id }) else { throw denied }
+            member = joined.contains(where: { $0.id == channel.id })
+        }
+        if !member {
+            guard settings.readScope == .publicChannels, channel.id.hasPrefix("C"), channel.isPrivate == false,
+                  !channel.direct else { throw denied }
+            try await api.join(channel: channel.id, token: token)
         }
         var lines: [String] = []
         var names: [String: String] = [:]
