@@ -125,7 +125,7 @@ extension SlackServiceTests {
         try await app.ingest(ownerDM())
         let id = try XCTUnwrap(app.threads.store.threads().first?.id)
         try app.threads.done(threadId: id, text: "done")
-        for code in ["internal_error", "missing_scope", "missing_scope"] {
+        for code in ["rate_limited", "missing_scope", "missing_scope"] {
             await transport.fail("chat.postMessage", code: code)
             try await app.mirrorReplies()
         }

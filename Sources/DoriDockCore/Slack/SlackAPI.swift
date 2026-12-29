@@ -113,6 +113,13 @@ public struct SlackAPI: Sendable {
         for attempt in 0...1 {
             try Task.checkCancellation()
             let (data, response) = try await transport.send(request)
+            // A gateway failure can follow a successful write, even with a JSON error body.
+            if method == "chat.postMessage" {
+                guard response.statusCode < 500 else { throw SlackError.invalidResponse }
+                if response.statusCode == 429, (try? decoder.decode(Result.self, from: data))?.ok != false {
+                    throw SlackError.invalidResponse
+                }
+            }
             if response.statusCode == 429 {
                 guard attempt == 0 else { throw SlackError.api("ratelimited") }
                 let seconds = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1

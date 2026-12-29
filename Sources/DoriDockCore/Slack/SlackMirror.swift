@@ -11,16 +11,20 @@ extension SlackService {
             do {
                 ts = try await api.post(SlackContent.redacted(item.text), channel: item.channel,
                                         threadTs: item.root, token: token)
-            } catch SlackError.api(let code) where !["ratelimited", "internal_error", "service_unavailable",
-                                                     "request_timeout", "fatal_error"].contains(code) {
+            } catch SlackError.api(let code) where ["ratelimited", "rate_limited", "service_unavailable"].contains(code) {
+                try store.retryMirror(item)
+                await status(.error("Slack reply pending: \(code)"))
+                return
+            } catch SlackError.api(let code) where !["internal_error", "request_timeout", "fatal_error"].contains(code) {
                 try store.appendMessage(.init(id: UUID().uuidString, threadId: item.thread, role: .system,
                                               text: "Slack reply failed: \(code)", source: .slack, createdAt: Date()))
                 continue
             } catch {
-                try store.retryMirror(item)
-                try Task.checkCancellation()
-                await status(.error("Slack reply pending: \(SlackError.report(error))"))
-                return
+                // Leave the reservation in place across notifications and reconnects.
+                try store.appendMessage(.init(id: UUID().uuidString, threadId: item.thread, role: .system,
+                                              text: "Slack delivery uncertain. Check the Slack thread before resending.",
+                                              source: .slack, createdAt: Date()))
+                continue
             }
             try store.finishMirror(item, ts: ts)
         }
