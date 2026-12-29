@@ -5,21 +5,39 @@ import SwiftUI
 import Testing
 
 @MainActor
+@Suite(.serialized)
 struct SlackConversationTests {
+    private static let keepAliveWindow: NSWindow = {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: CGRect(x: -30_000, y: -30_000, width: 1, height: 1),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.animationBehavior = .none
+        window.orderFrontRegardless()
+        return window
+    }()
+
     private struct Hosted<V: View> {
         let window: NSWindow
         let view: NSHostingView<V>
     }
 
     private func render<V: View>(_ rootView: V, width: CGFloat = 560, height: CGFloat = 440) -> Hosted<V> {
-        _ = NSApplication.shared
+        _ = Self.keepAliveWindow
         let frame = CGRect(x: -30_000, y: -30_000, width: width, height: height)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.ignoresMouseEvents = true
         let host = NSHostingView(rootView: rootView)
         host.sizingOptions = []
+        host.frame = CGRect(origin: .zero, size: frame.size)
         window.contentView = host
-        window.orderFrontRegardless()
+        window.setContentSize(frame.size)
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(mode: .default, before: Date())
         host.layoutSubtreeIfNeeded()
@@ -27,7 +45,6 @@ struct SlackConversationTests {
     }
 
     private func close<V>(_ hosted: Hosted<V>) {
-        hosted.window.orderOut(nil)
         hosted.window.contentView = nil
     }
 
@@ -763,6 +780,258 @@ struct SlackConversationTests {
                                        slackVia: model.slackThreadRoutes["t-both"], showsSlackBadge: false)
         #expect(bothSidebarRow.showsOwnerMentionMarker == true)
         #expect(bothSidebarRow.ownerMentionMarkerText == "@you")
+        #expect(openedURLs.isEmpty)
+    }
+
+    @Test func ownerOriginSlackThreadsShowYourSlackHeaderYouSubtitleAndOwnerMessageRowWithoutRequesterLabel() throws {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+
+        var slackSettings = SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        slackSettings.botUserId = "U0"
+        slackSettings.ownerMention.ownerUserId = "UOWNER"
+        slackSettings.ownerMention.ownerUserName = "Geonhee"
+        let profile = DoriProfile(id: "work", name: "Work", workingDirectory: "~", slack: slackSettings)
+        try SettingsStore(paths: paths, locations: ProfileLocations())
+            .save(DockSettings(profiles: [profile], selectedProfileId: profile.id))
+
+        let store = try ThreadStore(profileId: profile.id, paths: paths)
+        let now = Date(timeIntervalSinceReferenceDate: 9_000)
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+
+        // Record an owner-command thread in a channel (#ops) and in a DM via SlackRouting + ThreadStore.
+        let channelEvent = try decoder.decode(
+            SlackEvent.self,
+            from: Data(#"{"type":"app_mention","channel":"C9","ts":"40.1","user":"UOWNER","text":"<@U0> ship hotfix"}"#.utf8)
+        )
+        let channelRoute = try #require(
+            SlackRouting(event: channelEvent,
+                         channel: SlackChannel(id: "C9", name: "ops", isMember: true, isIm: false, isMpim: false),
+                         settings: slackSettings)
+        )
+        let channelCmd = try #require(channelRoute.command)
+        let ownerChannelSeed = SlackThread(
+            threadId: "owner-ch", teamId: "T1", channelId: "C9", channelName: "ops",
+            threadTs: "40.1", requesterId: "UOWNER", requesterName: "Geonhee",
+            permalink: "https://example.slack.com/archives/C9/p40", createdAt: now
+        )
+        _ = try store.recordSlackOwnerCommand(
+            .init(link: ownerChannelSeed, ts: "40.1", text: channelRoute.text, via: channelRoute.via),
+            command: channelCmd
+        ) { _, _, _ in }
+
+        let dmEvent = try decoder.decode(
+            SlackEvent.self,
+            from: Data(#"{"type":"message","channel_type":"im","channel":"D9","ts":"50.1","user":"UOWNER","text":"check logs"}"#.utf8)
+        )
+        let dmRoute = try #require(
+            SlackRouting(event: dmEvent,
+                         channel: SlackChannel(id: "D9", name: "DM", isMember: nil, isIm: true, isMpim: false),
+                         settings: slackSettings)
+        )
+        let dmCmd = try #require(dmRoute.command)
+        let ownerDMSeed = SlackThread(
+            threadId: "owner-dm", teamId: "T1", channelId: "D9", channelName: "DM",
+            threadTs: "50.1", requesterId: "UOWNER", requesterName: "Geonhee",
+            permalink: "https://example.slack.com/archives/D9/p50", createdAt: now.addingTimeInterval(5)
+        )
+        _ = try store.recordSlackOwnerCommand(
+            .init(link: ownerDMSeed, ts: "50.1", text: dmRoute.text, via: dmRoute.via),
+            command: dmCmd
+        ) { _, _, _ in }
+
+        // Even if a stray to-do row exists in the store, an origin .owner thread must not show to-do request framing.
+        try store.recordSlackReply(
+            DockMessage(id: "owner-reply-1", threadId: "owner-ch", role: .dori,
+                        text: "Hotfix shipped.", source: .slack, createdAt: now.addingTimeInterval(2)),
+            todo: "Stray todo should not render"
+        )
+        // Add a typed dock owner message in the same thread to compare row alignment and labels.
+        try store.appendMessage(
+            DockMessage(id: "owner-typed-1", threadId: "owner-ch", role: .owner,
+                        text: "Typed in dock", source: .text, createdAt: now.addingTimeInterval(3))
+        )
+
+        // Also record an origin .request thread to verify it stays unchanged alongside .owner threads.
+        let requestSeed = SlackThread(
+            threadId: "req-ch", teamId: "T1", channelId: "C9", channelName: "ops",
+            threadTs: "60.1", requesterId: "U2", requesterName: "Sam",
+            permalink: "https://example.slack.com/archives/C9/p60", createdAt: now.addingTimeInterval(10)
+        )
+        try store.recordSlackRequest(.init(link: requestSeed, ts: "60.1", text: "Can you deploy?")) { _ in }
+        try store.recordSlackReply(
+            DockMessage(id: "req-reply-1", threadId: "req-ch", role: .dori,
+                        text: "Passed to Geonhee.", source: .slack, createdAt: now.addingTimeInterval(11)),
+            todo: "Approve deploy"
+        )
+
+        let model = AppModel(paths: paths, runsPeriodicSync: false)
+        let ownerChannelLink = try #require(model.slackThreads["owner-ch"])
+        let ownerDMLink = try #require(model.slackThreads["owner-dm"])
+        let requestLink = try #require(model.slackThreads["req-ch"])
+        #expect(ownerChannelLink.origin == .owner)
+        #expect(ownerDMLink.origin == .owner)
+        #expect(requestLink.origin == .request)
+        #expect(model.slackOpenTodoCounts["owner-ch"] == nil)
+        #expect(model.slackOpenTodoCounts["req-ch"] == 1)
+
+        // Sidebar subtitles and search matching.
+        let ownerChannelThread = try #require(model.threads.first { $0.id == "owner-ch" })
+        let ownerDMThread = try #require(model.threads.first { $0.id == "owner-dm" })
+        let requestThread = try #require(model.threads.first { $0.id == "req-ch" })
+
+        let ownerChannelRow = ThreadRow(thread: ownerChannelThread, slack: ownerChannelLink,
+                                        openTodoCount: 3, showsSlackBadge: true)
+        #expect(ownerChannelRow.slackSubtitle == "You · #ops")
+        #expect(ownerChannelRow.todoBadgeText == nil)
+        #expect(!ownerChannelRow.showsOwnerMentionMarker)
+
+        let ownerDMRow = ThreadRow(thread: ownerDMThread, slack: ownerDMLink, showsSlackBadge: false)
+        #expect(ownerDMRow.slackSubtitle == "You · DM")
+
+        let requestRow = ThreadRow(thread: requestThread, slack: requestLink,
+                                   openTodoCount: 1, showsSlackBadge: true)
+        #expect(requestRow.slackSubtitle == "Sam · #ops")
+        #expect(requestRow.todoBadgeText == "1 to-do")
+
+        #expect(ownerChannelThread.matches("You", slack: ownerChannelLink))
+        #expect(ownerChannelThread.matches("Geonhee", slack: ownerChannelLink))
+        #expect(ownerChannelThread.matches("#ops", slack: ownerChannelLink))
+        #expect(ownerDMThread.matches("DM", slack: ownerDMLink))
+        #expect(!ownerChannelThread.matches("Sam", slack: ownerChannelLink))
+
+        var openedURLs: [URL] = []
+        let recordURL: (URL) -> Void = { openedURLs.append($0) }
+
+        // Owner channel thread ConversationView: "From your Slack in #ops", no "Asked by", no requester name label, no to-dos.
+        model.selectThread("owner-ch")
+        #expect(model.selectedSlackTodos.isEmpty)
+        let rawTodos = try store.slackTodos(threadId: "owner-ch")
+        #expect(rawTodos.count == 1)
+
+        let ownerChannelCard = SlackThreadCard(
+            profile: profile,
+            slackThread: ownerChannelLink,
+            messages: model.messages,
+            todos: rawTodos,
+            openURL: recordURL
+        )
+        #expect(ownerChannelCard.headerText == "From your Slack in #ops")
+        #expect(!ownerChannelCard.headerText.contains("Asked by"))
+        #expect(!ownerChannelCard.showsOwnerMentionBadge)
+        #expect(ownerChannelCard.openTodos.isEmpty)
+        #expect(ownerChannelCard.doneTodos.isEmpty)
+        #expect(ownerChannelCard.openTodoCount == 0)
+
+        let ownerDMCard = SlackThreadCard(
+            profile: profile,
+            slackThread: ownerDMLink,
+            messages: try store.messages(threadId: "owner-dm"),
+            todos: [],
+            openURL: recordURL
+        )
+        #expect(ownerDMCard.headerText == "From your Slack DM")
+        #expect(!ownerDMCard.headerText.contains("Asked by"))
+
+        // MessageRow properties for owner Slack command vs typed dock owner message vs requester message.
+        let slackOwnerMessage = try #require(model.messages.first { $0.source == .slack && $0.role == .owner })
+        let typedOwnerMessage = try #require(model.messages.first { $0.source == .text && $0.role == .owner })
+        let slackOwnerRow = MessageRow(profile: profile, message: slackOwnerMessage, compact: false,
+                                       requesterName: nil, openURL: recordURL)
+        let typedOwnerRow = MessageRow(profile: profile, message: typedOwnerMessage, compact: false,
+                                       requesterName: nil, openURL: recordURL)
+        #expect(!slackOwnerRow.showsAuthorHeader)
+        #expect(slackOwnerRow.ownerSourceCaption == "Slack")
+        #expect(!slackOwnerRow.showsOwnerMentionBadge)
+        #expect(slackOwnerRow.ownerMentionKindCaption == nil)
+        #expect(!typedOwnerRow.showsAuthorHeader)
+        #expect(typedOwnerRow.ownerSourceCaption == nil)
+
+        let hostedOwner = render(
+            ConversationView(
+                profile: profile,
+                messages: model.messages,
+                slackThread: ownerChannelLink,
+                slackTodos: rawTodos,
+                onCompleteTodo: { _ in Issue.record("Unexpected todo completion") },
+                openURL: recordURL
+            )
+            .environment(model)
+            .environment(ReplySpeaker()),
+            width: 640, height: 460
+        )
+        defer { close(hostedOwner) }
+        settleLayout(hostedOwner)
+
+        let ownerFields = textFields(in: hostedOwner.view)
+        let ownerStrings = ownerFields.map(\.stringValue)
+        #expect(!ownerStrings.contains { $0.contains("Asked by") })
+        #expect(!ownerStrings.contains("Geonhee"))
+        #expect(!ownerStrings.contains("Stray todo should not render"))
+        #expect(ownerStrings.contains("ship hotfix"))
+        #expect(ownerStrings.contains("Typed in dock"))
+        // Only "Open in Slack" + Dori reply speech button exist; no checkbox NSButton is rendered for owner threads.
+        let ownerCheckboxes = buttons(in: hostedOwner.view).filter { button in
+            (button.cell as? NSButtonCell)?.showsStateBy.contains(.contentsCellMask) == true
+        }
+        #expect(ownerCheckboxes.isEmpty)
+
+        // Owner Slack message bubble aligns on the trailing side just like a typed dock owner message.
+        let slackOwnerField = try #require(ownerFields.first { $0.stringValue == "ship hotfix" })
+        let typedOwnerField = try #require(ownerFields.first { $0.stringValue == "Typed in dock" })
+        let slackMaxX = slackOwnerField.convert(slackOwnerField.bounds, to: hostedOwner.view).maxX
+        let typedMaxX = typedOwnerField.convert(typedOwnerField.bounds, to: hostedOwner.view).maxX
+        #expect(abs(slackMaxX - typedMaxX) < 4)
+
+        // Request thread ConversationView remains unchanged ("Asked by Sam in #ops", requester label "Sam", open to-do checkbox).
+        model.selectThread("req-ch")
+        let requestCard = SlackThreadCard(
+            profile: profile,
+            slackThread: requestLink,
+            messages: model.messages,
+            todos: model.selectedSlackTodos,
+            onCompleteTodo: { _ in },
+            openURL: recordURL
+        )
+        #expect(requestCard.headerText == "Asked by Sam in #ops")
+        #expect(requestCard.openTodoCount == 1)
+
+        let requestMessage = try #require(model.messages.first { $0.role == .requester })
+        let requestMessageRow = MessageRow(profile: profile, message: requestMessage, compact: false,
+                                           requesterName: requestLink.requesterName, openURL: recordURL)
+        #expect(requestMessageRow.showsAuthorHeader)
+        #expect(requestMessageRow.resolvedRequesterName == "Sam")
+
+        let hostedRequest = render(
+            ConversationView(
+                profile: profile,
+                messages: model.messages,
+                slackThread: requestLink,
+                slackTodos: model.selectedSlackTodos,
+                onCompleteTodo: { _ in },
+                openURL: recordURL
+            )
+            .environment(model)
+            .environment(ReplySpeaker()),
+            width: 640, height: 460
+        )
+        defer { close(hostedRequest) }
+        settleLayout(hostedRequest)
+
+        let requestFields = textFields(in: hostedRequest.view)
+        let requestStrings = requestFields.map(\.stringValue)
+        #expect(requestStrings.contains("Can you deploy?"))
+        #expect(requestStrings.contains("Approve deploy"))
+        let requestCheckboxes = buttons(in: hostedRequest.view).filter { button in
+            button.isEnabled && button.state == .off && (button.cell as? NSButtonCell)?.showsStateBy.contains(.contentsCellMask) == true
+        }
+        #expect(requestCheckboxes.count == 1)
+        let requesterField = try #require(requestFields.first { $0.stringValue == "Can you deploy?" })
+        let requesterMinX = requesterField.convert(requesterField.bounds, to: hostedRequest.view).minX
+        let ownerMinX = slackOwnerField.convert(slackOwnerField.bounds, to: hostedOwner.view).minX
+        #expect(requesterMinX + 120 < ownerMinX)
         #expect(openedURLs.isEmpty)
     }
 }
