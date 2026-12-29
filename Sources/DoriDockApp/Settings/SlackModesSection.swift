@@ -7,6 +7,8 @@ struct SlackModesSection: View {
     @Binding var ownerMentionState: SlackOwnerMentionEditorState
     /// nil while the profile is not saved yet.
     let store: SlackModesStore?
+    /// A saved profile whose Slack settings are not saved yet has no modes to manage until the profile is saved.
+    let requiresProfileSave: Bool
     let panelIO: SlackModesPanelIO
     let presentsModals: Bool
 
@@ -15,6 +17,7 @@ struct SlackModesSection: View {
         state: Binding<SlackModesEditorState>,
         ownerMentionState: Binding<SlackOwnerMentionEditorState>,
         store: SlackModesStore?,
+        requiresProfileSave: Bool = false,
         panelIO: SlackModesPanelIO = .live,
         presentsModals: Bool = true
     ) {
@@ -22,6 +25,7 @@ struct SlackModesSection: View {
         _state = state
         _ownerMentionState = ownerMentionState
         self.store = store
+        self.requiresProfileSave = requiresProfileSave
         self.panelIO = panelIO
         self.presentsModals = presentsModals
     }
@@ -31,6 +35,17 @@ struct SlackModesSection: View {
     }
 
     var body: some View {
+        if requiresProfileSave {
+            Section("Modes") {
+                caption(SlackModesEditorState.slackNotSavedMessage)
+                    .textSelection(.enabled)
+            }
+        } else {
+            modesSection
+        }
+    }
+
+    private var modesSection: some View {
         Section("Modes") {
             caption("Plain-language documents describing when a mode applies and what Dori does. Modes never expand receive scope, authorize work, or override safety.")
             ForEach(modes) { mode in

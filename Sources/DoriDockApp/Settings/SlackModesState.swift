@@ -228,7 +228,7 @@ struct SlackModesStore {
 struct SlackModesEditorState: Equatable, Sendable {
     static let importedConfirmationNote = "Imported mode stays off until you review it and turn it on."
     static let removedModeBannerMessage = "This mode was removed. Your changes were not saved."
-    static let slackNotSavedMessage = "Save the profile with its Slack app first."
+    static let slackNotSavedMessage = "Save the profile to manage modes."
 
     var activeDraft: SlackModeEditorDraft?
     var pendingDeleteMode: SlackMode?
@@ -394,7 +394,8 @@ struct SlackModesEditorState: Equatable, Sendable {
     }
 
     /// Copies every editable field except `enabled`, which `SlackSettings.setMode` applies, that differs between
-    /// `edited` and `baseline` onto `target`.
+    /// `edited` and `baseline` onto `target`. The channel filter and per-channel replies merge per channel, so an
+    /// edit to one channel keeps the latest value of every other channel.
     private static func applyEdits(from edited: SlackMode, since baseline: SlackMode, onto target: SlackMode) -> SlackMode {
         var result = target
         func apply<Value: Equatable>(_ keyPath: WritableKeyPath<SlackMode, Value>) {
@@ -406,8 +407,18 @@ struct SlackModesEditorState: Equatable, Sendable {
         apply(\.situation)
         apply(\.when)
         apply(\.does)
-        apply(\.channels)
-        apply(\.channelReplyModes)
+        let removedChannels = Set(baseline.channels).subtracting(edited.channels)
+        let addedChannels = edited.channels.filter { !baseline.channels.contains($0) && !target.channels.contains($0) }
+        result.channels = target.channels.filter { !removedChannels.contains($0) } + addedChannels
+        let editedReplies = edited.channelReplyModes ?? [:]
+        let baselineReplies = baseline.channelReplyModes ?? [:]
+        let changedReplyChannels = Set(editedReplies.keys).union(baselineReplies.keys)
+            .filter { editedReplies[$0] != baselineReplies[$0] }
+        if !changedReplyChannels.isEmpty {
+            var replies = target.channelReplyModes ?? [:]
+            for channel in changedReplyChannels { replies[channel] = editedReplies[channel] }
+            result.channelReplyModes = replies.isEmpty ? nil : replies
+        }
         apply(\.replyMode)
         apply(\.lookup)
         apply(\.handoff)

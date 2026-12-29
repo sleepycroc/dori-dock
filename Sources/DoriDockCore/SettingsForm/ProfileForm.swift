@@ -23,10 +23,11 @@ public struct ProfileForm: Sendable, Equatable {
     public var slack: SlackSettings?
 
     /// A saved profile's modes and pending mode records change only through their own atomic writes; the form
-    /// shows the saved values, and saving the profile keeps them.
-    public mutating func adoptSavedModes(from saved: SlackSettings) {
-        slack?.modes = saved.modes
-        slack?.pendingModes = saved.pendingModes
+    /// shows the saved values, and saving the profile keeps them. Without saved Slack settings there are none to
+    /// keep, so Slack starts from the built-in mode alone.
+    public mutating func adoptSavedModes(from saved: SlackSettings?) {
+        slack?.modes = saved?.modes ?? [.ownerDefault]
+        slack?.pendingModes = saved?.pendingModes ?? []
     }
 
     public mutating func attachSlack() {

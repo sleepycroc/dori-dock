@@ -23,6 +23,7 @@ private final class HostedModesHarness: ObservableObject {
 private struct HostedModesFormView: View {
     @ObservedObject var harness: HostedModesHarness
     let panelIO: SlackModesPanelIO
+    var requiresProfileSave = false
 
     var body: some View {
         Form {
@@ -31,6 +32,7 @@ private struct HostedModesFormView: View {
                 state: $harness.modesState,
                 ownerMentionState: $harness.ownerMentionState,
                 store: nil,
+                requiresProfileSave: requiresProfileSave,
                 panelIO: panelIO,
                 presentsModals: false
             )
@@ -723,6 +725,123 @@ struct SlackModesUITests {
         #expect(saved.slack?.modes.map(\.id) == [SlackMode.ownerDefault.id, added.id, imported.id])
         #expect(saved.slack?.modes.last.map { $0.enabled && !$0.imported } == true)
     }
+
+    enum ChannelEditCase: CaseIterable, Sendable {
+        case builtInReply, builtInReplyToDefault, customFilterAdd, customFilterRemoveAndAdd, customReplyOverride
+    }
+
+    /// The owner edits one channel while the CLI confirms a change to another; Done keeps both, with or without a
+    /// refresh in between.
+    @Test(arguments: ChannelEditCase.allCases, [false, true])
+    func ownerChannelEditKeepsCliChangesToOtherChannels(
+        _ testCase: ChannelEditCase, refreshBeforeDone: Bool
+    ) async throws {
+        let fixture = try ModesCLIFixture()
+        defer { fixture.remove() }
+        let builtIn = SlackMode.ownerDefault.id
+        let shared = ModesCLIFixture.sharedModeID
+        let builtInCase = testCase == .builtInReply || testCase == .builtInReplyToDefault
+        let target = builtInCase ? builtIn : shared
+        switch testCase {
+        case .builtInReply, .builtInReplyToDefault:
+            try await fixture.confirmDraft(builtIn, ["--channel-reply", "C01=notify"])
+        case .customFilterAdd, .customFilterRemoveAndAdd:
+            try await fixture.confirmDraft(shared, ["--channels", "C01"])
+        case .customReplyOverride: break
+        }
+        let session = try fixture.openSession()
+        try session.openEditor(target)
+        switch testCase {
+        case .builtInReply: session.modesState.activeDraft?.mode.channelReplyModes?["C01"] = .answerAndNotify
+        case .builtInReplyToDefault: session.modesState.activeDraft?.mode.channelReplyModes?["C01"] = nil
+        case .customFilterAdd: session.modesState.activeDraft?.channelsText = "C01, C03"
+        case .customFilterRemoveAndAdd: session.modesState.activeDraft?.channelsText = "C03"
+        case .customReplyOverride: session.modesState.activeDraft?.channelOverridesText = "C01=answer"
+        }
+
+        switch testCase {
+        case .builtInReply, .builtInReplyToDefault, .customReplyOverride:
+            try await fixture.confirmDraft(target, ["--channel-reply", "C02=notify"])
+        case .customFilterAdd, .customFilterRemoveAndAdd:
+            try await fixture.confirmDraft(shared, ["--channels", "C01,C02"])
+        }
+        if refreshBeforeDone { try session.refresh() }
+
+        #expect(session.done())
+
+        let saved = try #require(try fixture.mode(target))
+        switch testCase {
+        case .builtInReply, .customReplyOverride:
+            #expect(saved.channelReplyModes == ["C01": .answerAndNotify, "C02": .notifyOnly])
+        case .builtInReplyToDefault:
+            #expect(saved.channelReplyModes == ["C02": .notifyOnly])
+        case .customFilterAdd:
+            #expect(saved.channels == ["C01", "C02", "C03"])
+        case .customFilterRemoveAndAdd:
+            #expect(saved.channels == ["C02", "C03"])
+        }
+        #expect(session.form.slack?.modes == (try fixture.work().slack?.modes))
+    }
+
+    /// A saved profile whose Slack settings are not saved yet asks for a profile Save instead of offering mode
+    /// actions.
+    @Test func modesSectionAsksForProfileSaveBeforeSlackIsSaved() throws {
+        let profile = DoriProfile(
+            id: "work", name: "Work", workingDirectory: "~/work",
+            slack: SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        )
+        let harness = HostedModesHarness(form: ProfileForm(profile))
+        let inertIO = SlackModesPanelIO(chooseImportData: { nil }, saveExportData: { _, _ in false })
+        let hosted = render(HostedModesFormView(harness: harness, panelIO: inertIO, requiresProfileSave: true))
+        defer { close(hosted) }
+
+        let labels = renderedStrings(in: hosted.view)
+        #expect(labels.contains(SlackModesEditorState.slackNotSavedMessage))
+        #expect(!labels.contains("Owner mention default"))
+        #expect(nsButtons(in: hosted.view).isEmpty)
+        #expect(switches(in: hosted.view).isEmpty)
+    }
+
+    enum UnsavedSlackCase: CaseIterable, Sendable { case attachedInOpenForm, staleFormAfterSlackDetached }
+
+    /// Saving a profile whose Slack settings are not on disk writes the built-in mode alone and no pending records,
+    /// never the form's copy of modes.
+    @Test(arguments: UnsavedSlackCase.allCases)
+    func profileSaveWithoutSavedSlackWritesOnlyTheBuiltInMode(_ testCase: UnsavedSlackCase) async throws {
+        let fixture = try ModesCLIFixture()
+        defer { fixture.remove() }
+        func detachSlackOnDisk() throws {
+            try fixture.store.update(id: "work") { profile in
+                var detached = profile
+                detached.slack = nil
+                return detached
+            }
+        }
+        let session: ModesCLIFixture.Session
+        switch testCase {
+        case .attachedInOpenForm:
+            try detachSlackOnDisk()
+            session = try fixture.openSession()
+            #expect(session.form.slack == nil)
+            session.form.attachSlack()
+            let template = try #require(SlackMode.templates.first { $0.id == "answer-directly" })
+            #expect(session.modesState.addFromTemplate(template, into: &session.form, store: nil) != nil)
+            #expect(session.modesState.setModeEnabled(false, id: SlackMode.ownerDefault.id, in: &session.form, store: nil))
+        case .staleFormAfterSlackDetached:
+            _ = try await fixture.importTemplate(thread: try fixture.newThread())
+            session = try fixture.openSession()
+            #expect(try fixture.pendingIDs().count == 1)
+            try detachSlackOnDisk()
+        }
+        session.form.name = "Work renamed"
+
+        try session.save()
+
+        let saved = try fixture.work()
+        #expect(saved.name == "Work renamed")
+        #expect(saved.slack?.modes == [.ownerDefault])
+        #expect(try fixture.pendingIDs().isEmpty)
+    }
 }
 
 /// A work profile in a temporary dock root, driven by the real CLI and the Settings modes state.
@@ -856,7 +975,7 @@ private final class ModesCLIFixture {
             self.fixture = fixture
             let opened = try fixture.work()
             form = ProfileForm(opened)
-            baselineMention = try #require(opened.slack?.ownerMention)
+            baselineMention = opened.slack?.ownerMention ?? SlackOwnerMention()
             mentionState = SlackOwnerMentionEditorState(ownerMention: baselineMention)
         }
 

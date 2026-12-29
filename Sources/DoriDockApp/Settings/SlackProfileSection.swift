@@ -70,6 +70,7 @@ struct SlackProfileSection: View {
                 state: $state.modes,
                 ownerMentionState: $state.ownerMention,
                 store: modesStore,
+                requiresProfileSave: editing && liveSavedProfile?.slack == nil,
                 panelIO: modesPanelIO
             )
         }
