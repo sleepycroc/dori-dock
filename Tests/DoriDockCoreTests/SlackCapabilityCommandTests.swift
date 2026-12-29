@@ -50,6 +50,10 @@ extension SlackServiceTests {
         XCTAssertEqual(try settings.load().profiles.first?.slack?.capabilities.ownerCommands.untaggedChannel, false)
         await check(set + ["receipt=off"])
         try await approveDM(app, ts: "4.1")
+        let delayed = await command(confirm)
+        XCTAssertEqual(delayed.exitCode, 64, "Pre-draft Slack message confirmed settings")
+        guard delayed.exitCode == 64 else { return }
+        try await approveDM(app, ts: String(draft.createdAt.timeIntervalSince1970 + 1))
         await check(confirm)
         let saved = try XCTUnwrap(settings.load().profiles.first?.slack)
         XCTAssertTrue(saved.capabilities.ownerCommands.untaggedChannel)
@@ -58,7 +62,7 @@ extension SlackServiceTests {
         let stale = await command(slack + ["--set", "requests-default=now"])
         let pending = try JSONDecoder().decode(PendingSettings.self, from: Data(stale.stdout.utf8))
         await check(set + ["requests-default=decline"])
-        try await approveDM(app, ts: "5.1")
+        try await approveDM(app, ts: String(pending.createdAt.timeIntervalSince1970 + 2))
         await check(slack + ["confirm", "--draft", pending.id], 64)
         await check(set + ["settings-from-slack=off,owner-untagged=off"])
         let refused = await command(proposal)
@@ -90,6 +94,10 @@ extension SlackServiceTests {
             await check(confirm, 64)
             XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMention.enabled, true)
             try await approveDM(app, ts: "6.\(i)")
+            let delayed = await command(confirm)
+            XCTAssertEqual(delayed.exitCode, 64, "Pre-draft Slack message confirmed mode or mention")
+            guard delayed.exitCode == 64 else { return }
+            try await approveDM(app, ts: String(draft.createdAt.timeIntervalSince1970 + Double(i + 1)))
             await check(confirm)
         }
         XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMention.enabled, false)

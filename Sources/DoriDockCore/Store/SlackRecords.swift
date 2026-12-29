@@ -59,10 +59,19 @@ extension ThreadStore {
     }
 
     func hasOwnerMessage(in thread: String, after date: Date) throws -> Bool {
-        try !readRows("""
-            SELECT 1 FROM messages WHERE thread_id = ? AND role = 'owner'
-            AND created_at > ? LIMIT 1
-            """, [.text(thread), .date(date)]) { _ in true }.isEmpty
+        // Receipt time orders the feed; a replay must also have been sent after the draft.
+        try readRows("""
+            SELECT m.source, m.id, s.channel_id
+            FROM messages m LEFT JOIN slack_threads s ON s.thread_id = m.thread_id
+            WHERE m.thread_id = ? AND m.role = 'owner' AND m.created_at > ?
+              AND (m.source != 'slack' OR (m.slack_via = 'ownerCommand' AND m.slack_user_id = s.requester_id))
+            """, [.text(thread), .date(date)]) { row in
+            guard row.text(0) == "slack" else { return true }
+            guard let id = row.text(1), let channel = row.text(2) else { return false }
+            let prefix = "slack:\(channel):"
+            guard id.hasPrefix(prefix), let sent = Double(id.dropFirst(prefix.count)), sent.isFinite else { return false }
+            return sent > date.timeIntervalSince1970
+        }.contains(true)
     }
 
     func latestSlackRequest(threadId: String) throws -> SlackRequestContext {
