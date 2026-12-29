@@ -9,7 +9,7 @@ extension SlackService {
             guard try store.reserveMirror(item) else { continue }
             let ts: String
             do {
-                ts = try await api.post(SlackContent.redacted(item.text), channel: item.channel,
+                ts = try await api.post(item.text, channel: item.channel,
                                         threadTs: item.root, token: token)
             } catch SlackError.api(let code) where ["ratelimited", "rate_limited", "service_unavailable"].contains(code) {
                 try store.retryMirror(item)

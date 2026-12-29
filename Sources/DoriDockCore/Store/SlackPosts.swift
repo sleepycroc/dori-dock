@@ -83,7 +83,8 @@ extension ThreadStore {
             """, [.text(team)]) { row in
             guard let id = row.text(0), let thread = row.text(1), let channel = row.text(2),
                   let root = row.text(3), let text = row.text(4) else { throw ThreadStoreError.invalidRow }
-            return Mirror(id: id, thread: thread, channel: channel, root: root, text: text)
+            // The reservation and the outgoing post must share the same sanitized copy.
+            return Mirror(id: id, thread: thread, channel: channel, root: root, text: SlackContent.redacted(text))
         }
     }
 

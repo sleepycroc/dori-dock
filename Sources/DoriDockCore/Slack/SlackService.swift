@@ -193,10 +193,11 @@ struct SlackService: Sendable {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }
         try Task.checkCancellation()
-        let timestamp = try await api.post(reply.text, in: link, token: sender)
+        let text = SlackContent.redacted(reply.text)
+        let timestamp = try await api.post(text, in: link, token: sender)
         try threads.store.recordSlackReply(
-            DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: reply.text,
-                        source: .slack, createdAt: Date()), todo: reply.todo,
+            DockMessage(id: UUID().uuidString, threadId: id, role: .dori, text: text,
+                        source: .slack, createdAt: Date()), todo: reply.todo.map(SlackContent.redacted),
             post: .init(timestamp: timestamp, asOwner: reply.asOwner)
         )
     }

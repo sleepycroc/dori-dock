@@ -2,6 +2,36 @@ import XCTest
 @testable import DoriDockCore
 
 extension SlackServiceTests {
+    func testSlackSentinelNeverReachesWebAPIOrSlackStorage() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await linkedService()
+        let store = app.threads.store
+        try await app.ingest(ownerDM())
+        let owner = try XCTUnwrap(store.slackThreads().first?.threadId)
+        let marker = "private xoxb-inert-sentinel"
+        try app.threads.reply(threadId: owner, text: marker)
+        try await app.mirrorReplies()
+        try await app.ingest(event())
+        let request = try XCTUnwrap(store.slackThreads().first { $0.origin == .request })
+        try await app.reply(.init(thread: request.threadId, text: marker, todo: marker, asOwner: false))
+        let posts = await transport.posts
+        XCTAssertEqual(posts.filter { $0["text"] == "[redacted]" }.count, 2, "Sanitized transmissions")
+        let ledger = try store.readRows("SELECT text FROM slack_posts", []) { $0.text(0) }
+        XCTAssertEqual(ledger.filter { $0 == "[redacted]" }.count, 2, "Sanitized ledger entries")
+        XCTAssertTrue(try store.messages(threadId: request.threadId).last?.text == "[redacted]")
+        XCTAssertTrue(try store.slackTodos(threadId: request.threadId).first?.text == "[redacted]")
+        let dock = try app.threads.send(text: "Post", source: .text)
+        _ = try await app.publish(.init(thread: dock, channel: "C1", text: marker, asOwner: false))
+        let posted = try XCTUnwrap(store.appPosts(thread: dock, limit: 1).first)
+        XCTAssertTrue(posted.text == "[redacted]")
+        try await app.edit(thread: dock, key: .id(posted.id), text: marker)
+        let sent = await transport.posts
+        let edited = await transport.updates
+        XCTAssertTrue(sent.last?["text"] == "[redacted]")
+        XCTAssertTrue(edited.last?["text"] == "[redacted]")
+        XCTAssertTrue(try store.appPosts(thread: dock, limit: 1).first?.text == "[redacted]")
+    }
+
     func testLegacyTokenInOwnerRulesDoesNotBlockEitherProfilesPolicyOrSurviveSave() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let sentinel = "xoxb-legacy-sentinel"
