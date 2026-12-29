@@ -104,8 +104,8 @@ struct SlackCommand {
         case .mention(let thread, let flags):
             if flags.isEmpty { return try .success(modeJSON(MentionOutput(settings: settings))) }
             let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
-            _ = try OwnerConversation(thread, in: threads)
-            return try await .success(account().editMentions(flags, api: api))
+            let owner = try OwnerConversation(thread, in: threads)
+            return try await account().editMentions(flags, in: owner, api: api)
         case .policy(let thread):
             guard let thread else { return .success(settings.policy) }
             let threads = try ThreadService(profile: profile, paths: paths, omo: omo)

@@ -12,23 +12,27 @@ struct MentionOutput: Encodable {
 }
 
 extension SlackAccount {
-    func editMentions(_ flags: [String: String], api: SlackAPI) async throws -> String {
+    func editMentions(_ flags: [String: String], in owner: OwnerConversation, api: SlackAPI) async throws -> CLIResult {
         var updated = settings
-        updated.ownerMode = try await applyOptions(flags, to: settings.ownerMode, api: api)
+        var proposed = try await applyOptions(flags, to: settings.ownerMode, api: api)
         if let enabled = flags["--enabled"] { updated.ownerMention.enabled = try toggle(enabled) }
         if let groups = flags["--groups"] {
             updated.ownerMention.groups = try await resolveGroups(list(groups), api: api)
         }
         if let channels = flags["--channels"] {
-            updated.ownerMention.channels = channels == "all" ? .allInvited : .selected(updated.ownerMode.channels)
-            updated.ownerMode.channels = settings.ownerMode.channels
+            updated.ownerMention.channels = channels == "all" ? .allInvited : .selected(proposed.channels)
+            proposed.channels = settings.ownerMode.channels
         }
         do {
             try updated.ownerMention.validate()
-            try updated.ownerMode.validate()
+            if flags.keys.contains(where: { !["--enabled", "--groups", "--channels"].contains($0) }) {
+                let draft = PendingMode(id: UUID().uuidString.lowercased(), thread: owner.id, createdAt: Date(),
+                                        mode: proposed, original: settings.ownerMode, activation: false, action: .mention)
+                return try draft.stage(in: updated, account: self)
+            }
         } catch let error as SettingsValidationError { throw UsageError(message: error.description) }
         try saveBehavior(updated)
-        return try modeJSON(MentionOutput(settings: updated))
+        return try .success(modeJSON(MentionOutput(settings: updated)))
     }
 
     private func toggle(_ input: String) throws -> Bool {

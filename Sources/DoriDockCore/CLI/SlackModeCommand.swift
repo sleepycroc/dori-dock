@@ -7,7 +7,7 @@ func modeJSON(_ value: some Encodable) throws -> String {
 }
 
 struct PendingMode: Codable, Hashable, Sendable {
-    enum Action: String, Codable, Sendable { case enable, disable, remove }
+    enum Action: String, Codable, Sendable { case enable, disable, remove, mention }
 
     let id: String
     let thread: String
@@ -31,6 +31,18 @@ struct PendingMode: Codable, Hashable, Sendable {
         guard conversation.id == thread, try conversation.store.hasOwnerMessage(in: thread, after: createdAt) else {
             throw UsageError(message: "Wait for a newer owner message confirming this change in the original dock thread.")
         }
+    }
+
+    func stage(in snapshot: SlackSettings, account: SlackAccount) throws -> CLIResult {
+        try mode.validate()
+        let json = try modeJSON(self)
+        var updated = snapshot
+        updated.pendingModes.removeAll { !$0.activation && $0.thread == thread }
+        updated.pendingModes.append(self)
+        try account.saveBehavior(updated)
+        guard action != nil else { return .success(json) }
+        return CLIResult(exitCode: 64, stdout: json,
+                         stderr: "dori-dock: Change pending. After owner approval, use slack mode confirm with --draft \(id).")
     }
 }
 
@@ -59,7 +71,7 @@ enum SlackModeCommand {
         case ("templates", 1, 0): self = .templates
         case ("show", 2, 0): self = .show(words[1])
         case (let name?, 2, 0):
-            guard let action = PendingMode.Action(rawValue: name) else { throw invalid }
+            guard let action = PendingMode.Action(rawValue: name), action != .mention else { throw invalid }
             self = .change(action, words[1])
         case ("export", 2, 1):
             guard let out = flags["--out"] else { throw invalid }
@@ -97,16 +109,6 @@ enum SlackModeCommand {
             settings.pendingModes.append(.init(id: UUID().uuidString, thread: conversation.id, createdAt: Date(),
                                                mode: mode, original: nil, activation: true))
         }
-        func stage(_ draft: PendingMode) throws -> CLIResult {
-            try draft.mode.validate()
-            let json = try modeJSON(draft)
-            settings.pendingModes.removeAll { !$0.activation && $0.thread == draft.thread }
-            settings.pendingModes.append(draft)
-            try account.saveBehavior(settings)
-            guard draft.action != nil else { return .success(json) }
-            return CLIResult(exitCode: 64, stdout: json,
-                             stderr: "dori-dock: Change pending. After owner approval, use slack mode confirm with --draft \(draft.id).")
-        }
         let output: String
         switch self {
         case .list: return try .success(modeJSON(settings.modes))
@@ -125,20 +127,23 @@ enum SlackModeCommand {
             let conversation = try owner()
             let original = try flags["--mode-id"].map(find)
             let mode = try await account.draftMode(flags, original: original, api: api)
-            return try stage(.init(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
-                                   mode: mode, original: original, activation: false))
+            let draft = PendingMode(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
+                                    mode: mode, original: original, activation: false)
+            return try draft.stage(in: settings, account: account)
         case .change(let action, let id):
             let conversation = try owner()
             let original = try find(id)
             var proposed = original
             switch action {
+            case .mention: throw UsageError(message: "Use slack mention to propose built-in behavior.")
             case .enable: proposed.enabled = true
             case .disable: proposed.enabled = false
             case .remove:
                 guard !original.builtIn else { throw UsageError(message: "Disable the built-in mode instead.") }
             }
-            return try stage(.init(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
-                                   mode: proposed, original: original, activation: false, action: action))
+            let draft = PendingMode(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
+                                    mode: proposed, original: original, activation: false, action: action)
+            return try draft.stage(in: settings, account: account)
         case .confirm(let id):
             let conversation = try owner()
             guard let draft = settings.pendingModes.first(where: { !$0.activation && $0.id == id }),
@@ -154,7 +159,7 @@ enum SlackModeCommand {
                 settings.modes.removeAll { $0.id == mode.id }
                 settings.pendingModes.removeAll { $0.mode.id == mode.id }
                 output = ""
-            case .enable, .disable, nil:
+            case .enable, .disable, .mention, nil:
                 if mode.imported, mode.enabled, draft.original?.enabled == false {
                     guard let pending = settings.pendingModes.first(where: { $0.activation && $0.mode == draft.original }) else {
                         throw UsageError(message: "Review and confirm this imported mode in Settings first.")
@@ -166,7 +171,7 @@ enum SlackModeCommand {
                     settings.modes[index] = mode
                 } else { settings.modes.append(mode) }
                 if mode.imported && !mode.enabled { activation(mode, in: conversation) }
-                output = try modeJSON(mode)
+                output = try draft.action == .mention ? modeJSON(MentionOutput(settings: settings)) : modeJSON(mode)
             }
         }
         try account.saveBehavior(settings)

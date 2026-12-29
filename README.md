@@ -151,6 +151,9 @@ dori-dock slack mention --dori ID --thread REF --channels '#dev,G123' --channel-
 dori-dock slack mention --dori ID --thread REF --groups 'here,channel,@devs' --reply answer
 ```
 
+`--enabled`, `--channels` and `--groups` apply immediately. Behavior flags print a pending mode draft
+(exit 64), even when combined with receive settings. Review it and, after a new owner approval, run
+`dori-dock slack mode --dori ID confirm --thread REF --draft DRAFT_ID` before proposing another change.
 Use `--channels all`, `--groups none` or `--channel-reply '#dev=default'` to reset selections.
 See `dori-dock --help` for lookup, handoff, approval, reply and custom rule options. The command
 cannot link or unlink an account.

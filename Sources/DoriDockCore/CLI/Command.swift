@@ -46,6 +46,8 @@ enum Command {
       Show the draft and run confirm with its id only after a new owner approval in that thread.
       Imports start disabled. Request and confirm enable in the importing thread.
       slack mention --dori ID [--thread REF] (changes require a non-Slack owner thread)
+        --enabled, --channels and --groups apply immediately. Other options print a pending draft (exit 64).
+        After owner approval use slack mode confirm --dori ID --thread REF --draft DRAFT_ID.
         [--enabled on|off] [--channels all|#name,CID,GID] [--channel-reply #name=notify|answer|default,...]
         [--groups none|here,channel,SID,@handle] [--reply notify|answer] [--lookup known|search]
         [--handoff pass|analyze|draft] [--draft-needs-ok on|off] [--stay-out on|off]
