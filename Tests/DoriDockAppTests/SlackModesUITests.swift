@@ -405,4 +405,169 @@ struct SlackModesUITests {
         #expect(harness.modesState.bannerIsError == true)
         #expect(renderedStrings(in: hosted.view).contains(SettingsValidationError.invalidSlackMode.description))
     }
+
+    @Test func renamingImportedModeDoesNotReEnableCliDisabledModeOrConsumePendingRecords() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dori-dock-modes-b1-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DockPaths(root: root)
+        let store = SettingsStore(paths: paths, locations: ProfileLocations(homeDirectory: root.path))
+
+        var profile = DoriProfile(
+            id: "work",
+            name: "Work",
+            workingDirectory: root.path,
+            configPath: root.appendingPathComponent("config.json").path,
+            slack: SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        )
+        var extraMode = SlackMode()
+        extraMode.id = "mode-pending-delete"
+        extraMode.name = "Delete candidate"
+        extraMode.situation = .appMention
+        extraMode.when = "Someone mentions the app."
+        extraMode.does = "Original rule."
+        profile.slack?.modes.append(extraMode)
+        try store.save(DockSettings(profiles: [profile]))
+        try SlackCredentialStore(paths: paths, profileId: "work").save(kind: .bot, token: "xoxb-fake-token")
+
+        func sendOwner(_ threadId: String? = nil) throws -> String {
+            let timestamp = threadId == nil ? Date.distantPast : Date.distantFuture
+            let service = try ThreadService(profile: profile, paths: paths, now: { timestamp })
+            return try service.send(
+                text: threadId == nil ? "Start thread" : "Approved",
+                source: .text,
+                threadId: threadId
+            )
+        }
+
+        let cli = DockCLI(paths: paths)
+        let importFile = root.appendingPathComponent("imported.json")
+        let template = try #require(SlackMode.templates.first { $0.id == "notify-only" })
+        try template.exported().write(to: importFile)
+
+        // 1. CLI import -> stage enable -> newer owner message -> confirm (stores enabled=true, imported=true).
+        let importThread = try sendOwner()
+        let importRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "import", "--thread", importThread, "--file", importFile.path,
+        ])
+        #expect(importRes.exitCode == 0)
+        let imported = try JSONDecoder().decode(SlackMode.self, from: Data(importRes.stdout.utf8))
+
+        let enableDraftRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "enable", imported.id, "--thread", importThread,
+        ])
+        #expect(enableDraftRes.exitCode == 64)
+        let enableDraftObj = try JSONSerialization.jsonObject(with: Data(enableDraftRes.stdout.utf8)) as? [String: Any]
+        let enableDraftID = try #require(enableDraftObj?["id"] as? String)
+        _ = try sendOwner(importThread)
+        let enableConfirmRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "confirm", "--thread", importThread, "--draft", enableDraftID,
+        ])
+        #expect(enableConfirmRes.exitCode == 0)
+
+        let openedProfile = try #require(store.load().profiles.first)
+        let openedImport = try #require(openedProfile.slack?.modes.first(where: { $0.id == imported.id }))
+        #expect(openedImport.enabled == true)
+        #expect(openedImport.imported == true)
+
+        // 2. Open Settings on that saved snapshot: rename the imported mode only, and stage a local delete on extraMode.
+        var form = ProfileForm(openedProfile)
+        var baselineMention = openedProfile.slack!.ownerMention
+        var editorState = SlackModesEditorState()
+        editorState.beginEditing(openedImport)
+        editorState.activeDraft?.mode.name = "Renamed in Settings"
+        #expect(editorState.commitActiveDraft(into: &form) == true)
+        editorState.requestDelete(extraMode)
+        #expect(editorState.confirmDelete(from: &form) == true)
+
+        // 3. Before Settings saves, CLI disables the imported mode (creating a pending activation record)
+        //    and stages a new draft on `extraMode`.
+        let disableThread = try sendOwner()
+        let disableDraftRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "disable", imported.id, "--thread", disableThread,
+        ])
+        #expect(disableDraftRes.exitCode == 64)
+        let disableObj = try JSONSerialization.jsonObject(with: Data(disableDraftRes.stdout.utf8)) as? [String: Any]
+        let disableDraftID = try #require(disableObj?["id"] as? String)
+        _ = try sendOwner(disableThread)
+        let disableConfirmRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "confirm", "--thread", disableThread, "--draft", disableDraftID,
+        ])
+        #expect(disableConfirmRes.exitCode == 0)
+
+        let draftThread = try sendOwner()
+        let newDraftRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "draft", "--thread", draftThread,
+            "--mode-id", extraMode.id, "--does", "Proposed after local delete",
+        ])
+        #expect(newDraftRes.exitCode == 0)
+        let newDraftObj = try JSONSerialization.jsonObject(with: Data(newDraftRes.stdout.utf8)) as? [String: Any]
+        let newDraftID = try #require(newDraftObj?["id"] as? String)
+
+        // 4. Save Settings: rename applies, CLI disable & pending activation survive, and the pending draft is not dropped.
+        try SlackProfileEditorState.saveProfile(
+            form: &form,
+            baselineOwnerMention: &baselineMention,
+            editing: true,
+            store: store
+        )
+
+        let afterSave = try #require(store.load().profiles.first)
+        let savedImport = try #require(afterSave.slack?.modes.first(where: { $0.id == imported.id }))
+        #expect(savedImport.name == "Renamed in Settings")
+        #expect(savedImport.enabled == false)
+        #expect(savedImport.imported == true)
+        #expect(afterSave.slack?.modes.contains(where: { $0.id == extraMode.id }) == false)
+
+        // Verify raw JSON retains both the imported mode's activation record and the pending draft ID.
+        let rawSettings = try JSONSerialization.jsonObject(with: Data(contentsOf: paths.settingsFile)) as? [String: Any]
+        let profilesJSON = try #require(rawSettings?["profiles"] as? [[String: Any]])
+        let slackJSON = try #require(profilesJSON.first?["slack"] as? [String: Any])
+        let pendingJSON = try #require(slackJSON["pendingModes"] as? [[String: Any]])
+        #expect(pendingJSON.contains {
+            ($0["activation"] as? Bool) == true && (($0["mode"] as? [String: Any])?["id"] as? String) == imported.id
+        })
+        #expect(pendingJSON.contains { ($0["id"] as? String) == newDraftID })
+    }
+
+    @Test func openingAndSavingEditorWithoutChangesLeavesBuiltInAndCustomModesEqual() throws {
+        var builtIn = SlackMode.ownerDefault
+        builtIn.channels = ["C01ONLY"]
+        builtIn.replyMode = .answerAndNotify
+        builtIn.channelReplyModes = ["C01ONLY": .notifyOnly]
+        builtIn.lookup = .knownContext
+        builtIn.handoff = .firstDraft
+        builtIn.draftNeedsOwnerOK = false
+        builtIn.stayOutWhenOwnerReplied = false
+        builtIn.answerOnceWhenBothMentioned = false
+        builtIn.does = "Custom built-in instructions."
+
+        var custom = SlackMode()
+        custom.id = "custom-ops"
+        custom.name = "Ops watcher"
+        custom.situation = .appMention
+        custom.when = "Someone pings the app in ops."
+        custom.does = "Check runbook."
+        custom.channels = ["C01ONLY", "G02SEC"]
+        custom.channelReplyModes = ["C01ONLY": .notifyOnly, "G02SEC": .answerAndNotify]
+        custom.replyMode = .answerAndNotify
+
+        var slack = SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        slack.ownerMention.channels = .selected(["C01ONLY", "C02OTHER"])
+        slack.modes = [builtIn, custom]
+
+        var form = ProfileForm(DoriProfile(id: "work", name: "Work", workingDirectory: "~/work", slack: slack))
+        var editorState = SlackModesEditorState()
+
+        // Open built-in mode in editor, touch nothing, press Done.
+        editorState.beginEditing(builtIn)
+        #expect(editorState.commitActiveDraft(into: &form) == true)
+        #expect(form.slack?.ownerMode == builtIn)
+
+        // Open non-built-in mode in editor, touch nothing, press Done.
+        editorState.beginEditing(custom)
+        #expect(editorState.commitActiveDraft(into: &form) == true)
+        #expect(form.slack?.modes.first(where: { $0.id == custom.id }) == custom)
+        #expect(form.slack == slack)
+    }
 }

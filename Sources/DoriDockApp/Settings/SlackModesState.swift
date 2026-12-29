@@ -49,6 +49,9 @@ struct SlackModesPanelIO {
 
 struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
     let isNew: Bool
+    let originalMode: SlackMode
+    private let initialChannelsText: String
+    private let initialChannelOverridesText: String
     var mode: SlackMode
     var channelsText: String
     var channelOverridesText: String
@@ -57,10 +60,15 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
     var id: String { mode.id }
 
     init(mode: SlackMode, isNew: Bool) {
+        let formattedChannels = mode.channels.joined(separator: ", ")
+        let formattedOverrides = Self.formatChannelOverrides(mode.channelReplyModes)
         self.isNew = isNew
+        self.originalMode = mode
+        self.initialChannelsText = formattedChannels
+        self.initialChannelOverridesText = formattedOverrides
         self.mode = mode
-        self.channelsText = mode.channels.joined(separator: ", ")
-        self.channelOverridesText = Self.formatChannelOverrides(mode.channelReplyModes)
+        self.channelsText = formattedChannels
+        self.channelOverridesText = formattedOverrides
     }
 
     static func parseChannelIDs(_ text: String) -> [String] {
@@ -169,19 +177,26 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
 
     mutating func validatedMode() throws -> SlackMode {
         var candidate = mode
-        candidate.name = candidate.name
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespaces)
+        if !isNew && candidate.name == originalMode.name {
+            // Preserve the untouched name byte-for-byte.
+        } else {
+            candidate.name = candidate.name
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespaces)
+        }
         if candidate.builtIn {
             candidate.id = SlackMode.ownerDefault.id
             candidate.situation = .ownerMention
             candidate.imported = false
-            candidate.channels = []
         } else {
-            candidate.channels = Self.parseChannelIDs(channelsText)
-            let parsedOverrides = try Self.parseChannelOverrides(channelOverridesText)
-            candidate.channelReplyModes = parsedOverrides.isEmpty ? nil : parsedOverrides
+            if isNew || channelsText != initialChannelsText {
+                candidate.channels = Self.parseChannelIDs(channelsText)
+            }
+            if isNew || channelOverridesText != initialChannelOverridesText {
+                let parsedOverrides = try Self.parseChannelOverrides(channelOverridesText)
+                candidate.channelReplyModes = parsedOverrides.isEmpty ? nil : parsedOverrides
+            }
         }
         try candidate.validate()
         return candidate
@@ -222,9 +237,11 @@ struct SlackModesEditorState: Equatable, Sendable {
     /// confirmation, clearing `imported` so it becomes an active confirmed mode.
     mutating func setModeEnabled(_ enabled: Bool, id: String, in form: inout ProfileForm) {
         guard let index = form.slack?.modes.firstIndex(where: { $0.id == id }) else { return }
+        let wasDisabledImport = form.slack?.modes[index].imported == true && form.slack?.modes[index].enabled == false
         form.slack?.modes[index].enabled = enabled
-        if enabled && form.slack?.modes[index].imported == true {
+        if enabled && wasDisabledImport {
             form.slack?.modes[index].imported = false
+            form.recordLocalImportActivation(id: id)
         }
         clearBanner()
     }
@@ -267,8 +284,12 @@ struct SlackModesEditorState: Equatable, Sendable {
                existing.contains(where: { $0.id == validated.id && (draft.isNew || $0.builtIn != validated.builtIn) }) {
                 throw SettingsValidationError.invalidSlackMode
             }
-            if validated.enabled && validated.imported {
+            let activatedDisabledImport = validated.imported
+                && validated.enabled
+                && !draft.originalMode.enabled
+            if activatedDisabledImport {
                 validated.imported = false
+                form.recordLocalImportActivation(id: validated.id)
             }
             if validated.builtIn {
                 form.slack?.ownerMode = validated

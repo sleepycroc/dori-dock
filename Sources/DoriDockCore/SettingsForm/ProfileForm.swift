@@ -22,8 +22,45 @@ public struct ProfileForm: Sendable, Equatable {
     public var omoEnvironment: String
     public var slack: SlackSettings?
     public private(set) var baselineModes: [SlackMode]
+    private var locallyActivatedImportedIDs: Set<String> = []
     public var baselineOwnerMode: SlackMode {
         baselineModes.first(where: \.builtIn) ?? .ownerDefault
+    }
+
+    /// Marks an imported mode as explicitly activated by the owner in Settings so saving consumes
+    /// only that mode's pending import-activation record.
+    public mutating func recordLocalImportActivation(id: String) {
+        locallyActivatedImportedIDs.insert(id)
+    }
+
+    private static func mergeMode(saved: SlackMode, local: SlackMode, baseline: SlackMode) -> SlackMode {
+        if local == baseline { return saved }
+        var result = saved
+        func apply<Value: Equatable>(_ keyPath: WritableKeyPath<SlackMode, Value>) {
+            if local[keyPath: keyPath] != baseline[keyPath: keyPath] {
+                result[keyPath: keyPath] = local[keyPath: keyPath]
+            }
+        }
+        apply(\.name)
+        apply(\.situation)
+        apply(\.when)
+        apply(\.does)
+        apply(\.enabled)
+        apply(\.imported)
+        apply(\.channels)
+        apply(\.replyMode)
+        apply(\.channelReplyModes)
+        apply(\.lookup)
+        apply(\.handoff)
+        apply(\.draftNeedsOwnerOK)
+        apply(\.stayOutWhenOwnerReplied)
+        apply(\.answerOnceWhenBothMentioned)
+        if result.builtIn {
+            result.id = SlackMode.ownerDefault.id
+            result.situation = .ownerMention
+            result.imported = false
+        }
+        return result
     }
 
     public mutating func reconcileModes(with latest: SlackSettings) {
@@ -36,23 +73,27 @@ public struct ProfileForm: Sendable, Equatable {
         for savedMode in latest.modes {
             if let localMode = currentByID[savedMode.id] {
                 if let baseMode = baselineByID[savedMode.id] {
-                    merged.append(localMode != baseMode ? localMode : savedMode)
+                    merged.append(Self.mergeMode(saved: savedMode, local: localMode, baseline: baseMode))
                 } else {
                     merged.append(localMode)
                 }
                 included.insert(savedMode.id)
             } else if baselineByID[savedMode.id] != nil {
+                // Locally deleted in the open form: drop non-built-in modes, keep built-in intact.
                 if savedMode.builtIn {
                     merged.append(savedMode)
                     included.insert(savedMode.id)
                 }
             } else {
+                // Added externally since the form opened.
                 merged.append(savedMode)
                 included.insert(savedMode.id)
             }
         }
+        // Append only modes newly added in the open form (`baselineByID[id] == nil`).
+        // Modes that existed in baseline but are absent from `latest.modes` were deleted on disk and stay deleted.
         for localMode in current.modes where !included.contains(localMode.id) {
-            if baselineByID[localMode.id] == nil || localMode != baselineByID[localMode.id] || localMode.builtIn {
+            if baselineByID[localMode.id] == nil || localMode.builtIn {
                 merged.append(localMode)
                 included.insert(localMode.id)
             }
@@ -60,17 +101,21 @@ public struct ProfileForm: Sendable, Equatable {
         if !merged.contains(where: \.builtIn) {
             merged.insert(currentByID[SlackMode.ownerDefault.id] ?? latest.ownerMode, at: 0)
         }
-        let activeIDs = Set(merged.map(\.id))
+        let mergedByID = Dictionary(uniqueKeysWithValues: merged.map { ($0.id, $0) })
         current.modes = merged
         current.pendingModes = latest.pendingModes.filter { pending in
-            if !activeIDs.contains(pending.mode.id) && baselineByID[pending.mode.id] != nil {
-                return false
-            }
-            if pending.activation, let active = merged.first(where: { $0.id == pending.mode.id }), active.enabled || !active.imported {
+            if pending.activation,
+               locallyActivatedImportedIDs.contains(pending.mode.id),
+               let active = mergedByID[pending.mode.id],
+               active.enabled,
+               !active.imported {
                 return false
             }
             return true
         }
+        locallyActivatedImportedIDs.subtract(
+            merged.filter { !$0.enabled || $0.imported }.map(\.id)
+        )
         baselineModes = latest.modes
         slack = current
     }

@@ -189,7 +189,7 @@ struct SettingsFormTests {
         // Built-in mode and mode-untouched were untouched in form, so CLI updates came through.
         #expect(form.slack?.ownerMode.does == "CLI built-in rule")
         #expect(reconciled.first(where: { $0.id == "mode-untouched" })?.does == "Updated by CLI.")
-        // Locally edited mode keeps local edits.
+        // Locally edited mode merges per field: local name/replyMode win, while untouched `when` takes the CLI update.
         let editedAfter = try #require(reconciled.first(where: { $0.id == "mode-edited" }))
         #expect(editedAfter.name == "Edited locally")
         #expect(editedAfter.does == "Updated locally.")
@@ -204,16 +204,59 @@ struct SettingsFormTests {
         // Baseline advances to latest saved modes so subsequent external updates compare cleanly.
         #expect(form.baselineModes == cliSlack.modes)
 
-        // If the CLI later removes a mode that the user ALSO edited locally, the local edit survives.
+        // If the CLI removes a mode that was already saved when the form opened (even if edited locally),
+        // the confirmed disk deletion wins and the local edit is dropped rather than resurrecting the deleted mode.
         var cliRemovedEdited = cliSlack
         cliRemovedEdited.modes.removeAll { $0.id == "mode-edited" }
         form.reconcileModes(with: cliRemovedEdited)
-        #expect(form.slack?.modes.contains(where: { $0.id == "mode-edited" }) == true)
+        #expect(form.slack?.modes.contains(where: { $0.id == "mode-edited" }) == false)
 
         // If the CLI removes a mode that the user did NOT touch (mode-untouched), the CLI removal applies.
         var cliRemovedUntouched = cliRemovedEdited
         cliRemovedUntouched.modes.removeAll { $0.id == "mode-untouched" }
         form.reconcileModes(with: cliRemovedUntouched)
         #expect(form.slack?.modes.contains(where: { $0.id == "mode-untouched" }) == false)
+    }
+
+    @Test func reconcileModesPerFieldPreservesConcurrentCliRuleAndDropsEditsToCliRemovedModes() throws {
+        var mode = SlackMode()
+        mode.id = "mode-shared"
+        mode.name = "Shared mode"
+        mode.situation = .appMention
+        mode.when = "Someone mentions the app."
+        mode.does = "Original"
+        mode.enabled = true
+
+        var removable = SlackMode()
+        removable.id = "mode-removed"
+        removable.name = "Removable"
+        removable.situation = .directMessage
+        removable.when = "Direct message."
+        removable.does = "Keep brief."
+
+        var initialSlack = SlackSettings(appName: "Godori", ownerName: "Owner")
+        initialSlack.modes = [.ownerDefault, mode, removable]
+        var form = ProfileForm(DoriProfile(id: "work", name: "Work", workingDirectory: "~/work", slack: initialSlack))
+
+        // Local edits: turn `mode-shared` off without touching `does`, and rename `mode-removed`.
+        let sharedIndex = try #require(form.slack?.modes.firstIndex(where: { $0.id == "mode-shared" }))
+        form.slack?.modes[sharedIndex].enabled = false
+        let removedIndex = try #require(form.slack?.modes.firstIndex(where: { $0.id == "mode-removed" }))
+        form.slack?.modes[removedIndex].name = "Renamed locally"
+
+        // Concurrent CLI saves: confirm a new `does` rule on `mode-shared` and confirm removal of `mode-removed`.
+        var latest = initialSlack
+        if let idx = latest.modes.firstIndex(where: { $0.id == "mode-shared" }) {
+            latest.modes[idx].does = "Confirmed rule"
+        }
+        latest.modes.removeAll { $0.id == "mode-removed" }
+
+        form.reconcileModes(with: latest)
+
+        let reconciled = try #require(form.slack?.modes)
+        let mergedShared = try #require(reconciled.first(where: { $0.id == "mode-shared" }))
+        #expect(mergedShared.enabled == false)
+        #expect(mergedShared.does == "Confirmed rule")
+        #expect(!reconciled.contains(where: { $0.id == "mode-removed" }))
     }
 }
