@@ -584,6 +584,7 @@ struct SlackProfileEditorState: Equatable {
             try store.update(id: form.id) { latestSaved in
                 var workingForm = nextForm
                 workingForm.adoptSavedModes(from: latestSaved.slack)
+                workingForm.blocks = latestSaved.blocks
                 if let savedSlack = latestSaved.slack {
                     workingForm.adoptSavedBehavior(from: savedSlack)
                 }

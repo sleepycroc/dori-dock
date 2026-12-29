@@ -31,6 +31,8 @@ public struct ProfileForm: Sendable, Equatable {
         slack?.pendingSettings = saved?.pendingSettings ?? []
     }
 
+    public var blocks: DockBlocks?
+
     public mutating func attachSlack() {
         if slack == nil {
             slack = SlackSettings(appName: name, ownerName: name)
@@ -41,6 +43,7 @@ public struct ProfileForm: Sendable, Equatable {
         id = profile?.id ?? ""
         name = profile?.name ?? ""
         slack = profile?.slack
+        blocks = profile?.blocks
         workingDirectory = profile?.workingDirectory ?? ""
         configPath = profile?.configPath ?? DoriProfile.defaultConfigPath
         stateDirOverride = profile?.stateDirOverride ?? ""
@@ -72,7 +75,8 @@ public struct ProfileForm: Sendable, Equatable {
             id: id, name: name, workingDirectory: workingDirectory,
             configPath: configPath.isEmpty ? DoriProfile.defaultConfigPath : configPath,
             stateDirOverride: stateDirOverride.isEmpty ? nil : stateDirOverride,
-            runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead, slack: slack
+            runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead,
+            slack: slack, blocks: blocks
         )
     }
 

@@ -23,6 +23,7 @@ final class AppModel {
     private(set) var slackThreads: [String: SlackThread] = [:]
     private(set) var slackThreadRoutes: [String: SlackVia] = [:]
     private(set) var slackOpenTodoCounts: [String: Int] = [:]
+    private(set) var slackLinkedThreadIds: Set<String> = []
     private(set) var selectedSlackTodos: [SlackTodo] = []
     private(set) var pillState: PillState?
     private(set) var panelState = PanelState(profile: nil, pill: nil, latest: nil, messages: [])
@@ -44,7 +45,33 @@ final class AppModel {
     var settings: DockSettings { state.settings }
     var profiles: [DoriProfile] { settings.profiles }
     var selectedProfile: DoriProfile? { state.selectedProfile }
+    var blocks: DockBlocks { selectedProfile?.blocks ?? DockBlocks() }
+    var effectiveViews: [DockView] { blocks.effectiveViews }
+    var customStatuses: [CustomStatus] { blocks.statuses }
     var threads: [DockThread] { state.threads }
+    var threadLabels: [String: [String]] {
+        Dictionary(uniqueKeysWithValues: threads.map { ($0.id, $0.labels) })
+    }
+    var threadPlacements: [String: ThreadPlacement] {
+        Dictionary(uniqueKeysWithValues: threads.map { ($0.id, $0.placement) })
+    }
+    var threadCustomStatuses: [String: String] {
+        Dictionary(uniqueKeysWithValues: threads.compactMap { thread in
+            thread.customStatus.map { (thread.id, $0) }
+        })
+    }
+    var availableLabelPrefixes: [String] {
+        var prefixes = Set<String>()
+        for thread in threads {
+            for label in thread.labels {
+                if let colon = label.firstIndex(of: ":"), colon != label.startIndex {
+                    let prefix = String(label[...colon])
+                    if label.count > prefix.count { prefixes.insert(prefix) }
+                }
+            }
+        }
+        return prefixes.sorted()
+    }
     var selectedProfileId: String? {
         get { selectedProfile?.id }
         set { if let newValue { select(newValue) } }
@@ -57,6 +84,7 @@ final class AppModel {
     var selectedSlackThread: SlackThread? { selectedThreadId.flatMap { slackThreads[$0] } }
 
     private let sync = LaneSync()
+    @ObservationIgnored private var activeProfileId: String?
     @ObservationIgnored private var services: [DoriProfile: ThreadService] = [:]
     @ObservationIgnored private var observer: StoreNotifier.Token?
     @ObservationIgnored private var periodic: Task<Void, Never>?
@@ -111,16 +139,21 @@ final class AppModel {
         if runsPeriodicSync { slackListeners.reconcile(profiles) }
         observer = nil
         services = services.filter { profiles.contains($0.key) }
-        messages = []
-        slackThreads = [:]
-        slackThreadRoutes = [:]
-        slackOpenTodoCounts = [:]
-        selectedSlackTodos = []
-        laneReadErrors = []
-        pillState = nil
-        panelState = PanelState(profile: selectedProfile, pill: nil, latest: nil, messages: [])
-        sendError = nil
-        generalError = nil
+        let currentProfileId = selectedProfile?.id
+        if currentProfileId != activeProfileId {
+            activeProfileId = currentProfileId
+            messages = []
+            slackThreads = [:]
+            slackThreadRoutes = [:]
+            slackOpenTodoCounts = [:]
+            slackLinkedThreadIds = []
+            selectedSlackTodos = []
+            laneReadErrors = []
+            pillState = nil
+            panelState = PanelState(profile: selectedProfile, pill: nil, latest: nil, messages: [])
+            sendError = nil
+            generalError = nil
+        }
         guard let profile = selectedProfile else { return }
         do {
             observer = try StoreNotifier.observe(profileId: profile.id) { [weak self] in
@@ -177,6 +210,8 @@ final class AppModel {
             if links != slackThreads { slackThreads = links }
             let routes = try service.store.slackThreadRoutes()
             if routes != slackThreadRoutes { slackThreadRoutes = routes }
+            let linkedIds = try service.store.slackLinked(threadIds: next.threads.map(\.id))
+            if linkedIds != slackLinkedThreadIds { slackLinkedThreadIds = linkedIds }
             var counts: [String: Int] = [:]
             var currentTodos: [SlackTodo] = []
             for (threadId, link) in links where link.origin != .owner {
@@ -220,6 +255,68 @@ final class AppModel {
             refresh()
         } catch {
             lastError = String(describing: error)
+        }
+    }
+
+    func labels(for threadId: String) -> [String] {
+        threads.first { $0.id == threadId }?.labels ?? []
+    }
+
+    func placement(for threadId: String) -> ThreadPlacement? {
+        threads.first { $0.id == threadId }?.placement
+    }
+
+    func customStatus(for threadId: String) -> String? {
+        threads.first { $0.id == threadId }?.customStatus
+    }
+
+    func isSlackLinked(_ threadId: String) -> Bool {
+        slackLinkedThreadIds.contains(threadId)
+    }
+
+    func setThreadCustomStatus(_ statusId: String?, threadId: String) {
+        guard let profile = selectedProfile else { return }
+        do {
+            if let statusId {
+                guard blocks.statuses.contains(where: { $0.id == statusId }) else {
+                    lastError = "Status was not found."
+                    return
+                }
+            }
+            try service(for: profile).store.setCustomStatus(threadId: threadId, statusId: statusId)
+            refresh()
+        } catch {
+            lastError = String(describing: error)
+        }
+    }
+
+    func setThreadPlacement(_ placement: ThreadPlacement, threadId: String) {
+        guard let profile = selectedProfile else { return }
+        do {
+            try service(for: profile).store.setPlacement(threadId: threadId, placement)
+            refresh()
+        } catch {
+            lastError = String(describing: error)
+        }
+    }
+
+    @discardableResult
+    func updateBlocks(_ transform: (inout DockBlocks) throws -> Void) -> Bool {
+        guard let profileId = selectedProfile?.id else { return false }
+        do {
+            try settingsStore.update(id: profileId) { latest in
+                var updated = latest
+                var currentBlocks = latest.blocks ?? DockBlocks()
+                try transform(&currentBlocks)
+                updated.blocks = currentBlocks
+                return updated
+            }
+            try state.reload(from: settingsStore)
+            refresh()
+            return true
+        } catch {
+            lastError = String(describing: error)
+            return false
         }
     }
 
