@@ -122,11 +122,23 @@ struct GitHubAPI: Sendable, CustomStringConvertible {
         return user
     }
 
-    func pulls(owner: String, repo: String, etag: String? = nil) async throws -> GitHubPullPage {
+    private func pullsPath(owner: String, repo: String) throws -> String {
         guard [owner, repo].allSatisfy({
             $0 != "." && $0 != ".." && $0.wholeMatch(of: /[A-Za-z0-9_.-]+/) != nil
         }) else { throw GitHubError.connection }
-        let (data, response) = try await get("repos/\(owner)/\(repo)/pulls", query: [
+        return "repos/\(owner)/\(repo)/pulls"
+    }
+
+    func pull(owner: String, repo: String, number: Int) async throws -> GitHubPull {
+        guard number > 0 else { throw GitHubError.connection }
+        let (data, _) = try await get(pullsPath(owner: owner, repo: repo) + "/\(number)")
+        let pull: GitHubPull = try decode(data)
+        guard pull.number == number else { throw GitHubError.decoding }
+        return pull
+    }
+
+    func pulls(owner: String, repo: String, etag: String? = nil) async throws -> GitHubPullPage {
+        let (data, response) = try await get(pullsPath(owner: owner, repo: repo), query: [
             URLQueryItem(name: "state", value: "all"),
             URLQueryItem(name: "sort", value: "updated"),
             URLQueryItem(name: "direction", value: "desc"),
