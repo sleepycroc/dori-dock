@@ -7,6 +7,7 @@ struct ProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var form: ProfileForm
     @State private var baselineOwnerMention: SlackOwnerMention
+    @State private var rulesState = RulesEditorState()
     @State private var invalidField: ProfileForm.Field?
     @State private var message = ""
     private let originalProfile: DoriProfile?
@@ -44,9 +45,18 @@ struct ProfileEditor: View {
                     originalProfile: originalProfile,
                     paths: model.paths
                 )
+                RulesSection(
+                    form: $form,
+                    baselineOwnerMention: $baselineOwnerMention,
+                    state: $rulesState,
+                    savedProfile: liveSavedProfile,
+                    store: blocksStore
+                )
+                PendingDraftsSection(drafts: (liveSavedProfile?.blocks ?? form.blocks)?.pending ?? [])
             }
             .formStyle(.grouped)
             .onChange(of: form) { message = "" }
+            .onChange(of: model.profiles) { syncSavedBlocks() }
             Divider()
             HStack {
                 feedback(nil)
@@ -116,6 +126,25 @@ struct ProfileEditor: View {
             }
             .accessibilityLabel("Choose \(title)")
         }
+    }
+
+    private var liveSavedProfile: DoriProfile? {
+        guard let id = originalProfile?.id else { return nil }
+        return model.profiles.first(where: { $0.id == id }) ?? originalProfile
+    }
+
+    private var blocksStore: BlocksProfileStore? {
+        guard let id = originalProfile?.id else { return nil }
+        return BlocksProfileStore(profileId: id) { profileId, transform in
+            let saved = try model.settingsStore.update(id: profileId, transform: transform)
+            model.reloadSettings()
+            return saved
+        }
+    }
+
+    private func syncSavedBlocks() {
+        guard let saved = liveSavedProfile else { return }
+        form.adoptSavedBlocksProfile(saved, baselineOwnerMention: &baselineOwnerMention)
     }
 
     @ViewBuilder
