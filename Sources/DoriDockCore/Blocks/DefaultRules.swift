@@ -3,6 +3,28 @@ public enum DefaultRule: String, CaseIterable, Sendable {
     case command = "default.owner-command", work = "default.work-request"
 }
 
+// A displayed rule can collapse different live settings into the same value.
+enum DefaultRuleSnapshot: Codable, Hashable, Sendable {
+    case command(directMessage: Bool, appMention: Bool)
+    case owner(enabled: Bool, reply: SlackOwnerReplyMode?)
+    case work(SlackRequestPolicy.Action)
+
+    init?(original: DockRule?, proposed: DockRule?, slack: SlackSettings?) {
+        guard let original, let proposed, let slack,
+              let key = DefaultRule(rawValue: original.id) else { return nil }
+        switch key {
+        case .command where original.enabled != proposed.enabled:
+            let routes = slack.capabilities.ownerCommands
+            self = .command(directMessage: routes.directMessage, appMention: routes.appMention)
+        case .owner where original.enabled != proposed.enabled || original.action != proposed.action:
+            self = .owner(enabled: slack.ownerMention.enabled, reply: slack.ownerMode.replyMode)
+        case .work where original.actionName != proposed.actionName:
+            self = .work(slack.capabilities.requests.defaultAction)
+        default: return nil
+        }
+    }
+}
+
 extension DockBlocks {
     func enabled(_ rule: DefaultRule) -> Bool { defaults[rule.rawValue]?.enabled ?? true }
 

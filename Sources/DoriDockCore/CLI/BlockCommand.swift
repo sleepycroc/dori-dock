@@ -119,15 +119,23 @@ struct BlockCommand {
     private func apply(_ change: BlockDraft.Change, to profile: inout DoriProfile, state: inout DockBlocks) throws {
         let stale = UsageError(message: "Missing or stale draft. Draft the change again.")
         switch (kind, change) {
-        case ("rule", .rule(let old, let new)):
-            guard let id = old?.id ?? new?.id, profile.rules.first(where: { $0.id == id }) == old else { throw stale }
+        case ("rule", .rule(let old, let new, let snapshot)):
+            guard let id = old?.id ?? new?.id else { throw stale }
+            let current = profile.rules.first { $0.id == id }
             if let key = DefaultRule(rawValue: id) {
-                guard let old, let new else { throw stale }
+                guard let old, let new, let current,
+                      snapshot == DefaultRuleSnapshot(original: old, proposed: new, slack: profile.slack),
+                      old.enabled == new.enabled || current.enabled == old.enabled,
+                      old.actionName == new.actionName || current.actionName == old.actionName,
+                      old.placement == new.placement || current.placement == old.placement else { throw stale }
                 try profile.setDefaultRule(key, enabled: old.enabled == new.enabled ? nil : new.enabled,
                                            action: old.actionName == new.actionName ? nil : new.actionName,
                                            placement: old.placement == new.placement ? nil : new.placement)
                 state.defaults = profile.blocks?.defaults ?? [:]
-            } else if let i = state.rules.firstIndex(where: { $0.id == id }) {
+                return
+            }
+            guard current == old else { throw stale }
+            if let i = state.rules.firstIndex(where: { $0.id == id }) {
                 if let new { state.rules[i] = new } else { state.rules.remove(at: i) }
             } else if let new { state.rules.append(new) }
         case ("view", .views(let old, let new)):
