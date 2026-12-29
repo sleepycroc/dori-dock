@@ -122,7 +122,29 @@ extension SQLite {
                 );
                 INSERT INTO schema_migrations VALUES (7);
                 """)
-        case 7: break
+            fallthrough
+        case 7:
+            try execute("""
+                ALTER TABLE threads ADD COLUMN placement TEXT NOT NULL DEFAULT 'main' CHECK(placement IN ('main','slackDori'));
+                ALTER TABLE threads ADD COLUMN source TEXT NOT NULL DEFAULT 'dock' CHECK(source IN ('dock','slack','github'));
+                ALTER TABLE threads ADD COLUMN custom_status TEXT;
+                ALTER TABLE threads ADD COLUMN pulled_out_at REAL;
+                ALTER TABLE messages ADD COLUMN requester_thread TEXT;
+                ALTER TABLE messages ADD COLUMN block_rules TEXT;
+                CREATE TABLE thread_labels(thread_id TEXT NOT NULL REFERENCES threads(id), label TEXT NOT NULL,
+                    PRIMARY KEY(thread_id,label));
+                CREATE TABLE source_links(source TEXT NOT NULL, key TEXT NOT NULL,
+                    thread_id TEXT NOT NULL REFERENCES threads(id), state TEXT, PRIMARY KEY(source,key));
+                CREATE TABLE source_seen(source TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(source,key));
+                CREATE TABLE source_cursor(source TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(source,key));
+                CREATE TABLE block_todos(id TEXT PRIMARY KEY NOT NULL, thread_id TEXT NOT NULL REFERENCES threads(id),
+                    text TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('open','done')), created_at REAL NOT NULL, done_at REAL);
+                UPDATE threads SET placement='slackDori', source='slack' WHERE id IN (SELECT thread_id FROM slack_threads);
+                INSERT OR IGNORE INTO thread_labels SELECT thread_id, 'source:slack' FROM slack_threads;
+                INSERT OR IGNORE INTO thread_labels SELECT thread_id, 'channel:' || channel_name FROM slack_threads;
+                INSERT INTO schema_migrations VALUES (8);
+                """)
+        case 8: break
         case let version?: throw ThreadStoreError.unsupportedSchema(version)
         }
         try execute("COMMIT")

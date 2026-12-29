@@ -11,6 +11,15 @@ extension SQLite {
 }
 
 extension ThreadStore {
+    func postingConversation(channel: String, root: String) throws -> String? {
+        try readRows("""
+            SELECT p.thread_id FROM slack_posts p
+            WHERE p.channel_id=? AND p.ts=? AND p.as_owner=0
+              AND NOT EXISTS (SELECT 1 FROM slack_threads s WHERE s.thread_id=p.thread_id)
+              AND NOT EXISTS (SELECT 1 FROM slack_threads s WHERE s.channel_id=p.channel_id AND s.thread_ts=p.ts)
+            """, [.text(channel), .text(root)]) { $0.text(0) }.first ?? nil
+    }
+
     struct Posted {
         let id, channel, ts, text: String
         let date: Date

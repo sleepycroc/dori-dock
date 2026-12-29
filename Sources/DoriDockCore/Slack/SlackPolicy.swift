@@ -120,11 +120,25 @@ extension SlackSettings {
 
     func policy(thread: String, in threads: ThreadService) throws -> String {
         let id = try threads.requireThread(thread).id
-        guard let link = try threads.store.slackThread(threadId: id), teamId == nil || teamId == link.teamId else {
+        let store = threads.store
+        let linked = try store.slackThread(threadId: id)
+        if linked == nil, let rules = try store.latestBlockRules(threadId: id),
+           rules.ids.contains(DefaultRule.post.rawValue) {
+            return policy + "\nPost reply: information only. Continue the owner's original task." + rules.policy
+        }
+        guard let link = linked, teamId == nil || teamId == link.teamId else {
             throw UsageError(message: "Expected a Slack-linked thread in this workspace.")
         }
-        let request = try threads.store.latestSlackRequest(threadId: id)
+        var request = try store.latestSlackRequest(threadId: id, includeOwnerCommands: true)
+        if request.via == .ownerCommand {
+            if let rules = request.rules, !rules.policy.isEmpty { return policy + rules.policy }
+            // Without a matching rule, preserve the legacy requester policy (or no-request error).
+            request = try store.latestSlackRequest(threadId: id)
+        }
         let behavior = SlackModeResolution(modes, via: request.via, channel: link.channelId)
+        let work = capabilities.requests.instructions(requester: request.requester, channel: link.channelId) {
+            request.rules?.workInstruction($0) ?? $0.rawValue
+        }
         return safety + documents(behavior.modes) + """
 
 
@@ -134,7 +148,7 @@ extension SlackSettings {
         Mention: \(request.mention?.rawValue ?? "none")
         \(behavior.instructions(owner: ownerName, via: request.via))
 
-        \(capabilities.requests.instructions(requester: request.requester, channel: link.channelId))
-        """
+        \(work)
+        """ + (request.rules?.policy ?? "")
     }
 }

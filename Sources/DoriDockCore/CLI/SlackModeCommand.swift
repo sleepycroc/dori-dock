@@ -55,7 +55,7 @@ struct OwnerConversation {
     let store: ThreadStore
     let fromSlack: Bool
 
-    init(_ reference: String?, in threads: ThreadService, settings: SlackSettings) throws {
+    init(_ reference: String?, in threads: ThreadService, settings: SlackSettings?) throws {
         let denied = UsageError(message: "Use --thread of a non-Slack owner conversation or an enabled owner command.")
         guard let reference else { throw denied }
         do { id = try threads.requireThread(reference).id }
@@ -63,7 +63,7 @@ struct OwnerConversation {
         store = threads.store
         guard !SlackContent.containsToken(id) else { throw denied }
         if let link = try store.slackThread(threadId: id) {
-            guard settings.capabilities.settingsFromSlack, try store.ownerInput(link, settings: settings) else { throw denied }
+            guard let settings, settings.capabilities.settingsFromSlack, try store.ownerInput(link, settings: settings) else { throw denied }
             fromSlack = true
         } else { fromSlack = false }
     }

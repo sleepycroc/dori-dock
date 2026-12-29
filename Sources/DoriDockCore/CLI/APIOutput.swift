@@ -42,6 +42,8 @@ enum APIOutput {
             "updatedAt": timestamp(thread.updatedAt), "finishedAt": thread.finishedAt.map(timestamp) as Any,
             "lastSeenAt": thread.lastSeenAt.map(timestamp) as Any, "laneKey": thread.lane?.laneKey as Any,
             "laneStatus": thread.lane?.laneStatus as Any, "unseenDone": thread.hasUnseenFinish,
+            "placement": thread.placement.rawValue, "source": thread.source.rawValue,
+            "customStatus": thread.customStatus as Any, "labels": thread.labels,
         ]
     }
 
@@ -156,6 +158,7 @@ enum APIOutput {
     static func message(_ message: DockMessage, copies: Copies) -> [String: Any] {
         return [
             "id": message.id, "role": message.role.rawValue, "text": message.text,
+            "requesterThread": message.requesterThread as Any,
             "source": message.source.rawValue, "createdAt": timestamp(message.createdAt),
             "laneKey": message.laneKey as Any, "evidence": message.evidence,
             "evidenceFiles": copies.evidenceFiles(message.evidence), "segments": copies.segments(of: message),
