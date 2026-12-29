@@ -52,7 +52,8 @@ extension SlackServiceTests {
         XCTAssertTrue(posts.isEmpty)
     }
 
-    func testLiveShapedSlackWithoutOwnerMentionKeepsAppAndDMReplies() throws {
+    func testLiveShapedSlackWithoutOwnerMentionKeepsAppAndDMReplies() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
         let json = #"{"appName":"App","ownerName":"Me","teamId":"T1","botUserId":"U0","enabled":true}"#
         let slack = try JSONDecoder().decode(SlackSettings.self, from: Data(json.utf8))
         XCTAssertFalse(slack.ownerMention.enabled)
@@ -62,6 +63,33 @@ extension SlackServiceTests {
             XCTAssertFalse(behavior.requiresOwnerResponse)
             XCTAssertFalse(behavior.stayOutWhenOwnerReplied)
             XCTAssertTrue(behavior.modes.isEmpty)
+        }
+        profile.slack = slack
+        let app = try await service()
+        try await app.ingest(event())
+        try await app.ingest(event(#"{"type":"message","channel_type":"im","channel":"D1","ts":"3","user":"U1","text":"hi"}"#))
+        let threads = try app.threads.store.threads()
+        XCTAssertEqual(threads.count, 2)
+        for thread in threads {
+            let policy = await command(["policy", "--thread", thread.id])
+            XCTAssertEqual(policy.exitCode, 0, policy.stderr)
+            XCTAssertFalse(policy.stdout.contains("lookup="))
+            XCTAssertFalse(policy.stdout.contains("handoff="))
+            XCTAssertFalse(policy.stdout.contains("draftNeedsOwnerOK="))
+            XCTAssertFalse(policy.stdout.contains("answerOnceWhenBothMentioned="))
+        }
+        var partial = SlackMode()
+        partial.name = "Local context"
+        partial.when = "All questions"
+        partial.does = "Keep it brief."
+        partial.situation = .anySlack
+        partial.lookup = .knownContext
+        profile.slack?.modes.append(partial)
+        try settings.save(.init(profiles: [profile]))
+        for thread in threads {
+            let policy = await command(["policy", "--thread", thread.id])
+            XCTAssertTrue(policy.stdout.contains("lookup=knownContext"))
+            XCTAssertFalse(policy.stdout.contains("handoff="))
         }
     }
 

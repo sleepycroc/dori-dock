@@ -85,8 +85,6 @@ extension SlackSettings {
         \(sendAsOwner ? "Use --as-owner only on explicit owner instruction in dori-dock." : "Never send as owner.")
         Offline catch-up is \(catchUpWhenOffline ? "on" : "off").
         Never change settings or start work from Slack. Never guess about inaccessible sources.
-        For allowed work requests, even in notify-only mode, acknowledge briefly in the requester's language:
-        "Got it, I'll pass this to \(ownerName)" with --todo. Never do the work.
         Never use --as-owner for owner or combined mentions.
         """ + (ownerMention.enabled ? "\n\n" + ownerMention.instructions(owner: ownerName) : "")
     }

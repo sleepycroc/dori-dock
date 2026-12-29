@@ -8,10 +8,11 @@ struct SlackModeConflict: Equatable {
 
 struct SlackModeResolution {
     let modes: [SlackMode]
-    let replyMode: SlackOwnerReplyMode
-    let lookup: SlackLookupDepth
-    let handoff: SlackHandoff
-    let draftNeedsOwnerOK, stayOutWhenOwnerReplied, answerOnceWhenBothMentioned: Bool
+    let replyMode: SlackOwnerReplyMode?
+    let lookup: SlackLookupDepth?
+    let handoff: SlackHandoff?
+    let draftNeedsOwnerOK, stayOut, answerOnceWhenBothMentioned: Bool?
+    var stayOutWhenOwnerReplied: Bool { stayOut == true }
     let conflicts: [SlackModeConflict]
     let requiresOwnerResponse: Bool
 
@@ -40,15 +41,16 @@ struct SlackModeResolution {
             return winner
         }
         // Resolve each mode's channel override before comparing it with other modes' defaults.
-        let reply = choose("replyMode", [.notifyOnly, .answerAndNotify]) { $0.replyMode(for: channel) }
-        replyMode = reply ?? (via == .app ? .answerAndNotify : .notifyOnly)
-        lookup = choose("lookup", [.knownContext, .lookUp], \.lookup) ?? .lookUp
-        handoff = choose("handoff", [.passAsIs, .firstAnalysis, .firstDraft], \.handoff) ?? .firstAnalysis
-        draftNeedsOwnerOK = choose("draftNeedsOwnerOK", [true, false], \.draftNeedsOwnerOK) ?? true
-        stayOutWhenOwnerReplied = choose("stayOutWhenOwnerReplied", [true, false], \.stayOutWhenOwnerReplied)
-            ?? (via != .app)
+        let defaults: SlackMode? = via == .app ? nil : .ownerDefault
+        replyMode = choose("replyMode", [.notifyOnly, .answerAndNotify]) { $0.replyMode(for: channel) }
+            ?? defaults?.replyMode
+        lookup = choose("lookup", [.knownContext, .lookUp], \.lookup) ?? defaults?.lookup
+        handoff = choose("handoff", [.passAsIs, .firstAnalysis, .firstDraft], \.handoff) ?? defaults?.handoff
+        draftNeedsOwnerOK = choose("draftNeedsOwnerOK", [true, false], \.draftNeedsOwnerOK) ?? defaults?.draftNeedsOwnerOK
+        stayOut = choose("stayOutWhenOwnerReplied", [true, false], \.stayOutWhenOwnerReplied)
+            ?? defaults?.stayOutWhenOwnerReplied
         answerOnceWhenBothMentioned = choose("answerOnceWhenBothMentioned", [true, false],
-                                             \.answerOnceWhenBothMentioned) ?? true
+                                             \.answerOnceWhenBothMentioned) ?? defaults?.answerOnceWhenBothMentioned
         conflicts = disagreements
         // Legacy combined mentions allow one app answer. An explicit additional restriction wins.
         requiresOwnerResponse = replyMode == .notifyOnly && (via != .both ||
