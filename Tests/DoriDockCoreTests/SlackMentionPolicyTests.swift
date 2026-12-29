@@ -14,6 +14,10 @@ final class SlackMentionPolicyTests: XCTestCase {
         let lead = LeadInstructions.generate(profile: profile, cliPath: "dori-dock")
         XCTAssertTrue(lead.contains("slack policy --dori 'team' --thread <threadId>"))
         XCTAssertTrue(lead.contains("slack mention --dori 'team' --thread <threadId>"))
+        for action in ["post", "edit", "posts", "settings"] {
+            XCTAssertTrue(lead.contains("slack \(action) --dori 'team'"))
+        }
+        XCTAssertTrue(lead.contains("--work-type <name>"))
     }
 
     func testPolicyRedactsUnvalidatedRulesButKeepsOrdinaryLineBreaks() {
