@@ -21,27 +21,73 @@ public struct ProfileForm: Sendable, Equatable {
     /// KEY=value pairs separated by whitespace.
     public var omoEnvironment: String
     public var slack: SlackSettings?
-    public private(set) var baselineOwnerMode: SlackMode
+    public private(set) var baselineModes: [SlackMode]
+    public var baselineOwnerMode: SlackMode {
+        baselineModes.first(where: \.builtIn) ?? .ownerDefault
+    }
 
     public mutating func reconcileModes(with latest: SlackSettings) {
         guard var current = slack else { return }
-        let edited = current.ownerMode
-        current.modes = latest.modes
-        current.pendingModes = latest.pendingModes
-        if edited != baselineOwnerMode { current.ownerMode = edited }
-        baselineOwnerMode = latest.ownerMode
+        let baselineByID = Dictionary(uniqueKeysWithValues: baselineModes.map { ($0.id, $0) })
+        let currentByID = Dictionary(uniqueKeysWithValues: current.modes.map { ($0.id, $0) })
+
+        var merged: [SlackMode] = []
+        var included = Set<String>()
+        for savedMode in latest.modes {
+            if let localMode = currentByID[savedMode.id] {
+                if let baseMode = baselineByID[savedMode.id] {
+                    merged.append(localMode != baseMode ? localMode : savedMode)
+                } else {
+                    merged.append(localMode)
+                }
+                included.insert(savedMode.id)
+            } else if baselineByID[savedMode.id] != nil {
+                if savedMode.builtIn {
+                    merged.append(savedMode)
+                    included.insert(savedMode.id)
+                }
+            } else {
+                merged.append(savedMode)
+                included.insert(savedMode.id)
+            }
+        }
+        for localMode in current.modes where !included.contains(localMode.id) {
+            if baselineByID[localMode.id] == nil || localMode != baselineByID[localMode.id] || localMode.builtIn {
+                merged.append(localMode)
+                included.insert(localMode.id)
+            }
+        }
+        if !merged.contains(where: \.builtIn) {
+            merged.insert(currentByID[SlackMode.ownerDefault.id] ?? latest.ownerMode, at: 0)
+        }
+        let activeIDs = Set(merged.map(\.id))
+        current.modes = merged
+        current.pendingModes = latest.pendingModes.filter { pending in
+            if !activeIDs.contains(pending.mode.id) && baselineByID[pending.mode.id] != nil {
+                return false
+            }
+            if pending.activation, let active = merged.first(where: { $0.id == pending.mode.id }), active.enabled || !active.imported {
+                return false
+            }
+            return true
+        }
+        baselineModes = latest.modes
         slack = current
     }
 
     public mutating func attachSlack() {
-        if slack == nil { slack = SlackSettings(appName: name, ownerName: name) }
+        if slack == nil {
+            let initial = SlackSettings(appName: name, ownerName: name)
+            slack = initial
+            baselineModes = initial.modes
+        }
     }
 
     public init(_ profile: DoriProfile? = nil) {
         id = profile?.id ?? ""
         name = profile?.name ?? ""
         slack = profile?.slack
-        baselineOwnerMode = profile?.slack?.ownerMode ?? .ownerDefault
+        baselineModes = profile?.slack?.modes ?? [.ownerDefault]
         workingDirectory = profile?.workingDirectory ?? ""
         configPath = profile?.configPath ?? DoriProfile.defaultConfigPath
         stateDirOverride = profile?.stateDirOverride ?? ""

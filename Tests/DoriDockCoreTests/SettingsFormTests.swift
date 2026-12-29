@@ -96,4 +96,124 @@ struct SettingsFormTests {
         #expect(try store.load().profiles == [saved])
         #expect(SettingsValidationError.unknownProfile("missing").formField == .id)
     }
+
+    @Test func reconcileModesPreservesLocalAddsEditsTogglesAndDeletesAgainstConcurrentSaves() throws {
+        var existingKeep = SlackMode()
+        existingKeep.id = "mode-untouched"
+        existingKeep.name = "Untouched mode"
+        existingKeep.situation = .appMention
+        existingKeep.when = "Someone mentions the app."
+        existingKeep.does = "Answer briefly."
+
+        var existingEdit = SlackMode()
+        existingEdit.id = "mode-edited"
+        existingEdit.name = "Before edit"
+        existingEdit.situation = .directMessage
+        existingEdit.when = "Direct message arrives."
+        existingEdit.does = "Old behavior."
+
+        var existingToggle = SlackMode()
+        existingToggle.id = "mode-toggled"
+        existingToggle.name = "Toggled mode"
+        existingToggle.situation = .anySlack
+        existingToggle.when = "Any message."
+        existingToggle.does = "Check first."
+        existingToggle.enabled = true
+
+        var existingDelete = SlackMode()
+        existingDelete.id = "mode-deleted"
+        existingDelete.name = "Deleted mode"
+        existingDelete.situation = .appMention
+        existingDelete.when = "To be deleted."
+        existingDelete.does = "Delete me."
+
+        var initialSlack = SlackSettings(appName: "Godori", ownerName: "Owner")
+        initialSlack.modes = [.ownerDefault, existingKeep, existingEdit, existingToggle, existingDelete]
+        let initialProfile = DoriProfile(id: "work", name: "Work", workingDirectory: "~/work", slack: initialSlack)
+
+        var form = ProfileForm(initialProfile)
+        #expect(form.baselineModes == initialSlack.modes)
+
+        // Local edits in the open form: edit one mode, toggle one off, delete one, and add a new mode.
+        let editIndex = try #require(form.slack?.modes.firstIndex(where: { $0.id == "mode-edited" }))
+        form.slack?.modes[editIndex].name = "Edited locally"
+        form.slack?.modes[editIndex].does = "Updated locally."
+        form.slack?.modes[editIndex].replyMode = .notifyOnly
+
+        let toggleIndex = try #require(form.slack?.modes.firstIndex(where: { $0.id == "mode-toggled" }))
+        form.slack?.modes[toggleIndex].enabled = false
+
+        form.slack?.modes.removeAll { $0.id == "mode-deleted" }
+
+        var localAdded = SlackMode()
+        localAdded.id = "mode-local-add"
+        localAdded.name = "Added in UI"
+        localAdded.situation = .ownerMention
+        localAdded.when = "Someone asks in #ops."
+        localAdded.does = "Notify only."
+        localAdded.channels = ["C01OPS"]
+        form.slack?.modes.append(localAdded)
+
+        // Concurrent CLI save: modifies built-in mode, modifies untouched mode, modifies the mode we deleted locally,
+        // modifies the mode we edited locally, and adds a brand-new CLI mode.
+        var cliSlack = initialSlack
+        cliSlack.ownerMode.does = "CLI built-in rule"
+        if let keepIdx = cliSlack.modes.firstIndex(where: { $0.id == "mode-untouched" }) {
+            cliSlack.modes[keepIdx].does = "Updated by CLI."
+        }
+        if let editIdx = cliSlack.modes.firstIndex(where: { $0.id == "mode-edited" }) {
+            cliSlack.modes[editIdx].does = "CLI competing edit."
+        }
+        if let delIdx = cliSlack.modes.firstIndex(where: { $0.id == "mode-deleted" }) {
+            cliSlack.modes[delIdx].does = "CLI touched deleted mode."
+        }
+        var cliAdded = SlackMode()
+        cliAdded.id = "mode-cli-add"
+        cliAdded.name = "Added by CLI"
+        cliAdded.situation = .appMention
+        cliAdded.when = "CLI condition."
+        cliAdded.does = "CLI action."
+        cliSlack.modes.append(cliAdded)
+
+        form.reconcileModes(with: cliSlack)
+
+        let reconciled = try #require(form.slack?.modes)
+        #expect(reconciled.map(\.id) == [
+            "owner-mention-default",
+            "mode-untouched",
+            "mode-edited",
+            "mode-toggled",
+            "mode-cli-add",
+            "mode-local-add",
+        ])
+        // Built-in mode and mode-untouched were untouched in form, so CLI updates came through.
+        #expect(form.slack?.ownerMode.does == "CLI built-in rule")
+        #expect(reconciled.first(where: { $0.id == "mode-untouched" })?.does == "Updated by CLI.")
+        // Locally edited mode keeps local edits.
+        let editedAfter = try #require(reconciled.first(where: { $0.id == "mode-edited" }))
+        #expect(editedAfter.name == "Edited locally")
+        #expect(editedAfter.does == "Updated locally.")
+        #expect(editedAfter.replyMode == .notifyOnly)
+        // Locally toggled mode keeps local toggle.
+        #expect(reconciled.first(where: { $0.id == "mode-toggled" })?.enabled == false)
+        // Locally deleted mode stays deleted.
+        #expect(!reconciled.contains(where: { $0.id == "mode-deleted" }))
+        // Both CLI-added and locally-added modes exist.
+        #expect(reconciled.contains(where: { $0.id == "mode-cli-add" }))
+        #expect(reconciled.contains(where: { $0.id == "mode-local-add" }))
+        // Baseline advances to latest saved modes so subsequent external updates compare cleanly.
+        #expect(form.baselineModes == cliSlack.modes)
+
+        // If the CLI later removes a mode that the user ALSO edited locally, the local edit survives.
+        var cliRemovedEdited = cliSlack
+        cliRemovedEdited.modes.removeAll { $0.id == "mode-edited" }
+        form.reconcileModes(with: cliRemovedEdited)
+        #expect(form.slack?.modes.contains(where: { $0.id == "mode-edited" }) == true)
+
+        // If the CLI removes a mode that the user did NOT touch (mode-untouched), the CLI removal applies.
+        var cliRemovedUntouched = cliRemovedEdited
+        cliRemovedUntouched.modes.removeAll { $0.id == "mode-untouched" }
+        form.reconcileModes(with: cliRemovedUntouched)
+        #expect(form.slack?.modes.contains(where: { $0.id == "mode-untouched" }) == false)
+    }
 }
