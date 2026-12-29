@@ -43,6 +43,14 @@ public enum LeadDelivery: Codable, Hashable, Sendable {
     }
 }
 
+public struct GitHubSettings: Codable, Hashable, Sendable {
+    public let login: String
+
+    public init(login: String) {
+        self.login = login
+    }
+}
+
 /// One registered Dori. Every path comes from the user's settings; nothing is tied to this machine.
 public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
     /// Lowercase slug, unique across profiles. Used in hook routing (`--dori <id>`) and data folder names.
@@ -59,6 +67,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
     public var leadSession: String?
     public var delivery: LeadDelivery
     public var slack: SlackSettings?
+    public var github: GitHubSettings?
 
     public static let defaultConfigPath = "~/.dori/config.json"
 
@@ -71,7 +80,8 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         runtime: SessionRuntime = .hc,
         leadSession: String? = nil,
         delivery: LeadDelivery = .inboundFile,
-        slack: SlackSettings? = nil
+        slack: SlackSettings? = nil,
+        github: GitHubSettings? = nil
     ) {
         self.id = id
         self.name = name
@@ -82,6 +92,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         self.leadSession = leadSession
         self.delivery = delivery
         self.slack = slack
+        self.github = github
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,5 +107,6 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         // Profiles saved before delivery was configurable keep using the inbound file.
         delivery = try values.decodeIfPresent(LeadDelivery.self, forKey: .delivery) ?? .inboundFile
         slack = try values.decodeIfPresent(SlackSettings.self, forKey: .slack)
+        github = try values.decodeIfPresent(GitHubSettings.self, forKey: .github)
     }
 }

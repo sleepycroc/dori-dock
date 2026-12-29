@@ -29,6 +29,11 @@ enum Command {
       --help
       --version
 
+    GitHub:
+      github connect --dori ID --login LOGIN (token from stdin only)
+      github disconnect --dori ID
+      github status --dori ID
+
     Slack (create an app-level token with connections:write separately):
       slack reply --dori ID --thread REF --text T [--todo T] [--as-owner] [--work-type TYPE]
       slack post --dori ID --thread REF --channel <#name|C/G/D/U ID> --text T [--as-owner]
