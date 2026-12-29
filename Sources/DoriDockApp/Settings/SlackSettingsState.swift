@@ -550,6 +550,7 @@ struct SlackProfileEditorState: Equatable {
     var manifestStatus = ""
     var manifestIsError = false
     var ownerMention: SlackOwnerMentionEditorState
+    var modes = SlackModesEditorState()
     private var checkGeneration = 0
 
     init(slack: SlackSettings?, savedProfileId: String? = nil) {

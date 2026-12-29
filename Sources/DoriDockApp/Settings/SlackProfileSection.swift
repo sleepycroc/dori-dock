@@ -7,6 +7,7 @@ struct SlackProfileSection: View {
     @Binding var baselineOwnerMention: SlackOwnerMention
     let originalProfile: DoriProfile?
     let paths: DockPaths
+    let modesPanelIO: SlackModesPanelIO
     @State private var state: SlackProfileEditorState
     @State private var checkTask: Task<Void, Never>?
 
@@ -14,12 +15,14 @@ struct SlackProfileSection: View {
         form: Binding<ProfileForm>,
         baselineOwnerMention: Binding<SlackOwnerMention>,
         originalProfile: DoriProfile?,
-        paths: DockPaths = DockPaths()
+        paths: DockPaths = DockPaths(),
+        modesPanelIO: SlackModesPanelIO = .live
     ) {
         _form = form
         _baselineOwnerMention = baselineOwnerMention
         self.originalProfile = originalProfile
         self.paths = paths
+        self.modesPanelIO = modesPanelIO
         _state = State(initialValue: SlackProfileEditorState(
             slack: form.wrappedValue.slack,
             savedProfileId: originalProfile?.id
@@ -61,6 +64,12 @@ struct SlackProfileSection: View {
                 savedProfileId: state.savedProfileId,
                 savedProfile: liveSavedProfile,
                 paths: paths
+            )
+            SlackModesSection(
+                form: $form,
+                state: $state.modes,
+                ownerMentionState: $state.ownerMention,
+                panelIO: modesPanelIO
             )
         }
     }
