@@ -45,6 +45,15 @@ struct ViewEditorDraft: Identifiable, Equatable, Sendable {
         ViewEditorDraft(view: DockView(name: ""), isNew: true)
     }
 
+    /// Selected or saved status keys that match no current status, so the editor can still offer to clear them.
+    func removedStatusKeys(customStatuses: [CustomStatus]) -> [String] {
+        let known = Set(ThreadStatus.allCases.map(\.rawValue) + customStatuses.map { "custom:" + $0.id })
+        var seen = Set<String>()
+        return ((editorBaseline.filter.statuses ?? []) + statuses.sorted()).filter { key in
+            !known.contains(key) && seen.insert(key).inserted
+        }
+    }
+
     var hasChanges: Bool {
         isNew || view.name != editorBaseline.name || current != opened
     }

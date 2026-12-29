@@ -175,6 +175,10 @@ struct ViewEditorSheet: View {
                             Toggle(custom.name, isOn: setBinding($draft.statuses, item: "custom:" + custom.id))
                                 .toggleStyle(.checkbox)
                         }
+                        ForEach(draft.removedStatusKeys(customStatuses: customStatuses), id: \.self) { key in
+                            Toggle("Removed status", isOn: setBinding($draft.statuses, item: key))
+                                .toggleStyle(.checkbox)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Source").font(.caption).foregroundStyle(.secondary)

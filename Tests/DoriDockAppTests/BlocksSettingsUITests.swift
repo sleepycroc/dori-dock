@@ -643,4 +643,56 @@ struct BlocksSettingsUITests {
         #expect(try fixture.work().github == nil)
         #expect(try account.loadToken() == nil)
     }
+
+    @Test func viewFilteredToARemovedStatusCanSwitchToABuiltInStatus() throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+        let thread = try fixture.newThread()
+        func confirmed(_ args: [String]) throws {
+            let line = try fixture.runBlock([args[0], "draft"] + args.dropFirst(), thread: thread)
+            let draftId = try #require(line.dropFirst(6).split(separator: ":").first.map(String.init))
+            try fixture.approve(thread)
+            _ = try fixture.runBlock([args[0], "confirm", "--draft", draftId], thread: thread)
+        }
+        try confirmed(["status", "add", "--name", "Review"])
+        let review = try #require(try fixture.work().blocks?.statuses.first)
+        try confirmed(["view", "add", "--name", "Reviews", "--status", "custom:" + review.id])
+        let reviews = try #require(try fixture.work().blocks?.views?.last)
+
+        let harness = HostedBlocksHarness(profile: try fixture.work(), store: fixture.blocksStore)
+        let hosted = OffscreenSettingsHost.render(
+            HostedViewsAndStatusesFormView(harness: harness), width: 660, height: 1400
+        )
+        defer { OffscreenSettingsHost.close(hosted) }
+        #expect(harness.statusesState.removeStatus(
+            id: review.id, in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        OffscreenSettingsHost.settleLayout(hosted.view, window: hosted.window)
+        // Six view rows with Move Up, Move Down, Edit and Delete each; Reviews is the last.
+        let buttons = OffscreenSettingsHost.actionButtons(in: hosted.view)
+        try #require(buttons.count == 6 * 4)
+        buttons[5 * 4 + 2].performClick(nil)
+        #expect(harness.viewsState.activeDraft?.id == reviews.id)
+        let editor = OffscreenSettingsHost.render(HostedViewEditorView(harness: harness), width: 520, height: 820)
+        defer { OffscreenSettingsHost.close(editor) }
+        // 2 placements, 3 built-in statuses, 1 removed status, 3 sources.
+        #expect(OffscreenSettingsHost.checkboxes(in: editor.view).count == 9)
+        func pressDone() {
+            OffscreenSettingsHost.settleLayout(editor.view, window: editor.window)
+            harness.viewsState.commitActiveDraft(
+                into: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, store: harness.wrappedStore
+            )
+        }
+
+        harness.viewsState.activeDraft?.statuses.insert("working")
+        pressDone()
+        #expect(harness.viewsState.activeDraft?.errorMessage == ViewEditorDraft.removedStatusMessage)
+        #expect(try fixture.work().blocks?.views?.last?.filter.statuses == ["custom:" + review.id])
+
+        harness.viewsState.activeDraft?.statuses.remove("custom:" + review.id)
+        pressDone()
+        #expect(harness.viewsState.activeDraft == nil)
+        #expect(try fixture.work().blocks?.views?.last?.filter.statuses == ["working"])
+    }
 }
