@@ -1,6 +1,9 @@
 import Foundation
 
 public struct GitHubAccount: Sendable {
+    /// Thrown when a connect attempt was cancelled before it reached the store; nothing was saved.
+    public struct Superseded: Error, Equatable, Sendable {}
+
     public let paths: DockPaths
     public let profileId: String
     private let settingsStore: SettingsStore
@@ -29,13 +32,16 @@ public struct GitHubAccount: Sendable {
     public func connect(
         token: String,
         expectedLogin: String,
-        transport: (any GitHubTransport)? = nil
+        transport: (any GitHubTransport)? = nil,
+        isCurrent: @Sendable () -> Bool = { true }
     ) async throws -> DoriProfile {
         try credentials.validate(token)
         let verifiedLogin = try await verify(token: token, expectedLogin: expectedLogin, transport: transport)
         var savedProfile: DoriProfile?
         try credentials.replace(token) {
             savedProfile = try settingsStore.update(id: profileId) { current in
+                // Checked under the settings lock; throwing here also restores the previous credentials.
+                guard isCurrent() else { throw Superseded() }
                 var updated = current
                 updated.github = GitHubSettings(login: verifiedLogin)
                 return updated

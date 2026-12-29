@@ -108,6 +108,38 @@ private struct GitHubUserFixture: GitHubTransport {
     }
 }
 
+private final class GatedGitHubTransport: GitHubTransport, @unchecked Sendable {
+    let arrivals: AsyncStream<Void>
+    private let arrived: AsyncStream<Void>.Continuation
+    private let lock = NSLock()
+    private var pending: CheckedContinuation<Void, Never>?
+    private let login: String
+
+    init(login: String) {
+        self.login = login
+        (arrivals, arrived) = AsyncStream.makeStream()
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        await withCheckedContinuation { continuation in
+            lock.withLock { pending = continuation }
+            arrived.yield()
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [:]) else {
+            throw URLError(.badURL)
+        }
+        return (Data(#"{"login":"\#(login)","id":7}"#.utf8), response)
+    }
+
+    func release() {
+        lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            defer { pending = nil }
+            return pending
+        }?.resume()
+    }
+}
+
 private struct HostedGitHubFormView: View {
     let connection: GitHubConnectionModel
 
@@ -536,5 +568,43 @@ struct BlocksSettingsUITests {
         rules.activeDraft?.rule.name = "Unsaved"
         #expect(!rules.commitActiveDraft(into: &form, baselineOwnerMention: &baseline, store: nil))
         #expect(form.blocks == nil)
+    }
+
+    @Test func cancelledOrDisconnectedChangeNeverReconnectsWhenGitHubAnswersLate() async throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+        let account = GitHubAccount(
+            paths: fixture.paths, profileId: "work", locations: ProfileLocations(homeDirectory: fixture.root.path)
+        )
+        let original = "ghp_originaltoken0123456789"
+        try await account.connect(token: original, expectedLogin: "sleepycroc", transport: GitHubUserFixture(login: "sleepycroc"))
+        let gate = GatedGitHubTransport(login: "octocat")
+        var arrivals = gate.arrivals.makeAsyncIterator()
+        let connection = GitHubConnectionModel(account: account, login: "sleepycroc", transport: gate)
+
+        connection.beginChange()
+        connection.expectedLogin = "octocat"
+        connection.token = "ghp_replacement0123456789"
+        let cancelled = Task { await connection.connect() }
+        _ = await arrivals.next()
+        connection.cancelChange()
+        #expect(!connection.isConnecting)
+        gate.release()
+        await cancelled.value
+        #expect(try fixture.work().github?.login == "sleepycroc")
+        #expect(try account.loadToken() == original)
+        #expect(connection.login == "sleepycroc")
+
+        connection.beginChange()
+        connection.expectedLogin = "octocat"
+        connection.token = "ghp_replacement0123456789"
+        let disconnected = Task { await connection.connect() }
+        _ = await arrivals.next()
+        connection.disconnect()
+        gate.release()
+        await disconnected.value
+        #expect(try fixture.work().github == nil)
+        #expect(try account.loadToken() == nil)
+        #expect(connection.login == nil)
     }
 }

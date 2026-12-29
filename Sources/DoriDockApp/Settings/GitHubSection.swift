@@ -14,6 +14,7 @@ final class GitHubConnectionModel {
     @ObservationIgnored private let account: GitHubAccount
     @ObservationIgnored private let transport: (any GitHubTransport)?
     @ObservationIgnored private let onSaved: (DoriProfile) -> Void
+    @ObservationIgnored private let attempts = ConnectAttempts()
 
     init(
         account: GitHubAccount,
@@ -50,6 +51,7 @@ final class GitHubConnectionModel {
     }
 
     func cancelChange() {
+        abandonConnect()
         isChanging = false
         token = ""
         errorMessage = ""
@@ -59,24 +61,34 @@ final class GitHubConnectionModel {
         guard canConnect else { return }
         let secret = token
         token = ""
+        let attempt = attempts.begin()
         isConnecting = true
         errorMessage = ""
-        defer { isConnecting = false }
+        let result: Result<DoriProfile, Error>
         do {
-            let saved = try await account.connect(
+            result = .success(try await account.connect(
                 token: secret,
                 expectedLogin: expectedLogin.trimmingCharacters(in: .whitespacesAndNewlines),
-                transport: transport
-            )
+                transport: transport,
+                isCurrent: { [attempts] in attempts.isCurrent(attempt) }
+            ))
+        } catch {
+            result = .failure(error)
+        }
+        guard attempts.isCurrent(attempt) else { return }
+        isConnecting = false
+        switch result {
+        case .success(let saved):
             login = saved.github?.login
             isChanging = false
             onSaved(saved)
-        } catch {
+        case .failure(let error):
             errorMessage = Self.message(for: error, secret: secret)
         }
     }
 
     func disconnect() {
+        abandonConnect()
         do {
             let saved = try account.disconnect()
             login = nil
@@ -89,10 +101,37 @@ final class GitHubConnectionModel {
         }
     }
 
+    private func abandonConnect() {
+        attempts.invalidate()
+        isConnecting = false
+    }
+
     private static func message(for error: Error, secret: String?) -> String {
         let text = BlocksProfileStore.errorMessage(error)
         guard let secret, !secret.isEmpty, text.contains(secret) else { return text }
         return GitHubError.connection.localizedDescription
+    }
+}
+
+/// Numbers connect attempts so Cancel or Disconnect can retire one that is still waiting on GitHub.
+/// Read from the settings-store lock off the main actor, hence the lock.
+private final class ConnectAttempts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = 0
+
+    func begin() -> Int {
+        lock.withLock {
+            current += 1
+            return current
+        }
+    }
+
+    func invalidate() {
+        lock.withLock { current += 1 }
+    }
+
+    func isCurrent(_ attempt: Int) -> Bool {
+        lock.withLock { current == attempt }
     }
 }
 
