@@ -220,7 +220,7 @@ struct SlackModesUITests {
         // Default mode block includes 3 Add buttons (.buttonStyle(.link)); Built-in mode row has Edit… and Export…, plus toolbar Import… (6 non-menu action buttons, no Delete… for built-in)
         let initialButtons = actionButtons(in: hosted.view)
         #expect(initialButtons.count == 6)
-        #expect(popupButtons(in: hosted.view).contains { $0.title == "Add mode" })
+        #expect(popupButtons(in: hosted.view).filter { $0.title == "Add mode" }.count == 1)
 
         // Attempting delete on built-in is refused in state as well.
         harness.modesState.requestDelete(builtIn)
@@ -281,6 +281,14 @@ struct SlackModesUITests {
         #expect(labels.contains("Answer directly"))
         // Default mode (3 Add) + Built-in row (Edit, Export = 2) + non-built-in row (Edit, Export, Delete = 3) + toolbar (Import = 1) = 9
         #expect(actionButtons(in: hosted.view).count == 9)
+
+        // Mode row switches share their centerline with that row's buttons; Default mode switches do not.
+        let buttonCenters = actionButtons(in: hosted.view).map { $0.convert($0.bounds, to: hosted.view).midY }
+        let modeSwitches = switches(in: hosted.view).filter { control in
+            let center = control.convert(control.bounds, to: hosted.view).midY
+            return buttonCenters.contains { abs($0 - center) < control.bounds.height / 2 }
+        }
+        #expect(modeSwitches.count == 2)
 
         // Toggle the added mode off and back on
         harness.modesState.setModeEnabled(false, id: added.id, in: &harness.form, store: nil)
