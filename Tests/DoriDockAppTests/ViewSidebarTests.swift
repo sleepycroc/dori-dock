@@ -486,4 +486,91 @@ struct ViewSidebarTests {
         let requesterOutline = try renderedOutlineStructure(in: byRequesterHosted.view, model: model)
         #expect(requesterOutline.threadIds == ["t-slack-dori"])
     }
+
+    @Test func movingThreadToCustomStatusAndPlacementUpdatesViewsImmediatelyAndSurvivesDeletedStatus() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+
+        // Add a view that filters by custom:review so we can verify the thread moves into it.
+        #expect(model.updateBlocks { blocks in
+            var views = blocks.effectiveViews
+            views.append(DockView(id: "review-view", name: "Review queue", filter: .init(statuses: ["custom:review"])))
+            blocks.views = views
+        })
+        let profile = try #require(model.selectedProfile)
+
+        let hosted = render(
+            ThreadSidebar(profile: profile, initialViewId: "working")
+                .environment(model),
+            width: 320,
+            height: 820
+        )
+        defer { close(hosted) }
+
+        // Initially "In progress" contains t-main-working.
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working"])
+
+        let workingThread = try #require(model.threads.first { $0.id == "t-main-working" })
+        let initialMenu = ThreadContextMenuModel(thread: workingThread, statuses: model.customStatuses)
+        #expect(initialMenu.statusOptions == [
+            .init(statusId: nil, title: "Automatic", isSelected: true),
+            .init(statusId: "review", title: "Review waiting", isSelected: false),
+        ])
+        #expect(initialMenu.placementActionTitle == "Move to Slack Dori")
+        #expect(initialMenu.targetPlacement == .slackDori)
+
+        // Move t-main-working to custom status "review": direct owner action (no draft), leaves In progress, enters Review queue.
+        initialMenu.applyStatus("review", in: model)
+        settleLayout(hosted.view)
+        #expect(model.blocks.pending.isEmpty)
+        #expect(outlineView(in: hosted.view)?.numberOfRows == 0)
+
+        // Click the "Review queue" view button (index 5) and confirm both t-main-working and t-main-custom appear.
+        let viewButtons = sidebarViewButtons(in: hosted.view)
+        #expect(viewButtons.count == 6)
+        viewButtons[5].performClick(nil)
+        settleLayout(hosted.view)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working", "t-main-custom"])
+
+        // Clear back to Automatic, verify it returns to In progress, then move back to custom:review to test deleted status fallback.
+        let reviewMenu = ThreadContextMenuModel(
+            thread: try #require(model.threads.first { $0.id == "t-main-working" }),
+            statuses: model.customStatuses
+        )
+        #expect(reviewMenu.statusOptions == [
+            .init(statusId: nil, title: "Automatic", isSelected: false),
+            .init(statusId: "review", title: "Review waiting", isSelected: true),
+        ])
+        reviewMenu.applyStatus(nil, in: model)
+        viewButtons[2].performClick(nil)
+        settleLayout(hosted.view)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working"])
+
+        // Re-apply custom status "review", then delete the custom status from settings: both threads fall back to builtin .working.
+        initialMenu.applyStatus("review", in: model)
+        settleLayout(hosted.view)
+        #expect(outlineView(in: hosted.view)?.numberOfRows == 0)
+
+        #expect(model.updateBlocks { blocks in
+            blocks.statuses.removeAll { $0.id == "review" }
+        })
+        settleLayout(hosted.view)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working", "t-main-custom"])
+
+        // Test placement context action: Move to Slack Dori, then Move to main list.
+        initialMenu.applyPlacementMove(in: model)
+        settleLayout(hosted.view)
+        #expect(model.placement(for: "t-main-working") == .slackDori)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-custom"])
+
+        let movedThread = try #require(model.threads.first { $0.id == "t-main-working" })
+        let slackDoriMenu = ThreadContextMenuModel(thread: movedThread, statuses: model.customStatuses)
+        #expect(slackDoriMenu.placementActionTitle == "Move to main list")
+        #expect(slackDoriMenu.targetPlacement == .main)
+        slackDoriMenu.applyPlacementMove(in: model)
+        settleLayout(hosted.view)
+        #expect(model.placement(for: "t-main-working") == .main)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working", "t-main-custom"])
+    }
 }

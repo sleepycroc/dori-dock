@@ -145,6 +145,55 @@ struct SidebarViewRow: View {
     }
 }
 
+struct ThreadContextMenuModel: Equatable {
+    struct StatusOption: Equatable, Identifiable {
+        let statusId: String?
+        let title: String
+        let isSelected: Bool
+        var id: String { statusId ?? "__automatic__" }
+    }
+
+    let threadId: String
+    let statusOptions: [StatusOption]
+    let placementActionTitle: String
+    let targetPlacement: ThreadPlacement
+
+    init(thread: DockThread, statuses: [CustomStatus]) {
+        threadId = thread.id
+        let activeCustomId = statuses.first { $0.id == thread.customStatus }?.id
+        var options = [
+            StatusOption(statusId: nil, title: "Automatic", isSelected: activeCustomId == nil),
+        ]
+        for status in statuses {
+            options.append(
+                StatusOption(
+                    statusId: status.id,
+                    title: status.name,
+                    isSelected: activeCustomId == status.id
+                )
+            )
+        }
+        statusOptions = options
+        if thread.placement == .main {
+            placementActionTitle = "Move to Slack Dori"
+            targetPlacement = .slackDori
+        } else {
+            placementActionTitle = "Move to main list"
+            targetPlacement = .main
+        }
+    }
+
+    @MainActor
+    func applyStatus(_ statusId: String?, in model: AppModel) {
+        model.setThreadCustomStatus(statusId, threadId: threadId)
+    }
+
+    @MainActor
+    func applyPlacementMove(in model: AppModel) {
+        model.setThreadPlacement(targetPlacement, threadId: threadId)
+    }
+}
+
 struct ThreadSidebar: View {
     let profile: DoriProfile
     @Environment(AppModel.self) private var model
@@ -265,7 +314,8 @@ struct ThreadSidebar: View {
     }
 
     private func threadRow(_ thread: DockThread, showsSlackBadge: Bool) -> some View {
-        ThreadRow(
+        let menu = ThreadContextMenuModel(thread: thread, statuses: model.customStatuses)
+        return ThreadRow(
             thread: thread,
             slack: model.slackThreads[thread.id],
             slackVia: model.slackThreadRoutes[thread.id],
@@ -274,6 +324,24 @@ struct ThreadSidebar: View {
             isSlackLinked: model.isSlackLinked(thread.id),
             customStatusName: model.customStatusName(for: thread)
         )
+        .contextMenu {
+            Menu("Move to status") {
+                ForEach(menu.statusOptions) { option in
+                    Button {
+                        menu.applyStatus(option.statusId, in: model)
+                    } label: {
+                        if option.isSelected {
+                            Label(option.title, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: option.title)
+                        }
+                    }
+                }
+            }
+            Button(menu.placementActionTitle) {
+                menu.applyPlacementMove(in: model)
+            }
+        }
     }
 
     private var header: some View {
