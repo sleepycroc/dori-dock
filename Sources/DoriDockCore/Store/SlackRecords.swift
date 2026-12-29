@@ -54,6 +54,13 @@ extension ThreadStore {
         try readRows("SELECT \(Self.linkColumns) FROM slack_threads", [], decode: Self.decodeLink)
     }
 
+    func hasOwnerMessage(in thread: String, after date: Date) throws -> Bool {
+        try !readRows("""
+            SELECT 1 FROM messages WHERE thread_id = ? AND role = 'owner' AND source != 'slack'
+            AND created_at > ? LIMIT 1
+            """, [.text(thread), .date(date)]) { _ in true }.isEmpty
+    }
+
     func latestSlackRequest(threadId: String) throws -> SlackRequestContext {
         let result = try readRows("""
             SELECT m.id, m.slack_via, m.slack_mention, EXISTS(

@@ -245,8 +245,8 @@ struct SlackOwnerMentionEditorState: Equatable {
         form.slack?.ownerMention.channels = .selected(ids)
     }
 
-    func channelReplyOverride(for channelId: String, in mention: SlackOwnerMention) -> SlackChannelReplyOverride {
-        SlackChannelReplyOverride(mention.channelReplyModes[channelId])
+    func channelReplyOverride(for channelId: String, in mode: SlackMode) -> SlackChannelReplyOverride {
+        SlackChannelReplyOverride(mode.channelReplyModes?[channelId])
     }
 
     func setChannelReplyOverride(
@@ -254,10 +254,12 @@ struct SlackOwnerMentionEditorState: Equatable {
         channelId: String,
         into form: inout ProfileForm
     ) {
-        form.slack?.ownerMention.channelReplyModes[channelId] = overrideChoice.replyMode
+        var overrides = form.slack?.ownerMode.channelReplyModes ?? [:]
+        overrides[channelId] = overrideChoice.replyMode
+        form.slack?.ownerMode.channelReplyModes = overrides
     }
 
-    func channelRows(for mention: SlackOwnerMention) -> [SlackChannelRowItem] {
+    func channelRows(for mention: SlackOwnerMention, mode: SlackMode = .ownerDefault) -> [SlackChannelRowItem] {
         var rows: [SlackChannelRowItem] = []
         var seen = Set<String>()
         for channel in loadedChannels where seen.insert(channel.id).inserted {
@@ -268,7 +270,7 @@ struct SlackOwnerMentionEditorState: Equatable {
         if case .selected(let selected) = mention.channels {
             extraIDs += selected
         }
-        extraIDs += mention.channelReplyModes.keys.sorted()
+        extraIDs += (mode.channelReplyModes ?? [:]).keys.sorted()
         for id in extraIDs where seen.insert(id).inserted {
             rows.append(SlackChannelRowItem(id: id, label: id))
         }
@@ -358,6 +360,7 @@ struct SlackOwnerMentionEditorState: Equatable {
     /// while the user has not edited `ownerMention` in the form.
     @discardableResult
     mutating func reconcileExternalOwnerMention(saved: DoriProfile?, into form: inout ProfileForm) -> Bool {
+        if let slack = saved?.slack { form.reconcileModes(with: slack) }
         guard let latest = saved?.slack?.ownerMention,
               let current = form.slack?.ownerMention else { return false }
         guard latest != baselineOwnerMention else { return false }
@@ -570,6 +573,7 @@ struct SlackProfileEditorState: Equatable {
             var nextBaseline = baselineOwnerMention
             try store.update(id: form.id) { latestSaved in
                 var workingForm = nextForm
+                if let slack = latestSaved.slack { workingForm.reconcileModes(with: slack) }
                 var workingBaseline = nextBaseline
                 if workingForm.slack != nil,
                    let savedMention = latestSaved.slack?.ownerMention,

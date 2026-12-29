@@ -40,7 +40,7 @@ struct SlackService: Sendable {
               direct == channel.hasPrefix("D"), event.channelType != "mpim" else { return }
         let destination = history ?? SlackChannel(id: channel, name: nil, isMember: nil, isIm: direct, isMpim: nil)
         var live = identity.verified
-        live.ownerMention = try account.currentMentions(identity)
+        live.ownerMention = try account.currentSettings(identity).ownerMention
         guard let route = SlackRouting(event: event, channel: destination, settings: live) else { return }
         guard try !threads.store.hasSeenSlack(channelId: channel, ts: ts) else { return }
         let sender = try await api.user(user, token: token)
@@ -106,13 +106,13 @@ struct SlackService: Sendable {
         guard !reply.asOwner || request.via == .app else {
             throw UsageError(message: "Owner mentions must be answered as the Slack app, never --as-owner.")
         }
-        let mentions = try account.currentMentions(identity)
-        if request.via == .owner, mentions.replyMode(for: link.channelId) == .notifyOnly,
-           reply.todo == nil, !request.ownerResponded {
+        let live = try account.currentSettings(identity)
+        let behavior = SlackModeResolution(live.modes, via: request.via, channel: link.channelId)
+        if behavior.requiresOwnerResponse, reply.todo == nil, !request.ownerResponded {
             throw UsageError(message: "Notify only: wait for the owner to respond in this dock thread.")
         }
-        if request.via != .app, mentions.stayOutWhenOwnerReplied {
-            guard let owner = mentions.ownerUserId, let ts = request.timestamp else {
+        if behavior.stayOutWhenOwnerReplied {
+            guard let owner = live.ownerMention.ownerUserId, let ts = request.timestamp else {
                 throw UsageError(message: "Cannot verify whether the owner already replied.")
             }
             let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
@@ -123,7 +123,7 @@ struct SlackService: Sendable {
         }
         let sender = reply.asOwner ? try await account.checkUser(identity, api: api) : token
         guard try threads.store.latestSlackRequest(threadId: id).id == request.id,
-              try account.currentMentions(identity) == mentions else {
+              try account.currentSettings(identity) == live else {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }
         try Task.checkCancellation()

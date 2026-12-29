@@ -16,6 +16,8 @@ struct SlackOwnerMentionSection: View {
         form.slack?.ownerMention ?? SlackOwnerMention()
     }
 
+    private var mode: SlackMode { form.slack?.ownerMode ?? .ownerDefault }
+
     private var isLinked: Bool {
         state.isLinked(mention)
     }
@@ -142,7 +144,7 @@ struct SlackOwnerMentionSection: View {
                     .foregroundStyle(state.channelsIsError ? .red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            let rows = state.channelRows(for: mention)
+            let rows = state.channelRows(for: mention, mode: mode)
             if !rows.isEmpty {
                 let isSelectedMode = SlackOwnerMentionEditorState.channelFilterChoice(for: mention.channels) == .selected
                 VStack(alignment: .leading, spacing: 6) {
@@ -210,35 +212,35 @@ struct SlackOwnerMentionSection: View {
 
     @ViewBuilder
     private var behaviorGroup: some View {
-        Picker("When someone asks you", selection: mentionBinding(\.replyMode, default: .notifyOnly)) {
+        Picker("When someone asks you", selection: modeBinding(\.replyMode, default: .notifyOnly)) {
             Text("Notify me only").tag(SlackOwnerReplyMode.notifyOnly)
             Text("Answer and notify me").tag(SlackOwnerReplyMode.answerAndNotify)
         }
 
-        Picker("Before answering", selection: mentionBinding(\.lookup, default: .lookUp)) {
+        Picker("Before answering", selection: modeBinding(\.lookup, default: .lookUp)) {
             Text("Use what Dori already knows").tag(SlackLookupDepth.knownContext)
             Text("Look it up first").tag(SlackLookupDepth.lookUp)
         }
 
-        Picker("Before passing to you", selection: mentionBinding(\.handoff, default: .firstAnalysis)) {
+        Picker("Before passing to you", selection: modeBinding(\.handoff, default: .firstAnalysis)) {
             Text("Pass as is").tag(SlackHandoff.passAsIs)
             Text("Add a first analysis").tag(SlackHandoff.firstAnalysis)
             Text("Prepare a first draft").tag(SlackHandoff.firstDraft)
         }
-        if mention.handoff == .firstDraft {
+        if mode.handoff == .firstDraft {
             Toggle(
                 "Start drafts only after my OK",
-                isOn: mentionBinding(\.draftNeedsOwnerOK, default: true)
+                isOn: modeBinding(\.draftNeedsOwnerOK, default: true)
             )
         }
 
         Toggle(
             "Stay out of threads I already answered",
-            isOn: mentionBinding(\.stayOutWhenOwnerReplied, default: true)
+            isOn: modeBinding(\.stayOutWhenOwnerReplied, default: true)
         )
         Toggle(
             "Answer once when the app and I are both mentioned",
-            isOn: mentionBinding(\.answerOnceWhenBothMentioned, default: true)
+            isOn: modeBinding(\.answerOnceWhenBothMentioned, default: true)
         )
     }
 
@@ -248,7 +250,7 @@ struct SlackOwnerMentionSection: View {
             HStack {
                 Text("My rules")
                 Spacer()
-                Text("\(mention.rules.count)/\(SlackOwnerMentionEditorState.maxRulesLength)")
+                Text("\(mode.does.count)/\(SlackOwnerMentionEditorState.maxRulesLength)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -295,7 +297,7 @@ struct SlackOwnerMentionSection: View {
 
     private func channelOverrideBinding(for channelId: String) -> Binding<SlackChannelReplyOverride> {
         Binding(
-            get: { state.channelReplyOverride(for: channelId, in: mention) },
+            get: { state.channelReplyOverride(for: channelId, in: mode) },
             set: { state.setChannelReplyOverride($0, channelId: channelId, into: &form) }
         )
     }
@@ -309,9 +311,13 @@ struct SlackOwnerMentionSection: View {
 
     private var rulesBinding: Binding<String> {
         Binding(
-            get: { mention.rules },
-            set: { form.slack?.ownerMention.rules = SlackOwnerMentionEditorState.clampRules($0) }
+            get: { mode.does },
+            set: { form.slack?.ownerMode.does = SlackOwnerMentionEditorState.clampRules($0) }
         )
+    }
+
+    private func modeBinding<Value>(_ key: WritableKeyPath<SlackMode, Value?>, default fallback: Value) -> Binding<Value> {
+        Binding(get: { mode[keyPath: key] ?? fallback }, set: { form.slack?.ownerMode[keyPath: key] = $0 })
     }
 
     private func mentionBinding<Value>(

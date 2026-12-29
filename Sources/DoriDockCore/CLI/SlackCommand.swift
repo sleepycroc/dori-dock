@@ -8,6 +8,7 @@ struct SlackCommand {
         case token(SlackCredentialStore.Kind, remove: Bool)
         case policy(String?)
         case mention(String?, [String: String])
+        case mode(String?, SlackModeCommand)
         case manifest, status, listen
     }
 
@@ -18,16 +19,23 @@ struct SlackCommand {
         let usage = UsageError(message: "Invalid Slack arguments. See dori-dock --help.")
         guard let name = arguments.first else { throw usage }
         var options: [String: String] = [:]
+        var words: [String] = []
         var iterator = arguments.dropFirst().makeIterator()
         while let key = iterator.next() {
+            if name == "mode", !key.hasPrefix("-") {
+                words.append(key)
+                continue
+            }
             guard options[key] == nil else { throw usage }
             switch key {
             case "--remove", "--as-owner", "--clear-rules": options[key] = ""
             case "--dori", "--kind", "--thread", "--channel", "--limit", "--text", "--todo",
                  "--enabled", "--channels", "--channel-reply", "--groups", "--reply", "--lookup",
-                 "--handoff", "--draft-needs-ok", "--stay-out", "--answer-once", "--rules":
+                 "--handoff", "--draft-needs-ok", "--stay-out", "--answer-once", "--rules",
+                 "--name", "--situation", "--when", "--does", "--from-template", "--mode-id", "--draft",
+                 "--out", "--file":
                 guard let value = iterator.next(), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !value.hasPrefix("--") || ["--text", "--todo", "--rules"].contains(key) else { throw usage }
+                      !value.hasPrefix("--") || ["--text", "--todo", "--rules", "--when", "--does"].contains(key) else { throw usage }
                 options[key] = value
             default: throw usage
             }
@@ -54,6 +62,10 @@ struct SlackCommand {
         case "status": action = .status
         case "manifest": action = .manifest
         case "policy": action = .policy(take("--thread"))
+        case "mode":
+            let thread = take("--thread")
+            action = try .mode(thread, SlackModeCommand(words, flags: options))
+            return
         case "mention":
             let thread = take("--thread")
             action = .mention(thread, options)
@@ -86,15 +98,13 @@ struct SlackCommand {
                 try credentials.save(kind: kind, token: token)
             }
         case .manifest: return try settings.manifest()
+        case .mode(let thread, let command):
+            do { return try await command.run(account: account(), api: api, thread: thread) }
+            catch let error as SettingsValidationError { throw UsageError(message: error.description) }
         case .mention(let thread, let flags):
-            if flags.isEmpty { return try settings.ownerMention.output() }
-            let denied = UsageError(message: "Changes require --thread of an existing non-Slack owner conversation.")
-            guard let thread else { throw denied }
+            if flags.isEmpty { return try modeJSON(MentionOutput(settings: settings)) }
             let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
-            let target: DockThread
-            do { target = try threads.requireThread(thread) }
-            catch ThreadServiceError.invalidThread, ThreadStoreError.missingThread { throw denied }
-            guard try threads.store.slackThread(threadId: target.id) == nil else { throw denied }
+            _ = try OwnerConversation(thread, in: threads)
             return try await account().editMentions(flags, api: api)
         case .policy(let thread):
             guard let thread else { return settings.policy }

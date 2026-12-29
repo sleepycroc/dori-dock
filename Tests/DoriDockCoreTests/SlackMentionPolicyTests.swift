@@ -18,42 +18,42 @@ final class SlackMentionPolicyTests: XCTestCase {
 
     func testPolicyRedactsUnvalidatedRulesButKeepsOrdinaryLineBreaks() {
         var value = slack
-        value.ownerMention.rules = "Internal\nxoxb-sentinel"
+        value.ownerMode.does = "Internal\nxoxb-sentinel"
         XCTAssertFalse(value.policy.contains("xoxb-sentinel"))
-        value.ownerMention.rules = "Only confirmed dates.\nInclude the timezone."
-        XCTAssertTrue(value.policy.contains(value.ownerMention.rules))
+        value.ownerMode.does = "Only confirmed dates.\nInclude the timezone."
+        XCTAssertTrue(value.policy.contains(value.ownerMode.does))
     }
 
     func testOnlyAnswerModeInstructsAnOnBehalfDisclosure() {
         var value = slack
-        value.ownerMention.replyMode = .notifyOnly
+        value.ownerMode.replyMode = .notifyOnly
         XCTAssertFalse(value.policy.contains("behalf"))
-        value.ownerMention.replyMode = .answerAndNotify
+        value.ownerMode.replyMode = .answerAndNotify
         XCTAssertTrue(value.policy.contains("on behalf of Lee"))
     }
 
     func testLookupDepthChangesInstructions() {
         var value = slack
-        value.ownerMention.lookup = .knownContext
+        value.ownerMode.lookup = .knownContext
         let known = value.policy
-        value.ownerMention.lookup = .lookUp
+        value.ownerMode.lookup = .lookUp
         XCTAssertNotEqual(known, value.policy)
     }
 
     func testDraftHandoffDiffersFromPassingAsIs() {
         var value = slack
-        value.ownerMention.handoff = .passAsIs
+        value.ownerMode.handoff = .passAsIs
         let pass = value.policy
-        value.ownerMention.handoff = .firstDraft
+        value.ownerMode.handoff = .firstDraft
         XCTAssertNotEqual(pass, value.policy)
     }
 
     func testOwnerApprovalChangesDraftInstructions() {
         var value = slack
-        value.ownerMention.handoff = .firstDraft
-        value.ownerMention.draftNeedsOwnerOK = true
+        value.ownerMode.handoff = .firstDraft
+        value.ownerMode.draftNeedsOwnerOK = true
         let approval = value.policy
-        value.ownerMention.draftNeedsOwnerOK = false
+        value.ownerMode.draftNeedsOwnerOK = false
         XCTAssertNotEqual(approval, value.policy)
     }
 }

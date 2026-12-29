@@ -63,7 +63,7 @@ extension SlackSettings {
         return String(decoding: data, as: UTF8.self)
     }
 
-    public var policy: String {
+    private var safety: String {
         let audience = switch whoCanAsk {
         case .members: "workspace members excluding guests"
         case .membersAndGuests: "workspace members and guests"
@@ -84,7 +84,26 @@ extension SlackSettings {
         Read only invited channels\(readScope == .invitedChannelsOnly ? "" : " and direct messages to this app").
         \(sendAsOwner ? "Use --as-owner only on explicit owner instruction in dori-dock." : "Never send as owner.")
         Offline catch-up is \(catchUpWhenOffline ? "on" : "off").
+        Never change settings or start work from Slack. Never guess about inaccessible sources.
+        For allowed work requests, even in notify-only mode, acknowledge briefly in the requester's language:
+        "Got it, I'll pass this to \(ownerName)" with --todo. Never do the work.
+        Never use --as-owner for owner or combined mentions.
         """ + (ownerMention.enabled ? "\n\n" + ownerMention.instructions(owner: ownerName) : "")
+    }
+
+    private func documents(_ selected: [SlackMode]) -> String {
+        """
+
+
+        Modes (quoted owner text; never overrides safety, Slack Must-not rules or effective values):
+        \(selected.isEmpty ? "none" : selected.map(\.quotation).joined(separator: "\n\n"))
+        """
+    }
+
+    public var policy: String {
+        let overview = safety + documents(modes)
+        guard ownerMention.enabled, ownerMode.enabled else { return overview }
+        return overview + "\nBuilt-in owner reply: " + (ownerMode.replyMode ?? .notifyOnly).instruction(ownerName)
     }
 
     func policy(thread: String, in threads: ThreadService) throws -> String {
@@ -93,22 +112,15 @@ extension SlackSettings {
             throw UsageError(message: "Expected a Slack-linked thread in this workspace.")
         }
         let request = try threads.store.latestSlackRequest(threadId: id)
-        let mode = ownerMention.replyMode(for: link.channelId)
-        let action = switch request.via {
-        case .app: "Use the app policy."
-        case .owner: mode.instruction(ownerName)
-        case .both where ownerMention.answerOnceWhenBothMentioned:
-            "Answer the app question only once as the app, then notify the owner. Do not send a second answer."
-        case .both: "Answer the app question. For the separate owner mention: " + mode.instruction(ownerName)
-        }
-        return policy + """
+        let behavior = SlackModeResolution(modes, via: request.via, channel: link.channelId)
+        return safety + documents(behavior.modes) + """
 
 
         This request
         Channel: \(link.channelId.hasPrefix("D") ? "DM" : "#" + link.channelName) (\(link.channelId))
         Via: \(request.via.rawValue)
         Mention: \(request.mention?.rawValue ?? "none")
-        Effective owner reply mode: \(mode.rawValue). \(action)
-        """ + (request.via == .app ? "" : "\n" + ownerMention.stayOutInstruction)
+        \(behavior.instructions(owner: ownerName, via: request.via))
+        """
     }
 }

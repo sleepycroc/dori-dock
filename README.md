@@ -155,6 +155,30 @@ Use `--channels all`, `--groups none` or `--channel-reply '#dev=default'` to res
 See `dori-dock --help` for lookup, handoff, approval, reply and custom rule options. The command
 cannot link or unlink an account.
 
+### Slack modes
+
+Each profile has its own documents describing when a mode applies and what Dori should do. Existing owner
+mention behavior moves to **Owner mention default**; `slack mention` still edits it. Disable it rather than
+removing it. Modes never expand the receive scope, authorize work, or override safety. Slack app setup and
+permissions are up to you (or an agent using a browser or computer on your behalf); dori-dock grants none.
+
+Ask Dori in any non-Slack dock thread. Review the draft and confirm it in that same conversation:
+
+```sh
+dori-dock slack mode --dori work templates
+dori-dock slack mode --dori work draft --thread REF --from-template notify-only --channels C123
+dori-dock slack mode --dori work confirm --thread REF --draft DRAFT_ID
+dori-dock slack mode --dori work list
+dori-dock slack mode --dori work export MODE_ID --out mode.json
+dori-dock slack mode --dori personal import --thread OTHER_REF --file mode.json
+dori-dock slack mode --dori personal enable NEW_ID --thread OTHER_REF
+```
+
+Use `--mode-id` to edit an existing mode. Each new draft replaces the pending draft in its thread.
+Imports start disabled and require a new owner confirmation in the importing thread before enabling.
+`slack policy --dori ID --thread REF` shows matching modes and conflicts. Dori follows the more cautious
+value and tells you in the dock thread. Refresh the lead instructions for each profile after upgrading.
+
 ## Use
 
 - **Floating panel.** A small pill shows the current Dori, its latest answer, how many jobs are running, and a green mark when one finished. It stays above other windows and does not activate dori-dock.
