@@ -196,7 +196,7 @@ public final class ThreadStore: @unchecked Sendable {
     public func messages(threadId: String) throws -> [DockMessage] {
         try lock.withLock {
             try database.query("""
-                SELECT \(Self.messageColumns) FROM messages WHERE thread_id = ? ORDER BY created_at, rowid
+                SELECT \(Self.messageColumns), requester_thread FROM messages WHERE thread_id = ? ORDER BY created_at, rowid
                 """, [.text(threadId)]) { row in
                 guard let id = row.text(0), let thread = row.text(1),
                       let role = row.text(2).flatMap(MessageRole.init(rawValue:)),
@@ -214,6 +214,7 @@ public final class ThreadStore: @unchecked Sendable {
                 }
                 message.slackVia = row.text(11).flatMap(SlackVia.init(rawValue:))
                 message.slackMention = row.text(12).flatMap(SlackMention.init(rawValue:))
+                message.requesterThread = row.text(13)
                 return message
             }
         }

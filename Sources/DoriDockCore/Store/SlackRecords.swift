@@ -15,6 +15,7 @@ struct SlackRequest {
     var mention: SlackMention?
     var ownerName: String?
     var rules: RuleResolution?
+    var requesterThread: String?
 }
 
 struct SlackRequestContext: Equatable {
@@ -192,7 +193,7 @@ extension ThreadStore {
                 """, key, decode: Self.decodeLink).first
             if let existing {
                 guard existing.teamId == link.teamId else { throw ThreadStoreError.invalidRow }
-            } else {
+            } else if request.requesterThread == nil {
                 let suffix = link.channelId.hasPrefix("D") ? " (DM)" : " in #\(link.channelName)"
                 let title = link.requesterName + (request.ownerName.map { " mentioned \($0)" } ?? "") + suffix
                 let main = request.rules?.placement == .newConversation
@@ -220,8 +221,9 @@ extension ThreadStore {
             message.slackMention = request.mention
             try db.saveSlackMessage(message, status: .working)
             if let rules = request.rules {
-                _ = try db.change("UPDATE messages SET block_rules=? WHERE id=?",
-                                  [.text(try modeJSON(rules)), .text(message.id)])
+                _ = try db.change("UPDATE messages SET block_rules=?, requester_thread=? WHERE id=?",
+                                  [.text(try modeJSON(rules)), .text(existing == nil ? request.requesterThread : nil),
+                                   .text(message.id)])
                 if let conflict = rules.conflict {
                     let notice = DockMessage(id: UUID().uuidString, threadId: message.threadId, role: .dori,
                                              text: conflict, source: .slack, createdAt: message.createdAt)

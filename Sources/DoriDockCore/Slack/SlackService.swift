@@ -55,7 +55,8 @@ struct SlackService: Sendable {
               let ts = event.ts, ts.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
               try !threads.store.hasSlackPost(channel: channel, ts: ts) else { return }
         if let app = identity.verified.appId, event.appId == app || event.botProfile?.appId == app { return }
-        var live = try account.currentSettings(identity)
+        let snapshot = try account.currentPolicy(identity)
+        var live = snapshot.settings
         live.botUserId = identity.bot
         let bot = event.botId != nil || event.botProfile != nil || event.appId != nil || event.subtype == "bot_message"
         guard !bot || live.whoCanAsk == .everyone else { return }
@@ -69,8 +70,10 @@ struct SlackService: Sendable {
               direct == channel.hasPrefix("D"), event.channelType != "mpim", history?.isMpim != true,
               event.type == "message" || event.type == "app_mention" else { return }
         let destination = history ?? SlackChannel(id: channel, name: nil, isMember: nil, isIm: direct, isMpim: nil)
-        let routing = SlackRouting(event: event, channel: destination, settings: live)
-        if routing?.command == nil {
+        let postingThread = threadTs != ts && snapshot.blocks.enabled(.post)
+            ? try threads.store.postingConversation(channel: channel, root: threadTs) : nil
+        let routing = SlackRouting(event: event, channel: destination, settings: live, postReply: postingThread != nil)
+        if postingThread == nil && routing?.command == nil {
             let activity = ThreadStore.SlackActivity(team: identity.team, channel: channel, root: threadTs, ts: ts)
             let watched = try threads.store.noteSlackActivity(activity)
             if routing?.via == .followUp && !watched { return }
@@ -93,35 +96,37 @@ struct SlackService: Sendable {
             guard info.id == channel, info.isMember != false, info.isMpim != true else { return }
             name = info.name ?? channel
         }
-        if route.via == .followUp {
+        if route.via == .followUp && postingThread == nil {
             let query = SlackAPI.History(channel: channel, thread: threadTs)
             guard let owner = live.ownerMention.ownerUserId,
                   try await !ownerReplied(owner, scope: .nonRoot, in: query) else { return }
         }
         let permalink = try await api.permalink(channel: channel, ts: ts, token: token)
-        let link = SlackThread(threadId: UUID().uuidString, teamId: identity.team, channelId: channel,
+        let link = SlackThread(threadId: postingThread ?? UUID().uuidString, teamId: identity.team, channelId: channel,
                                channelName: SlackContent.redacted(name), threadTs: threadTs, requesterId: user,
                                requesterName: SlackContent.redacted(label),
                                permalink: SlackContent.redacted(permalink), createdAt: Date())
         try Task.checkCancellation()
         let (current, blocks) = try account.currentPolicy(identity)
-        guard current.ownerMention == live.ownerMention, current.whoCanAsk == live.whoCanAsk,
+        guard blocks.enabled(.post) == snapshot.blocks.enabled(.post),
+              current.ownerMention == live.ownerMention, current.whoCanAsk == live.whoCanAsk,
               current.capabilities.ownerCommands == live.capabilities.ownerCommands, current.readScope == live.readScope else { return }
         let kind: DockEventKind = switch route.via {
         case .app, .both: .appMention
         case .owner: .ownerMention
-        case .followUp: .followUp
+        case .followUp: postingThread == nil ? .followUp : .postReply
         case .ownerCommand: .ownerCommand
         }
         if kind == .appMention && !blocks.enabled(.app) { return }
         let source = SourceEvent(source: .slack, kind: kind, senderId: user, senderName: link.requesterName,
                                  isOwner: route.command != nil, isBot: bot, container: channel, item: ts,
-                                 url: link.permalink, requester: route.command == nil ? .other(user) : .owner(link.threadId),
+                                 url: link.permalink, requester: route.command == nil && postingThread == nil
+                                    ? .other(user) : .owner(link.threadId),
                                  text: route.text)
         let rules = blocks.resolve(source, via: route.via, settings: current)
         let request = SlackRequest(link: link, ts: ts, text: route.text, via: route.via, mention: route.mention,
                                    ownerName: route.mention == nil ? nil : SlackContent.redacted(live.ownerName),
-                                   rules: rules)
+                                   rules: rules, requesterThread: postingThread)
         let delivered: Bool
         if let command = route.command {
             delivered = try threads.store.recordSlackOwnerCommand(request, command: command) { message, lane, unnamed in

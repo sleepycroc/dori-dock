@@ -158,6 +158,7 @@ enum APIOutput {
     static func message(_ message: DockMessage, copies: Copies) -> [String: Any] {
         return [
             "id": message.id, "role": message.role.rawValue, "text": message.text,
+            "requesterThread": message.requesterThread as Any,
             "source": message.source.rawValue, "createdAt": timestamp(message.createdAt),
             "laneKey": message.laneKey as Any, "evidence": message.evidence,
             "evidenceFiles": copies.evidenceFiles(message.evidence), "segments": copies.segments(of: message),

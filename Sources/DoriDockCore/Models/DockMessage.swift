@@ -30,6 +30,7 @@ public struct DockMessage: Codable, Hashable, Sendable, Identifiable {
     public internal(set) var slackAuthor: SlackAuthor?
     public internal(set) var slackVia: SlackVia?
     public internal(set) var slackMention: SlackMention?
+    public internal(set) var requesterThread: String?
     public var id: String
     public var threadId: String
     public var role: MessageRole
