@@ -10,6 +10,8 @@ final class HostedBlocksHarness: ObservableObject {
     @Published var form: ProfileForm
     @Published var baselineOwnerMention: SlackOwnerMention
     @Published var rulesState = RulesEditorState()
+    @Published var viewsState = ViewsEditorState()
+    @Published var statusesState = StatusesEditorState()
     @Published var savedProfile: DoriProfile?
     let store: BlocksProfileStore?
 
@@ -182,6 +184,17 @@ enum OffscreenSettingsHost {
         descendants(of: view).compactMap { candidate in
             guard let control = candidate as? NSSwitch, !control.isHiddenOrHasHiddenAncestor else { return nil }
             return control
+        }
+    }
+
+    /// SwiftUI draws checkbox labels itself, so tests address checkboxes by order instead of title.
+    static func checkboxes(in view: NSView) -> [NSButton] {
+        descendants(of: view).compactMap { candidate in
+            guard let button = candidate as? NSButton, !(button is NSPopUpButton), !(button is NSSwitch),
+                  !button.isHiddenOrHasHiddenAncestor,
+                  button.superview.map({ String(describing: type(of: $0)).contains("Checkbox") }) == true
+            else { return nil }
+            return button
         }
     }
 

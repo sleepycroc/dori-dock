@@ -8,6 +8,8 @@ struct ProfileEditor: View {
     @State private var form: ProfileForm
     @State private var baselineOwnerMention: SlackOwnerMention
     @State private var rulesState = RulesEditorState()
+    @State private var viewsState = ViewsEditorState()
+    @State private var statusesState = StatusesEditorState()
     @State private var invalidField: ProfileForm.Field?
     @State private var message = ""
     private let originalProfile: DoriProfile?
@@ -49,6 +51,20 @@ struct ProfileEditor: View {
                     form: $form,
                     baselineOwnerMention: $baselineOwnerMention,
                     state: $rulesState,
+                    savedProfile: liveSavedProfile,
+                    store: blocksStore
+                )
+                ViewsSection(
+                    form: $form,
+                    baselineOwnerMention: $baselineOwnerMention,
+                    state: $viewsState,
+                    savedProfile: liveSavedProfile,
+                    store: blocksStore
+                )
+                StatusesSection(
+                    form: $form,
+                    baselineOwnerMention: $baselineOwnerMention,
+                    state: $statusesState,
                     savedProfile: liveSavedProfile,
                     store: blocksStore
                 )

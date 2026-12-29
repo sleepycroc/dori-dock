@@ -5,7 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 
-private struct HostedRulesFormView: View {
+struct HostedRulesFormView: View {
     @ObservedObject var harness: HostedBlocksHarness
 
     var body: some View {
@@ -24,7 +24,7 @@ private struct HostedRulesFormView: View {
     }
 }
 
-private struct HostedRuleEditorView: View {
+struct HostedRuleEditorView: View {
     @ObservedObject var harness: HostedBlocksHarness
 
     var body: some View {
@@ -37,6 +37,55 @@ private struct HostedRuleEditorView: View {
                 onCancel: { harness.rulesState.cancelActiveDraft() },
                 onDone: {
                     _ = harness.rulesState.commitActiveDraft(
+                        into: &harness.form,
+                        baselineOwnerMention: &harness.baselineOwnerMention,
+                        store: harness.wrappedStore
+                    )
+                }
+            )
+        }
+    }
+}
+
+struct HostedViewsAndStatusesFormView: View {
+    @ObservedObject var harness: HostedBlocksHarness
+
+    var body: some View {
+        Form {
+            ViewsSection(
+                form: $harness.form,
+                baselineOwnerMention: $harness.baselineOwnerMention,
+                state: $harness.viewsState,
+                savedProfile: harness.savedProfile,
+                store: harness.wrappedStore,
+                presentsModals: false
+            )
+            StatusesSection(
+                form: $harness.form,
+                baselineOwnerMention: $harness.baselineOwnerMention,
+                state: $harness.statusesState,
+                savedProfile: harness.savedProfile,
+                store: harness.wrappedStore
+            )
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct HostedViewEditorView: View {
+    @ObservedObject var harness: HostedBlocksHarness
+
+    var body: some View {
+        if harness.viewsState.activeDraft != nil {
+            ViewEditorSheet(
+                draft: Binding(
+                    get: { harness.viewsState.activeDraft ?? .blank() },
+                    set: { harness.viewsState.activeDraft = $0 }
+                ),
+                customStatuses: (harness.savedProfile?.blocks ?? harness.form.blocks)?.statuses ?? [],
+                onCancel: { harness.viewsState.cancelActiveDraft() },
+                onDone: {
+                    _ = harness.viewsState.commitActiveDraft(
                         into: &harness.form,
                         baselineOwnerMention: &harness.baselineOwnerMention,
                         store: harness.wrappedStore
@@ -188,5 +237,124 @@ struct BlocksSettingsUITests {
             store: harness.wrappedStore
         ))
         #expect(try fixture.work().blocks?.rules.map(\.id) == [cliRule.id])
+    }
+
+    @Test func viewsRenameDeleteAddMoveFilterAndCustomStatusLifecyclePersist() throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+
+        let harness = HostedBlocksHarness(profile: try fixture.work(), store: fixture.blocksStore)
+        let hosted = OffscreenSettingsHost.render(
+            HostedViewsAndStatusesFormView(harness: harness), width: 660, height: 1400
+        )
+        defer { OffscreenSettingsHost.close(hosted) }
+
+        // Initially blocks?.views is nil, showing the five defaults
+        #expect(try fixture.work().blocks?.views == nil)
+        let initialRendered = OffscreenSettingsHost.renderedStrings(in: hosted.view)
+        for def in DockBlocks.defaultViews {
+            #expect(initialRendered.contains(def.name))
+        }
+
+        // Add custom status "Review waiting", rename it to "Needs review"
+        harness.statusesState.newStatusName = "Review waiting"
+        let addedStatus = try #require(harness.statusesState.addStatus(
+            in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, store: harness.wrappedStore
+        ))
+        #expect(addedStatus.name == "Review waiting")
+        OffscreenSettingsHost.settleLayout(hosted.view, window: hosted.window)
+        #expect(OffscreenSettingsHost.renderedStrings(in: hosted.view).contains("Review waiting"))
+
+        harness.statusesState.beginRenaming(addedStatus)
+        harness.statusesState.renameInput = "Needs review"
+        #expect(harness.statusesState.commitRename(
+            id: addedStatus.id,
+            in: &harness.form,
+            baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        #expect(try fixture.work().blocks?.statuses.map(\.name) == ["Needs review"])
+
+        // First view edit (deleting a default view "waiting") persists the remaining full list so deleted defaults stay deleted
+        #expect(harness.viewsState.deleteView(
+            id: "waiting",
+            in: &harness.form,
+            baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        let persistedAfterFirstDelete = try #require(try fixture.work().blocks?.views)
+        #expect(persistedAfterFirstDelete.map(\.id) == ["main", "slackDori", "working", "done"])
+
+        // Rename "main" -> "Primary"
+        #expect(harness.viewsState.renameView(
+            id: "main",
+            to: "Primary",
+            in: &harness.form,
+            baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        #expect(try fixture.work().blocks?.views?.first?.name == "Primary")
+
+        // Add View with filter (placement, custom status, source, label, last N days) and group-by prefix
+        harness.viewsState.beginAdding()
+        do {
+            let editor = OffscreenSettingsHost.render(HostedViewEditorView(harness: harness), width: 520, height: 820)
+            defer { OffscreenSettingsHost.close(editor) }
+            // 2 placements, 3 built-in statuses, 1 custom status, 3 sources.
+            #expect(OffscreenSettingsHost.checkboxes(in: editor.view).count == 9)
+            harness.viewsState.activeDraft?.statuses = ["working", "custom:" + addedStatus.id]
+            harness.viewsState.activeDraft?.view.name = "Repo reviews"
+            harness.viewsState.activeDraft?.placements = [.main]
+            harness.viewsState.activeDraft?.sources = [.github]
+            harness.viewsState.activeDraft?.labelsText = "repo:"
+            harness.viewsState.activeDraft?.lastDaysText = "14"
+            harness.viewsState.activeDraft?.groupByText = "repo:"
+            #expect(harness.viewsState.commitActiveDraft(
+                into: &harness.form,
+                baselineOwnerMention: &harness.baselineOwnerMention,
+                store: harness.wrappedStore
+            ))
+        }
+        let addedView = try #require(try fixture.work().blocks?.views?.last)
+        #expect(addedView.name == "Repo reviews")
+        #expect(addedView.filter.placements == [.main])
+        #expect(addedView.filter.statuses == ["working", "custom:" + addedStatus.id])
+        #expect(addedView.filter.sources == [.github])
+        #expect(addedView.filter.labels == ["repo:"])
+        #expect(addedView.filter.lastDays == 14)
+        #expect(addedView.groupByLabelPrefix == "repo:")
+
+        // Move "Repo reviews" up twice and down once
+        #expect(harness.viewsState.moveView(
+            id: addedView.id, offset: -1, in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, store: harness.wrappedStore
+        ))
+        #expect(harness.viewsState.moveView(
+            id: addedView.id, offset: -1, in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, store: harness.wrappedStore
+        ))
+        #expect(try fixture.work().blocks?.views?.map(\.id) == ["main", "slackDori", addedView.id, "working", "done"])
+        #expect(harness.viewsState.moveView(
+            id: addedView.id, offset: 1, in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, store: harness.wrappedStore
+        ))
+        #expect(try fixture.work().blocks?.views?.map(\.id) == ["main", "slackDori", "working", addedView.id, "done"])
+
+        // Removing custom status leaves threads using that status visible under their built-in status
+        let now = Date()
+        let thread = DockThread(
+            id: "t1", title: "PR #1", status: .working, createdAt: now, updatedAt: now,
+            placement: .main, source: .github, customStatus: addedStatus.id, labels: ["repo:sleepycroc/dori-dock"]
+        )
+        let workingView = try #require(try fixture.work().blocks?.views?.first { $0.id == "working" })
+        // Before status removal, effectiveStatus is custom:<id>, so it does NOT match builtin "working"-only view
+        #expect(try fixture.work().blocks?.threads(in: workingView, threads: [thread], now: now).first?.threads.isEmpty == true)
+
+        #expect(harness.statusesState.removeStatus(
+            id: addedStatus.id,
+            in: &harness.form,
+            baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        #expect(try fixture.work().blocks?.statuses.isEmpty == true)
+        // After removal, thread falls back to builtin .working and matches "In progress"
+        #expect(try fixture.work().blocks?.threads(in: workingView, threads: [thread], now: now).first?.threads.map(\.id) == ["t1"])
     }
 }
