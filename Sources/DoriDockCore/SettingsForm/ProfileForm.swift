@@ -22,23 +22,37 @@ public struct ProfileForm: Sendable, Equatable {
     public var omoEnvironment: String
     public var slack: SlackSettings?
     public private(set) var baselineModes: [SlackMode]
-    private var locallyActivatedImportedIDs: Set<String> = []
+    /// Imported modes the owner turned on in this form, keyed by mode ID, with the pending activation
+    /// record ID the form showed at that moment (`nil` when the form showed none).
+    private var localImportActivations: [String: String?] = [:]
     public var baselineOwnerMode: SlackMode {
         baselineModes.first(where: \.builtIn) ?? .ownerDefault
     }
 
-    /// Marks an imported mode as explicitly activated by the owner in Settings so saving consumes
-    /// only that mode's pending import-activation record.
-    public mutating func recordLocalImportActivation(id: String) {
-        locallyActivatedImportedIDs.insert(id)
+    /// The pending activation record the form currently shows for a mode, if any.
+    public func pendingActivationID(forMode modeID: String) -> String? {
+        slack?.pendingModes.first(where: { $0.activation && $0.mode.id == modeID })?.id
     }
 
-    private static func mergeMode(saved: SlackMode, local: SlackMode, baseline: SlackMode) -> SlackMode {
-        if local == baseline { return saved }
-        var result = saved
+    /// Records that the owner turned on an imported mode in Settings while the form showed
+    /// `seenRecordID`. Saving consumes only that exact record; if disk holds a different or newer
+    /// record (or none where one was seen), the activation is stale and the saved state wins.
+    public mutating func recordLocalImportActivation(modeID: String, seenRecordID: String?) {
+        localImportActivations[modeID] = .some(seenRecordID)
+    }
+
+    /// Applies only the editable fields that differ between `edited` and `editorBaseline` onto `target`.
+    /// Unchanged fields never write.
+    public static func applyEditableFieldDiffs(
+        from edited: SlackMode,
+        against editorBaseline: SlackMode,
+        onto target: SlackMode
+    ) -> SlackMode {
+        if edited == editorBaseline { return target }
+        var result = target
         func apply<Value: Equatable>(_ keyPath: WritableKeyPath<SlackMode, Value>) {
-            if local[keyPath: keyPath] != baseline[keyPath: keyPath] {
-                result[keyPath: keyPath] = local[keyPath: keyPath]
+            if edited[keyPath: keyPath] != editorBaseline[keyPath: keyPath] {
+                result[keyPath: keyPath] = edited[keyPath: keyPath]
             }
         }
         apply(\.name)
@@ -46,10 +60,9 @@ public struct ProfileForm: Sendable, Equatable {
         apply(\.when)
         apply(\.does)
         apply(\.enabled)
-        apply(\.imported)
         apply(\.channels)
-        apply(\.replyMode)
         apply(\.channelReplyModes)
+        apply(\.replyMode)
         apply(\.lookup)
         apply(\.handoff)
         apply(\.draftNeedsOwnerOK)
@@ -63,17 +76,49 @@ public struct ProfileForm: Sendable, Equatable {
         return result
     }
 
+    private static func mergeMode(saved: SlackMode, local: SlackMode, baseline: SlackMode) -> SlackMode {
+        var result = applyEditableFieldDiffs(from: local, against: baseline, onto: saved)
+        if !result.builtIn && local.imported != baseline.imported {
+            result.imported = local.imported
+        }
+        return result
+    }
+
     public mutating func reconcileModes(with latest: SlackSettings) {
         guard var current = slack else { return }
         let baselineByID = Dictionary(uniqueKeysWithValues: baselineModes.map { ($0.id, $0) })
         let currentByID = Dictionary(uniqueKeysWithValues: current.modes.map { ($0.id, $0) })
+        let latestActivationIDByMode: [String: String] = Dictionary(
+            latest.pendingModes.compactMap { $0.activation ? ($0.mode.id, $0.id) : nil },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var consumedActivationRecordIDs = Set<String>()
+        var staleActivationModeIDs = Set<String>()
+        for (modeID, seenRecordID) in localImportActivations {
+            let latestRecordID = latestActivationIDByMode[modeID]
+            if let seenRecordID {
+                if latestRecordID == seenRecordID {
+                    consumedActivationRecordIDs.insert(seenRecordID)
+                } else {
+                    staleActivationModeIDs.insert(modeID)
+                }
+            } else if latestRecordID != nil {
+                staleActivationModeIDs.insert(modeID)
+            }
+        }
 
         var merged: [SlackMode] = []
         var included = Set<String>()
         for savedMode in latest.modes {
             if let localMode = currentByID[savedMode.id] {
                 if let baseMode = baselineByID[savedMode.id] {
-                    merged.append(Self.mergeMode(saved: savedMode, local: localMode, baseline: baseMode))
+                    var mergedMode = Self.mergeMode(saved: savedMode, local: localMode, baseline: baseMode)
+                    if staleActivationModeIDs.contains(savedMode.id) {
+                        mergedMode.enabled = savedMode.enabled
+                        mergedMode.imported = savedMode.imported
+                    }
+                    merged.append(mergedMode)
                 } else {
                     merged.append(localMode)
                 }
@@ -105,7 +150,7 @@ public struct ProfileForm: Sendable, Equatable {
         current.modes = merged
         current.pendingModes = latest.pendingModes.filter { pending in
             if pending.activation,
-               locallyActivatedImportedIDs.contains(pending.mode.id),
+               consumedActivationRecordIDs.contains(pending.id),
                let active = mergedByID[pending.mode.id],
                active.enabled,
                !active.imported {
@@ -113,9 +158,11 @@ public struct ProfileForm: Sendable, Equatable {
             }
             return true
         }
-        locallyActivatedImportedIDs.subtract(
-            merged.filter { !$0.enabled || $0.imported }.map(\.id)
-        )
+        // Keep consumed entries: a refresh only updates the form, so the record is still on disk until Save.
+        localImportActivations = localImportActivations.filter { modeID, _ in
+            !staleActivationModeIDs.contains(modeID)
+                && mergedByID[modeID].map { $0.enabled && !$0.imported } == true
+        }
         baselineModes = latest.modes
         slack = current
     }

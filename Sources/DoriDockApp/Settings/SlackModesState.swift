@@ -49,7 +49,10 @@ struct SlackModesPanelIO {
 
 struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
     let isNew: Bool
-    let originalMode: SlackMode
+    /// The mode as it was when the editor opened; Done applies only fields changed against it.
+    let editorBaseline: SlackMode
+    /// The pending activation record the form showed when the editor opened.
+    let seenActivationID: String?
     private let initialChannelsText: String
     private let initialChannelOverridesText: String
     var mode: SlackMode
@@ -59,11 +62,12 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
 
     var id: String { mode.id }
 
-    init(mode: SlackMode, isNew: Bool) {
+    init(mode: SlackMode, isNew: Bool, seenActivationID: String? = nil) {
         let formattedChannels = mode.channels.joined(separator: ", ")
         let formattedOverrides = Self.formatChannelOverrides(mode.channelReplyModes)
         self.isNew = isNew
-        self.originalMode = mode
+        self.editorBaseline = mode
+        self.seenActivationID = seenActivationID
         self.initialChannelsText = formattedChannels
         self.initialChannelOverridesText = formattedOverrides
         self.mode = mode
@@ -177,9 +181,7 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
 
     mutating func validatedMode() throws -> SlackMode {
         var candidate = mode
-        if !isNew && candidate.name == originalMode.name {
-            // Preserve the untouched name byte-for-byte.
-        } else {
+        if isNew || candidate.name != editorBaseline.name {
             candidate.name = candidate.name
                 .replacingOccurrences(of: "\r", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
@@ -205,6 +207,7 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
 
 struct SlackModesEditorState: Equatable, Sendable {
     static let importedConfirmationNote = "Imported mode stays off until you review it and turn it on."
+    static let removedModeBannerMessage = "This mode was removed. Your changes were not saved."
 
     var activeDraft: SlackModeEditorDraft?
     var pendingDeleteMode: SlackMode?
@@ -233,21 +236,26 @@ struct SlackModesEditorState: Equatable, Sendable {
         bannerIsError = false
     }
 
-    /// Toggles a mode on or off in Settings. Turning on an imported mode in Settings is the owner's
-    /// confirmation, clearing `imported` so it becomes an active confirmed mode.
+    /// Toggles a mode on or off in Settings as a single-field mutation onto the current mode.
+    /// Turning on a disabled imported mode in Settings is the owner's confirmation, clearing `imported`
+    /// and recording the exact seen activation record ID.
     mutating func setModeEnabled(_ enabled: Bool, id: String, in form: inout ProfileForm) {
         guard let index = form.slack?.modes.firstIndex(where: { $0.id == id }) else { return }
         let wasDisabledImport = form.slack?.modes[index].imported == true && form.slack?.modes[index].enabled == false
         form.slack?.modes[index].enabled = enabled
         if enabled && wasDisabledImport {
             form.slack?.modes[index].imported = false
-            form.recordLocalImportActivation(id: id)
+            form.recordLocalImportActivation(modeID: id, seenRecordID: form.pendingActivationID(forMode: id))
         }
         clearBanner()
     }
 
-    mutating func beginEditing(_ mode: SlackMode) {
-        activeDraft = SlackModeEditorDraft(mode: mode, isNew: false)
+    mutating func beginEditing(_ mode: SlackMode, in form: ProfileForm) {
+        activeDraft = SlackModeEditorDraft(
+            mode: mode,
+            isNew: false,
+            seenActivationID: form.pendingActivationID(forMode: mode.id)
+        )
         clearBanner()
     }
 
@@ -279,24 +287,54 @@ struct SlackModesEditorState: Equatable, Sendable {
     mutating func commitActiveDraft(into form: inout ProfileForm) -> Bool {
         guard var draft = activeDraft else { return false }
         do {
-            var validated = try draft.validatedMode()
-            if let existing = form.slack?.modes,
-               existing.contains(where: { $0.id == validated.id && (draft.isNew || $0.builtIn != validated.builtIn) }) {
-                throw SettingsValidationError.invalidSlackMode
-            }
-            let activatedDisabledImport = validated.imported
-                && validated.enabled
-                && !draft.originalMode.enabled
-            if activatedDisabledImport {
-                validated.imported = false
-                form.recordLocalImportActivation(id: validated.id)
-            }
-            if validated.builtIn {
-                form.slack?.ownerMode = validated
-            } else if let index = form.slack?.modes.firstIndex(where: { $0.id == validated.id }) {
-                form.slack?.modes[index] = validated
-            } else {
+            let validated = try draft.validatedMode()
+            if draft.isNew {
+                if let existing = form.slack?.modes,
+                   existing.contains(where: { $0.id == validated.id }) {
+                    throw SettingsValidationError.invalidSlackMode
+                }
                 form.slack?.modes.append(validated)
+                activeDraft = nil
+                clearBanner()
+                return true
+            }
+
+            if validated.builtIn {
+                guard let current = form.slack?.ownerMode else { return false }
+                let updated = ProfileForm.applyEditableFieldDiffs(
+                    from: validated,
+                    against: draft.editorBaseline,
+                    onto: current
+                )
+                try updated.validate()
+                form.slack?.ownerMode = updated
+                activeDraft = nil
+                clearBanner()
+                return true
+            }
+
+            guard let index = form.slack?.modes.firstIndex(where: { $0.id == draft.editorBaseline.id && !$0.builtIn }),
+                  let current = form.slack?.modes[index] else {
+                activeDraft = nil
+                bannerMessage = Self.removedModeBannerMessage
+                bannerIsError = true
+                return false
+            }
+
+            let toggledEnabledOn = validated.enabled != draft.editorBaseline.enabled && validated.enabled
+            let wasDisabledImport = current.imported && !current.enabled
+            var updated = ProfileForm.applyEditableFieldDiffs(
+                from: validated,
+                against: draft.editorBaseline,
+                onto: current
+            )
+            if toggledEnabledOn && wasDisabledImport {
+                updated.imported = false
+            }
+            try updated.validate()
+            form.slack?.modes[index] = updated
+            if toggledEnabledOn && wasDisabledImport {
+                form.recordLocalImportActivation(modeID: updated.id, seenRecordID: draft.seenActivationID)
             }
             activeDraft = nil
             clearBanner()

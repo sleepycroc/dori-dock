@@ -128,7 +128,7 @@ struct SlackModesSection: View {
                 )
                 Spacer(minLength: 8)
                 Button {
-                    state.beginEditing(mode)
+                    state.beginEditing(mode, in: form)
                 } label: {
                     Label("Edit…", systemImage: "pencil")
                         .font(.caption.weight(.medium))
