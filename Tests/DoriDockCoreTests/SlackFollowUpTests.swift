@@ -141,14 +141,22 @@ extension SlackServiceTests {
         XCTAssertTrue(log.suffix(2).allSatisfy { $0.hasSuffix(#" slack "More?" from=U1 channel=C1"#) })
     }
 
-    func testCatchUpRoutesAndRedactsThreadReplyAfterEarlierOwnerMessage() async throws {
+    func testOwnerReplyBeforeFirstAppResponseStopsFollowUps() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let (app, id) = try await answeredThread()
         await transport.setReplies([#"{"type":"message","user":"U3","ts":"10.5","thread_ts":"10.1","text":"Looking"}"#])
-        await transport.setMissed(#"{"type":"message","user":"U1","ts":"12.0","thread_ts":"10.1","text":"xoxb-fake"}"#)
-        try await app.catchUp()
-        let message = try XCTUnwrap(app.threads.store.messages(threadId: id).last)
-        XCTAssertEqual(message.slackVia, .followUp)
-        XCTAssertEqual(message.text, "[redacted]")
+        try await app.ingest(question("When?", ts: "12.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready"])
+    }
+
+    func testOwnerAuthoredRootDoesNotBlockFollowUps() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        await transport.setRootUser("U3")
+        let app = try await linkedService()
+        try await app.ingest(question("<@U0> status?", ts: "10.7"))
+        let id = try XCTUnwrap(app.threads.store.threads().first?.id)
+        try await app.reply(.init(thread: id, text: "Ready", todo: nil, asOwner: false))
+        try await app.ingest(question("When?", ts: "12.0"))
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).last?.slackVia, .followUp)
     }
 }

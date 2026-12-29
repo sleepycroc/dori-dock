@@ -90,7 +90,8 @@ Register both in Settings, install hooks for each, and paste each profile's inst
 
 Attach a separate Slack app to each profile. Mentions in invited channels and direct messages to the bot
 create linked dock threads. With the owner linked, untagged channel replies reuse that conversation after
-the app answers, unless the owner has since replied or the thread was idle for more than three days.
+the app answers, unless the owner has replied at any point or the thread was idle for more than three days.
+An owner-authored thread root does not count as a reply.
 These follow-ups default to notify only. A requester arrives as
 `slack`, never `owner`, over the same inbound file or omo delivery. The bridge does not run work. Dori can
 answer in the linked thread and pass a request to the owner as a to-do. Only the owner in dori-dock can

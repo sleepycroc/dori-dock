@@ -6,11 +6,13 @@ actor SlackFixture: SlackTransport {
     private(set) var historyReads = 0
     private var responses: [String: String] = [:]
     private var replies: [String] = []
+    private var rootUser = "U1"
     private var postedReplies: [String: [String]] = [:]
     private var missed: String?
     private var missingScope = false
 
     func setReplies(_ messages: [String]) { replies = messages }
+    func setRootUser(_ user: String) { rootUser = user }
     func setMissed(_ message: String) { missed = message }
     func removeGroupScope() { missingScope = true }
     private var socketURL = "ws://127.0.0.1:0/socket?ticket=unverified"
@@ -69,7 +71,7 @@ actor SlackFixture: SlackTransport {
             body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_member":\#(id != "C9")}}"#
         case "conversations.replies":
             let ts = try XCTUnwrap(value("ts"))
-            let root = #"{"type":"message","user":"U1","ts":"\#(ts)","text":"<@U3> status?"}"#
+            let root = #"{"type":"message","user":"\#(rootUser)","ts":"\#(ts)","thread_ts":"\#(ts)","text":"Status?"}"#
             let messages = [root] + (postedReplies[ts] ?? []) + replies
             body = #"{"ok":true,"messages":[\#(messages.joined(separator: ","))]}"#
         case "conversations.history":

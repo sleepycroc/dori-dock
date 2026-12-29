@@ -29,9 +29,20 @@ struct SlackService: Sendable {
         }
     }
 
-    private func ownerReplied(_ owner: String, after time: Double, in query: SlackAPI.History) async throws -> Bool {
+    private enum OwnerReplyScope {
+        case nonRoot
+        case after(Double)
+    }
+
+    private func ownerReplied(_ owner: String, scope: OwnerReplyScope, in query: SlackAPI.History) async throws -> Bool {
         let messages = try await api.history(query, token: token)
-        return messages.contains { $0.user == owner && ($0.ts.flatMap(Double.init) ?? 0) > time }
+        return messages.contains { message in
+            guard message.user == owner else { return false }
+            switch scope {
+            case .nonRoot: return message.ts != query.thread
+            case .after(let time): return (message.ts.flatMap(Double.init) ?? 0) > time
+            }
+        }
     }
 
     func ingest(_ event: SlackEvent, history: SlackChannel? = nil) async throws {
@@ -64,8 +75,8 @@ struct SlackService: Sendable {
         }
         if route.via == .followUp {
             let query = SlackAPI.History(channel: channel, thread: threadTs)
-            guard let owner = live.ownerMention.ownerUserId, let firstReply,
-                  try await !ownerReplied(owner, after: firstReply, in: query) else { return }
+            guard let owner = live.ownerMention.ownerUserId,
+                  try await !ownerReplied(owner, scope: .nonRoot, in: query) else { return }
         }
         let permalink = try await api.permalink(channel: channel, ts: ts, token: token)
         let link = SlackThread(threadId: UUID().uuidString, teamId: identity.team, channelId: channel,
@@ -131,7 +142,7 @@ struct SlackService: Sendable {
                 throw UsageError(message: "Cannot verify whether the owner already replied.")
             }
             let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
-            if try await ownerReplied(owner, after: ts, in: query) {
+            if try await ownerReplied(owner, scope: .after(ts), in: query) {
                 throw UsageError(message: "The owner already replied in this Slack thread.")
             }
         }
