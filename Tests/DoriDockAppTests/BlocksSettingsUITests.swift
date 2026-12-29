@@ -305,15 +305,20 @@ struct BlocksSettingsUITests {
         let persistedAfterFirstDelete = try #require(try fixture.work().blocks?.views)
         #expect(persistedAfterFirstDelete.map(\.id) == ["main", "slackDori", "working", "done"])
 
-        // Rename "main" -> "Primary"
-        #expect(harness.viewsState.renameView(
-            id: "main",
-            to: "Primary",
-            in: &harness.form,
+        // Rename "main" -> "Primary" through its Edit sheet
+        let main = try #require(try fixture.work().blocks?.views?.first)
+        harness.viewsState.beginEditing(main)
+        harness.viewsState.activeDraft?.view.name = "Primary"
+        #expect(harness.viewsState.commitActiveDraft(
+            into: &harness.form,
             baselineOwnerMention: &harness.baselineOwnerMention,
             store: harness.wrappedStore
         ))
-        #expect(try fixture.work().blocks?.views?.first?.name == "Primary")
+        #expect(try fixture.work().blocks?.views?.first == {
+            var renamed = main
+            renamed.name = "Primary"
+            return renamed
+        }())
 
         // Add View with filter (placement, custom status, source, label, last N days) and group-by prefix
         harness.viewsState.beginAdding()
@@ -430,5 +435,66 @@ struct BlocksSettingsUITests {
         #expect(connection.showsForm)
         #expect(savedLogins == ["sleepycroc", nil])
         #expect(renderedTokenFree(hosted.view))
+    }
+
+    @Test func viewEditSheetKeepsCliFilterChangesSavedWhileItWasOpen() throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+        let thread = try fixture.newThread()
+        func confirmed(_ args: [String]) throws {
+            let line = try fixture.runBlock([args[0], "draft"] + args.dropFirst(), thread: thread)
+            let draftId = try #require(line.dropFirst(6).split(separator: ":").first.map(String.init))
+            try fixture.approve(thread)
+            _ = try fixture.runBlock([args[0], "confirm", "--draft", draftId], thread: thread)
+        }
+        try confirmed(["status", "add", "--name", "Review"])
+        let review = try #require(try fixture.work().blocks?.statuses.first)
+        try confirmed(["view", "add", "--name", "Repo", "--source", "github", "--source", "slack", "--label", "repo:"])
+        let repo = try #require(try fixture.work().blocks?.views?.last)
+        #expect(repo.filter.sources == [.github, .slack])
+
+        let harness = HostedBlocksHarness(profile: try fixture.work(), store: fixture.blocksStore)
+        let hosted = OffscreenSettingsHost.render(
+            HostedViewsAndStatusesFormView(harness: harness), width: 660, height: 1400
+        )
+        defer { OffscreenSettingsHost.close(hosted) }
+        // Six view rows (Move Up, Move Down, Edit, Delete), then Rename and Remove for the one status; Repo is the last view.
+        func clickRepoEdit() throws {
+            let buttons = OffscreenSettingsHost.actionButtons(in: hosted.view)
+            try #require(buttons.count == 6 * 4 + 2)
+            buttons[5 * 4 + 2].performClick(nil)
+        }
+        func pressDone() {
+            OffscreenSettingsHost.settleLayout(editor.view, window: editor.window)
+            harness.viewsState.commitActiveDraft(
+                into: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, store: harness.wrappedStore
+            )
+        }
+        try clickRepoEdit()
+        #expect(harness.viewsState.activeDraft?.id == repo.id)
+        let editor = OffscreenSettingsHost.render(HostedViewEditorView(harness: harness), width: 520, height: 820)
+        defer { OffscreenSettingsHost.close(editor) }
+        harness.viewsState.activeDraft?.view.name = "Renamed"
+
+        try confirmed(["view", "edit", "--view", repo.id, "--source", "dock", "--label", "channel:dev"])
+        pressDone()
+        #expect(harness.viewsState.activeDraft == nil)
+        let renamed = try #require(try fixture.work().blocks?.views?.first { $0.id == repo.id })
+        #expect(renamed.name == "Renamed")
+        #expect(renamed.filter.sources == [.dock])
+        #expect(renamed.filter.labels == ["channel:dev"])
+
+        try harness.reload(from: fixture.store)
+        OffscreenSettingsHost.settleLayout(hosted.view, window: hosted.window)
+        try clickRepoEdit()
+        harness.viewsState.activeDraft?.statuses.insert("custom:" + review.id)
+        OffscreenSettingsHost.settleLayout(editor.view, window: editor.window)
+        #expect(harness.statusesState.removeStatus(
+            id: review.id, in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        pressDone()
+        #expect(harness.viewsState.activeDraft?.errorMessage == ViewEditorDraft.removedStatusMessage)
+        #expect(try fixture.work().blocks?.views?.first { $0.id == repo.id } == renamed)
     }
 }

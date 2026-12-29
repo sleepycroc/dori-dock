@@ -198,6 +198,16 @@ enum OffscreenSettingsHost {
         }
     }
 
+    /// Push and link buttons in layout order; SwiftUI exposes no titles offscreen, so tests index them.
+    static func actionButtons(in view: NSView) -> [NSButton] {
+        let boxes = Set(checkboxes(in: view).map(ObjectIdentifier.init))
+        return descendants(of: view).compactMap { candidate in
+            guard let button = candidate as? NSButton, !(button is NSPopUpButton),
+                  !button.isHiddenOrHasHiddenAncestor, !boxes.contains(ObjectIdentifier(button)) else { return nil }
+            return button
+        }
+    }
+
     static func popupButtons(in view: NSView) -> [NSPopUpButton] {
         descendants(of: view).compactMap { candidate in
             guard let popup = candidate as? NSPopUpButton, !popup.isHiddenOrHasHiddenAncestor else { return nil }

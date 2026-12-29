@@ -107,26 +107,6 @@ struct ViewsEditorState: Equatable, Sendable {
     }
 
     @discardableResult
-    mutating func renameView(
-        id: String,
-        to rawName: String,
-        in form: inout ProfileForm,
-        baselineOwnerMention: inout SlackOwnerMention,
-        store: BlocksProfileStore?
-    ) -> Bool {
-        perform({ blocks, latest in
-            let cleaned = try BlockValidation.cleanTokenFreeField(
-                rawName.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " "),
-                field: "view name"
-            )
-            var views = blocks.effectiveViews
-            guard let index = views.firstIndex(where: { $0.id == id }) else { throw ViewRemoved(latest: latest) }
-            views[index].name = cleaned
-            blocks.views = views
-        }, form: &form, baselineOwnerMention: &baselineOwnerMention, store: store)
-    }
-
-    @discardableResult
     mutating func deleteView(
         id: String,
         in form: inout ProfileForm,
@@ -167,31 +147,25 @@ struct ViewsEditorState: Equatable, Sendable {
         store: BlocksProfileStore?
     ) -> Bool {
         guard var draft = activeDraft else { return false }
+        guard draft.hasChanges else {
+            activeDraft = nil
+            return true
+        }
         do {
-            if draft.isNew {
-                try BlocksProfileStore.write({ profile in
-                    var blocks = profile.blocks ?? DockBlocks()
-                    let validated = try draft.validatedView(customStatuses: blocks.statuses)
-                    var views = blocks.effectiveViews
-                    views.append(validated)
-                    blocks.views = views
-                    profile.blocks = blocks
-                }, form: &form, baselineOwnerMention: &baselineOwnerMention, store: store)
-            } else {
-                let baseline = draft.editorBaseline
-                try BlocksProfileStore.write({ profile in
-                    var blocks = profile.blocks ?? DockBlocks()
-                    let validated = try draft.validatedView(customStatuses: blocks.statuses)
-                    guard validated != baseline else { return }
-                    var views = blocks.effectiveViews
-                    guard let index = views.firstIndex(where: { $0.id == baseline.id }) else {
+            try BlocksProfileStore.write({ profile in
+                var blocks = profile.blocks ?? DockBlocks()
+                var views = blocks.effectiveViews
+                if draft.isNew {
+                    views.append(try draft.applied(to: draft.editorBaseline, customStatuses: blocks.statuses))
+                } else {
+                    guard let index = views.firstIndex(where: { $0.id == draft.editorBaseline.id }) else {
                         throw ViewRemoved(latest: profile)
                     }
-                    views[index] = Self.applyEdits(from: validated, since: baseline, onto: views[index])
-                    blocks.views = views
-                    profile.blocks = blocks
-                }, form: &form, baselineOwnerMention: &baselineOwnerMention, store: store)
-            }
+                    views[index] = try draft.applied(to: views[index], customStatuses: blocks.statuses)
+                }
+                blocks.views = views
+                profile.blocks = blocks
+            }, form: &form, baselineOwnerMention: &baselineOwnerMention, store: store)
             activeDraft = nil
             clearBanner()
             return true
@@ -206,17 +180,5 @@ struct ViewsEditorState: Equatable, Sendable {
             activeDraft = draft
             return false
         }
-    }
-
-    private static func applyEdits(from edited: DockView, since baseline: DockView, onto target: DockView) -> DockView {
-        var result = target
-        if edited.name != baseline.name { result.name = edited.name }
-        if edited.filter.placements != baseline.filter.placements { result.filter.placements = edited.filter.placements }
-        if edited.filter.statuses != baseline.filter.statuses { result.filter.statuses = edited.filter.statuses }
-        if edited.filter.sources != baseline.filter.sources { result.filter.sources = edited.filter.sources }
-        if edited.filter.labels != baseline.filter.labels { result.filter.labels = edited.filter.labels }
-        if edited.filter.lastDays != baseline.filter.lastDays { result.filter.lastDays = edited.filter.lastDays }
-        if edited.groupByLabelPrefix != baseline.groupByLabelPrefix { result.groupByLabelPrefix = edited.groupByLabelPrefix }
-        return result
     }
 }
