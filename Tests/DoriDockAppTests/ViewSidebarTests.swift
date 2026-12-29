@@ -967,4 +967,35 @@ struct ViewSidebarTests {
         #expect(try fixture.store.thread(id: "t-main-working")?.placement == .main)
         #expect(model.lastError != nil)
     }
+
+    @Test func addViewWhoseSelectedStatusWasDeletedNeverSavesAnUnrestrictedFilter() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+        let settingsStore = SettingsStore(paths: fixture.paths, locations: ProfileLocations())
+        let profile = try #require(model.selectedProfile)
+        let harness = HostedSidebarViewsHarness()
+        let hosted = render(HostedSidebarWithViewsHarness(profile: profile, harness: harness).environment(model), height: 860)
+        defer { close(hosted) }
+
+        try #require(sidebarAddViewButton(in: hosted.view)).performClick(nil)
+        harness.viewsState.addDraft?.name = "Review only"
+        harness.viewsState.addDraft?.statuses = ["custom:review"]
+        try settingsStore.update(id: profile.id) { latest in
+            var next = latest
+            next.blocks?.statuses = []
+            return next
+        }
+        model.reloadSettings()
+
+        #expect(harness.viewsState.commitAdd(in: model) == nil)
+        #expect(harness.viewsState.addDraft?.errorMessage
+            == "The selected status was removed. Choose another status or clear the status filter.")
+        #expect(try settingsStore.load().profiles.first?.blocks?.views == nil)
+
+        // A selection that still has a valid status keeps only that restriction.
+        harness.viewsState.addDraft?.statuses = ["custom:review", "waiting"]
+        let created = harness.viewsState.commitAdd(in: model)
+        #expect(created?.filter.statuses == ["waiting"])
+    }
 }

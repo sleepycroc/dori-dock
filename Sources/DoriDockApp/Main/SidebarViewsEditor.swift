@@ -20,6 +20,7 @@ enum SidebarViewValidationError: LocalizedError, Equatable {
     case invalidDays
     case missingView
     case missingStatus
+    case removedStatusFilter
 
     var errorDescription: String? {
         switch self {
@@ -31,6 +32,8 @@ enum SidebarViewValidationError: LocalizedError, Equatable {
             "This view was removed."
         case .missingStatus:
             "This status was removed."
+        case .removedStatusFilter:
+            "The selected status was removed. Choose another status or clear the status filter."
         }
     }
 }
@@ -127,6 +130,10 @@ struct AddViewDraft: Equatable, Sendable {
         let orderedPlacements = ThreadPlacement.allCases.filter { placements.contains($0) }
         let allowedStatusKeys = ThreadStatus.allCases.map(\.rawValue) + customStatuses.map { "custom:" + $0.id }
         let orderedStatuses = allowedStatusKeys.filter { statuses.contains($0) }
+        // An empty status list means any status, so a selection that lost every status must not save as one.
+        guard statuses.isEmpty || !orderedStatuses.isEmpty else {
+            throw SidebarViewValidationError.removedStatusFilter
+        }
         let orderedSources = DockSource.allCases.filter { sources.contains($0) }
         let parsedLabels = try Self.parseLabels(labelsText)
 
