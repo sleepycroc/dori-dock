@@ -70,14 +70,10 @@ public struct GitHubSource: Sendable {
                 let page = try await api.pulls(owner: parts[0], repo: parts[1], etag: cursor.etag)
                 try Task.checkCancellation()
                 guard try profile() == current, try credentials.load() == token else { return }
-                switch page {
-                case .notModified: continue
-                case .items(let pulls, let etag):
-                    try watch.apply(pulls, etag: etag, cursor: cursor, now: now, service: service, handle: handle)
-                case .partial(let pulls, let skipped):
-                    // Retry without a validator so a 304 cannot hide skipped items.
-                    try watch.apply(pulls, etag: nil, cursor: cursor, now: now, service: service, handle: handle)
-                    throw GitHubError.malformedPulls(skipped)
+                try await watch.apply(page, cursor: cursor, now: now, service: service, handle: handle) { number in
+                    try await api.pull(owner: parts[0], repo: parts[1], number: number)
+                } isCurrent: {
+                    try profile() == current && credentials.load() == token
                 }
             } catch is CancellationError {
                 throw CancellationError()
@@ -107,23 +103,35 @@ struct GitHubChange {
 
 private struct PullState: Codable {
     let state, headSha: String
-    let merged: Bool
-    let reviewers: Set<String>
+    var merged, draft: Bool?
+    var reviewers: Set<String>?
 
-    init(_ pull: GitHubPull) {
+    init(_ pull: GitHubPull, resolvedMerge: Bool?) {
         state = pull.state
         headSha = pull.head.sha
-        merged = pull.mergedAt != nil
-        reviewers = Set(pull.requestedReviewers.map(\.login))
+        merged = pull.merged ?? resolvedMerge
+        draft = pull.draft
+        reviewers = pull.requestedReviewers.map { Set($0.map(\.login)) }
+    }
+
+    mutating func retainMissingFields(from old: Self?) {
+        merged = merged ?? old?.merged
+        draft = draft ?? old?.draft
+        reviewers = reviewers ?? old?.reviewers
     }
 
     func changes(from old: Self?) -> [DockEventKind] {
         var result: [DockEventKind] = []
         if state == "open", old?.state != "open" { result.append(.prOpened) }
         if let old, headSha != old.headSha { result.append(.prUpdated) }
-        if !reviewers.isSubset(of: old?.reviewers ?? []) { result.append(.prReviewRequested) }
-        if merged, old?.merged != true { result.append(.prMerged) }
-        else if !merged, state == "closed", old?.state != "closed" { result.append(.prClosed) }
+        // A new pull can arrive with requests. On an existing pull, require a known baseline.
+        if let reviewers, let prior = old == nil ? [] : old?.reviewers, !reviewers.isSubset(of: prior) {
+            result.append(.prReviewRequested)
+        }
+        if state == "closed" {
+            if merged == true, old?.state == "open" || old?.merged != true { result.append(.prMerged) }
+            else if merged == false, old?.state != "closed" { result.append(.prClosed) }
+        }
         return result
     }
 }
@@ -151,13 +159,23 @@ private struct GitHubWatch {
         return (raw, first || etag == "" ? nil : etag, first, first ? nil : last?.startedAt)
     }
 
-    func apply(_ pulls: [GitHubPull], etag: String?, cursor: Snapshot, now: Date,
-               service: ThreadService, handle: GitHubSource.Handler) throws {
-        for pull in pulls {
-            try Task.checkCancellation()
+    func apply(_ page: GitHubPullPage, cursor: Snapshot, now: Date, service: ThreadService,
+               handle: GitHubSource.Handler, detail: (Int) async throws -> GitHubPull,
+               isCurrent: () throws -> Bool) async throws {
+        let pulls: [GitHubPull], etag: String?
+        var failure: GitHubError?
+        switch page {
+        case .notModified: return
+        case .items(let items, let tag): (pulls, etag) = (items, tag)
+        case .partial(let items, let skipped):
+            (pulls, etag) = (items, nil)
+            failure = .malformedPulls(skipped)
+        }
+
+        enum Outcome { case finished, needsDetail }
+        func record(_ pull: GitHubPull, resolvedMerge: Bool? = nil) throws -> Outcome {
             let key = "\(repo)#\(pull.number)"
-            let state = PullState(pull)
-            let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+            var outcome = Outcome.finished
             try service.store.transaction { db in
                 // Another process may have committed a newer page during the HTTP request.
                 guard try db.githubCursor("watch:" + repo) == cursor.generation else { return false }
@@ -169,6 +187,11 @@ private struct GitHubWatch {
                 let old = try raw.map { try JSONDecoder().decode(PullState.self, from: Data($0.utf8)) }
                 var changed = false
                 let previous = cursor.first ? nil : old
+                var state = PullState(pull, resolvedMerge: resolvedMerge)
+                if previous?.state == "open", state.state == "closed", state.merged == nil {
+                    outcome = .needsDetail
+                    return false
+                }
                 for kind in state.changes(from: previous) {
                     // First sight in the updated window is not necessarily a new opening.
                     let eligible = previous == nil || kind == .prOpened
@@ -185,6 +208,8 @@ private struct GitHubWatch {
                         changed = true
                     }
                 }
+                state.retainMissingFields(from: previous)
+                let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
                 if let thread {
                     _ = try db.change("""
                         INSERT INTO source_links(source,key,thread_id,state) VALUES ('github',?,?,?)
@@ -199,15 +224,37 @@ private struct GitHubWatch {
                 }
                 return changed
             }
+            return outcome
+        }
+
+        for pull in pulls {
+            try Task.checkCancellation()
+            guard try record(pull) == .needsDetail else { continue }
+            // Release the write lock for HTTP, then recheck the generation and prior state.
+            let merged: Bool
+            do {
+                let full = try await detail(pull.number)
+                guard full.state == "closed", let value = full.merged else { throw GitHubError.decoding }
+                merged = value
+            } catch let error as GitHubError {
+                guard try isCurrent() else { return }
+                failure = failure ?? error
+                continue
+            }
+            try Task.checkCancellation()
+            guard try isCurrent() else { return }
+            _ = try record(pull, resolvedMerge: merged)
         }
         try service.store.transaction { db in
             guard try db.githubCursor("watch:" + repo) == cursor.generation else { return false }
             let next = Cursor(rules: Set(rules.map(\.id)), generation: UUID().uuidString,
                               startedAt: cursor.startedAt ?? now)
             try db.setGitHubCursor("watch:" + repo, String(decoding: try JSONEncoder().encode(next), as: UTF8.self))
-            try db.setGitHubCursor("etag:" + repo, etag ?? "")
+            // A conditional 304 must not hide an unresolved close or skipped item.
+            try db.setGitHubCursor("etag:" + repo, failure == nil ? etag ?? "" : "")
             return false
         }
+        if let failure { throw failure }
     }
 }
 

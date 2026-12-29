@@ -46,12 +46,13 @@ struct GitHubPull: Decodable, Sendable {
     let number: Int
     let title, htmlUrl, state: String
     let mergedAt: String?
-    let draft: Bool
+    let merged: Bool?
+    let draft: Bool?
     let user: Actor?
     let head: Head
     let updatedAt, createdAt: String
     let creationDate: Date
-    let requestedReviewers: [Actor]
+    let requestedReviewers: [Actor]?
 
     private enum CodingKeys: CodingKey {
         case number, title, htmlUrl, state, mergedAt, draft, user, head, updatedAt, createdAt, requestedReviewers
@@ -64,10 +65,12 @@ struct GitHubPull: Decodable, Sendable {
         htmlUrl = try fields.decode(String.self, forKey: .htmlUrl)
         state = try fields.decode(String.self, forKey: .state)
         mergedAt = try fields.decodeIfPresent(String.self, forKey: .mergedAt)
-        draft = try fields.decodeIfPresent(Bool.self, forKey: .draft) ?? false
+        // An explicit null means unmerged; an absent key tells us nothing.
+        merged = fields.contains(.mergedAt) ? mergedAt != nil : nil
+        draft = try fields.decodeIfPresent(Bool.self, forKey: .draft)
         user = try fields.decodeIfPresent(Actor.self, forKey: .user)
         head = try fields.decode(Head.self, forKey: .head)
-        requestedReviewers = try fields.decodeIfPresent([Actor].self, forKey: .requestedReviewers) ?? []
+        requestedReviewers = try fields.decodeIfPresent([Actor].self, forKey: .requestedReviewers)
         updatedAt = try fields.decode(String.self, forKey: .updatedAt)
         createdAt = try fields.decode(String.self, forKey: .createdAt)
         creationDate = try Self.timestamp(createdAt)
@@ -119,11 +122,23 @@ struct GitHubAPI: Sendable, CustomStringConvertible {
         return user
     }
 
-    func pulls(owner: String, repo: String, etag: String? = nil) async throws -> GitHubPullPage {
+    private func pullsPath(owner: String, repo: String) throws -> String {
         guard [owner, repo].allSatisfy({
             $0 != "." && $0 != ".." && $0.wholeMatch(of: /[A-Za-z0-9_.-]+/) != nil
         }) else { throw GitHubError.connection }
-        let (data, response) = try await get("repos/\(owner)/\(repo)/pulls", query: [
+        return "repos/\(owner)/\(repo)/pulls"
+    }
+
+    func pull(owner: String, repo: String, number: Int) async throws -> GitHubPull {
+        guard number > 0 else { throw GitHubError.connection }
+        let (data, _) = try await get(pullsPath(owner: owner, repo: repo) + "/\(number)")
+        let pull: GitHubPull = try decode(data)
+        guard pull.number == number else { throw GitHubError.decoding }
+        return pull
+    }
+
+    func pulls(owner: String, repo: String, etag: String? = nil) async throws -> GitHubPullPage {
+        let (data, response) = try await get(pullsPath(owner: owner, repo: repo), query: [
             URLQueryItem(name: "state", value: "all"),
             URLQueryItem(name: "sort", value: "updated"),
             URLQueryItem(name: "direction", value: "desc"),
