@@ -158,16 +158,44 @@ struct SlackTodoCountBadge: View {
     }
 }
 
-struct StatusBadge: View {
-    let status: ThreadStatus
+struct SlackLinkedMarker: View {
+    static let title = "Slack linked"
+    static let symbolName = "link"
 
     var body: some View {
-        Label(status.label, systemImage: status.symbol)
+        Label(Self.title, systemImage: Self.symbolName)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.indigo)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.indigo.opacity(0.12), in: Capsule())
+            .fixedSize()
+    }
+}
+
+struct StatusBadge: View {
+    let status: ThreadStatus
+    var customStatusName: String? = nil
+
+    var labelText: String {
+        customStatusName ?? status.label
+    }
+
+    var symbolName: String {
+        customStatusName != nil ? "tag.fill" : status.symbol
+    }
+
+    var tintColor: Color {
+        customStatusName != nil ? .purple : status.tint
+    }
+
+    var body: some View {
+        Label(labelText, systemImage: symbolName)
             .font(.caption.weight(.medium))
-            .foregroundStyle(status.tint)
+            .foregroundStyle(tintColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(status.tint.opacity(0.12), in: Capsule())
+            .background(tintColor.opacity(0.12), in: Capsule())
     }
 }
 
@@ -177,8 +205,13 @@ struct ThreadRow: View {
     var slackVia: SlackVia? = nil
     var openTodoCount: Int = 0
     var showsSlackBadge = false
+    var isSlackLinked = false
+    var customStatusName: String? = nil
 
     var showsBadge: Bool { showsSlackBadge && slack != nil }
+    var showsSlackLinkedMarker: Bool { isSlackLinked }
+    var statusText: String { customStatusName ?? thread.status.label }
+    var statusTint: Color { customStatusName != nil ? .purple : thread.status.tint }
     var showsOwnerMentionMarker: Bool {
         guard let slack, slack.origin != .owner else { return false }
         return slackVia == .owner || slackVia == .both
@@ -195,7 +228,7 @@ struct ThreadRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Circle()
-                .fill(thread.status.tint)
+                .fill(statusTint)
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -218,9 +251,12 @@ struct ThreadRow: View {
                         .lineLimit(1)
                 }
                 HStack(spacing: 4) {
-                    Text(thread.status.label)
+                    Text(verbatim: statusText)
                     Text("·")
                     Text(thread.updatedAt, format: .relative(presentation: .named))
+                    if showsSlackLinkedMarker {
+                        SlackLinkedMarker()
+                    }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -288,12 +288,13 @@ struct SlackConversationTests {
         #expect(openedURLs.isEmpty)
     }
 
-    @Test func sidebarSeparatesSlackSectionAboveInProgressAndMatchesRequesterOrChannel() {
+    @Test func sidebarFiltersBySelectedViewWhileSearchMatchesAcrossAllThreadsIncludingRequesterOrChannel() {
         let now = Date(timeIntervalSinceReferenceDate: 1_000)
         let slackActive = DockThread(id: "s1", title: "Release inquiry", status: .working,
-                                     createdAt: now, updatedAt: now)
+                                     createdAt: now, updatedAt: now, placement: .slackDori, source: .slack)
         let slackDone = DockThread(id: "s2", title: "Earlier DM", status: .done,
-                                   createdAt: now, updatedAt: now, finishedAt: now)
+                                   createdAt: now, updatedAt: now, finishedAt: now,
+                                   placement: .slackDori, source: .slack)
         let active = DockThread(id: "t1", title: "Refactor parser", status: .working,
                                 createdAt: now, updatedAt: now)
         let done = DockThread(id: "t2", title: "Ship v1", status: .done,
@@ -307,23 +308,28 @@ struct SlackConversationTests {
                               permalink: "https://example.slack.com/archives/D1/p2", createdAt: now),
         ]
 
-        let browse = SidebarSections(threads: [slackActive, slackDone, active, done],
-                                     slackThreads: links, query: "")
-        #expect(!browse.isSearching)
-        #expect(browse.slack.map(\.id) == ["s1", "s2"])
-        #expect(browse.active.map(\.id) == ["t1"])
-        #expect(browse.done.map(\.id) == ["t2"])
+        let browseMain = SidebarSections(threads: [slackActive, slackDone, active, done],
+                                         slackThreads: links, query: "")
+        #expect(!browseMain.isSearching)
+        #expect(browseMain.selectedView?.id == "main")
+        #expect(browseMain.visibleThreads.map(\.id) == ["t1", "t2"])
+        #expect(browseMain.views.map { ($0.view.id, $0.count) }.map(\.0) == ["main", "slackDori", "working", "waiting", "done"])
+        #expect(browseMain.views.map(\.count) == [2, 2, 1, 0, 1])
+
+        let browseSlack = SidebarSections(threads: [slackActive, slackDone, active, done],
+                                          slackThreads: links, selectedViewId: "slackDori", query: "")
+        #expect(!browseSlack.isSearching)
+        #expect(browseSlack.visibleThreads.map(\.id) == ["s1", "s2"])
 
         let byRequester = SidebarSections(threads: [slackActive, slackDone, active, done],
-                                          slackThreads: links, query: "Mina")
+                                          slackThreads: links, selectedViewId: "main", query: "Mina")
         #expect(byRequester.isSearching)
-        #expect(byRequester.slack.map(\.id) == ["s1"])
-        #expect(byRequester.active.isEmpty)
-        #expect(byRequester.done.isEmpty)
+        #expect(byRequester.matches.map(\.id) == ["s1"])
+        #expect(byRequester.visibleThreads.map(\.id) == ["s1"])
 
         let byChannel = SidebarSections(threads: [slackActive, slackDone, active, done],
-                                        slackThreads: links, query: "#deployments")
-        #expect(byChannel.slack.map(\.id) == ["s1"])
+                                        slackThreads: links, selectedViewId: "done", query: "#deployments")
+        #expect(byChannel.matches.map(\.id) == ["s1"])
     }
 
     @Test func threadRowFormatsRequesterChannelOpenTodoCountAndSearchBadge() {
