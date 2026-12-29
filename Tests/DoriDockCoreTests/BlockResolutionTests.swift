@@ -2,6 +2,37 @@ import XCTest
 @testable import DoriDockCore
 
 extension SlackServiceTests {
+    func testRequesterPolicyAfterOwnerCommand() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        profile.slack?.capabilities.requests.defaultAction = .now
+        profile.slack?.capabilities.requests.workTypes["lane"] = .decline
+        profile.blocks = .init()
+        profile.blocks?.rules = [.init(name: "Start", when: .appMention, action: .workNow)]
+        let app = try await linkedService()
+        try await app.ingest(question("<@U0> start", user: "U3"))
+        let id = try XCTUnwrap(app.threads.store.threads().first?.id)
+        try await app.ingest(question("<@U0> request", ts: "11.1"))
+        let policy = await command(["policy", "--thread", id])
+        XCTAssertEqual(policy.exitCode, 0, policy.stderr)
+        XCTAssertTrue(policy.stdout.contains("Requester U1:"))
+        XCTAssertTrue(policy.stdout.contains("lane: decline"))
+        XCTAssertTrue(policy.stdout.contains("Rules: workNow/slackDori"))
+    }
+
+    func testOwnerCommandPolicyAfterRequester() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        profile.blocks = .init()
+        profile.blocks?.rules = [.init(name: "QuietCmd", when: .ownerCommand, action: .notifyOnly)]
+        let app = try await linkedService()
+        try await app.ingest(question("<@U0> request"))
+        let id = try XCTUnwrap(app.threads.store.threads().first?.id)
+        try await app.ingest(question("<@U0> stop", ts: "11.1", user: "U3"))
+        let policy = await command(["policy", "--thread", id])
+        XCTAssertEqual(policy.exitCode, 0, policy.stderr)
+        XCTAssertTrue(policy.stdout.contains("Rules QuietCmd and Owner command disagree; used notifyOnly/slackDori."))
+        XCTAssertFalse(policy.stdout.contains("Requester U1:"))
+    }
+
     func testBlockConflictClampsBothGatesAndRecordsPolicy() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         profile.slack?.capabilities.requests.defaultAction = .now
