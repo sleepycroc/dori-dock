@@ -51,12 +51,13 @@ public struct GitHubSource: Sendable {
     func pollOnce(now: Date, handle: Handler) async throws {
         let current = try profile()
         let rules = current.rules.filter { $0.enabled && $0.when.rawValue.hasPrefix("github.") }
-        let origins = Set(rules.flatMap { $0.conditions.origins ?? [] })
+        let origins = Set(rules.flatMap { $0.canonicalOrigins ?? [] })
         guard !origins.isEmpty else { return }
         let credentials = GitHubCredentialStore(paths: paths, profileId: profileId)
         guard let token = try credentials.load() else { throw GitHubCredentialStore.Failure.unavailable }
         let api = GitHubAPI(token: token, transport: transport)
         let service = try ThreadService(profile: current, paths: paths, omo: omo)
+        try service.store.normalizeGitHubKeys()
         var failure: Error?
         for repo in origins.sorted() {
             let parts = repo.components(separatedBy: "/")
@@ -64,7 +65,7 @@ public struct GitHubSource: Sendable {
             try Task.checkCancellation()
             guard try profile() == current, try credentials.load() == token else { return }
             do {
-                let watch = GitHubWatch(repo: repo, rules: rules.filter { $0.conditions.origins?.contains(repo) == true })
+                let watch = GitHubWatch(repo: repo, rules: rules.filter { $0.canonicalOrigins?.contains(repo) == true })
                 let cursor = try watch.cursor(in: service.store)
                 let page = try await api.pulls(owner: parts[0], repo: parts[1], etag: cursor.etag)
                 guard case .items(let pulls, let etag) = page else { continue }

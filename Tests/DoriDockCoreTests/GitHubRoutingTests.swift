@@ -2,6 +2,42 @@ import XCTest
 @testable import DoriDockCore
 
 extension GitHubSourceTests {
+    func testLegacyMixedCaseWatchKeepsFollowingItsThread() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = try prepare([rule(.prOpened, .watch)])
+        await fixture.page("[\(pull(sha: "ABC"))]")
+        try await source.pollOnce(now: now)
+        let id = try XCTUnwrap(store.threads().first?.id)
+        for table in ["source_links", "source_seen", "source_cursor"] {
+            try store.write("UPDATE \(table) SET key=replace(key,'o/a','O/A') WHERE source='github'", [])
+        }
+        await fixture.page("[\(pull(sha: "DEF"))]")
+        try await source.pollOnce(now: now)
+        XCTAssertEqual(try store.threads().map(\.id), [id])
+        XCTAssertEqual(try store.messages(threadId: id).count, 2)
+        XCTAssertEqual(try seen(store), ["o/a#7:github.pr.opened:ABC", "o/a#7:github.pr.updated:DEF"])
+    }
+
+    func testMixedCaseOriginsResolveTogetherWithoutWork() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var cautious = rule(.prOpened, .notifyOnly)
+        cautious.conditions.origins = ["O/A"]
+        let store = try prepare([rule(), cautious])
+        try await source.pollOnce(now: now)
+        await fixture.page("[\(pull())]")
+        try await source.pollOnce(now: now)
+
+        let requests = await fixture.requests
+        XCTAssertEqual(requests, ["/repos/o/a/pulls", "/repos/o/a/pulls"])
+        let threads = try store.threads()
+        XCTAssertEqual(threads.map(\.title), ["o/a#7"])
+        let thread = try XCTUnwrap(threads.first)
+        XCTAssertEqual(thread.status, .waiting)
+        XCTAssertEqual(try store.messages(threadId: thread.id).map(\.role), [.dori, .system])
+        XCTAssertEqual(try seen(store), ["o/a#7:github.pr.opened:abc"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.inboundFile("qa").path))
+    }
+
     private func lines() throws -> [Substring] {
         try String(contentsOf: paths.inboundFile("qa"), encoding: .utf8).split(separator: "\n")
     }

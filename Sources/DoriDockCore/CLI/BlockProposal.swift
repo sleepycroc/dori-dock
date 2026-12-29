@@ -21,7 +21,7 @@ extension BlockCommand {
             if op == "add" {
                 guard value("--rule") == nil else { throw Self.invalid }
             } else if original == nil { throw Self.invalid }
-            let proposed = try rule(op, profile, original)
+            let proposed = try rule(op, profile, original)?.normalizedOriginsRule
             let snapshot = DefaultRuleSnapshot(original: original, proposed: proposed, slack: profile.slack)
             return (.rule(original: original, proposed: proposed, snapshot: snapshot),
                     "\(op) rule \((proposed ?? original)?.summary ?? "")")
