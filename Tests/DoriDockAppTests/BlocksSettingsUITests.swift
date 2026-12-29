@@ -497,4 +497,28 @@ struct BlocksSettingsUITests {
         #expect(harness.viewsState.activeDraft?.errorMessage == ViewEditorDraft.removedStatusMessage)
         #expect(try fixture.work().blocks?.views?.first { $0.id == repo.id } == renamed)
     }
+
+    @Test func profileSaveKeepsOwnerMentionDisabledByRulesWhileAnotherMentionEditIsPending() throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+        try fixture.store.update(id: "work") { profile in
+            var enabled = profile
+            enabled.slack?.ownerMention.enabled = true
+            return enabled
+        }
+        let harness = HostedBlocksHarness(profile: try fixture.work(), store: fixture.blocksStore)
+        harness.form.slack?.ownerMention.groups.here = true
+        #expect(harness.rulesState.setDefaultRule(
+            .owner, enabled: false, in: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention,
+            store: harness.wrappedStore
+        ))
+        #expect(try fixture.work().slack?.ownerMention.enabled == false)
+
+        try SlackProfileEditorState.saveProfile(
+            form: &harness.form, baselineOwnerMention: &harness.baselineOwnerMention, editing: true, store: fixture.store
+        )
+        let saved = try #require(try fixture.work().slack?.ownerMention)
+        #expect(saved.enabled == false)
+        #expect(saved.groups.here == true)
+    }
 }

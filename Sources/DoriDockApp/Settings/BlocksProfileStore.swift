@@ -57,6 +57,16 @@ extension ProfileForm {
                 slack?.ownerMention = savedSlack.ownerMention
                 baselineOwnerMention = savedSlack.ownerMention
             }
+            adoptSavedOwnerMentionEnabled(savedSlack.ownerMention, baseline: &baselineOwnerMention)
         }
+    }
+
+    /// The Owner mention rule writes `ownerMention.enabled` straight to disk. Keep that saved value even while
+    /// other owner-mention edits are pending, unless this form changed `enabled` itself.
+    mutating func adoptSavedOwnerMentionEnabled(_ saved: SlackOwnerMention, baseline: inout SlackOwnerMention) {
+        guard slack != nil, saved.enabled != baseline.enabled,
+              slack?.ownerMention.enabled == baseline.enabled else { return }
+        slack?.ownerMention.enabled = saved.enabled
+        baseline.enabled = saved.enabled
     }
 }
