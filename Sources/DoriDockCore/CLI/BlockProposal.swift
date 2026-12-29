@@ -68,8 +68,7 @@ extension BlockCommand {
         let kind: DockEventKind = try parse(value("--when") ?? old?.when.rawValue ?? "")
         let action: DockRuleAction = try parse(value("--action") ?? old?.action.rawValue ?? "")
         var rule = old ?? DockRule(name: kind.rawValue, when: kind, action: action,
-                                   placement: kind.rawValue.hasPrefix("github.") ? .newConversation : .slackDori,
-                                   createdAt: Date())
+                                   placement: kind.rawValue.hasPrefix("github.") ? .newConversation : .slackDori)
         rule.when = kind
         rule.action = action
         if let name = value("--name") { rule.name = name }

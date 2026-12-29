@@ -2,6 +2,22 @@ import XCTest
 @testable import DoriDockCore
 
 extension SlackServiceTests {
+    func testGitHubWatchStartsAtConfirmationNotDraft() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        profile.configPath = paths.root.appendingPathComponent("config.json").path
+        let app = try await service()
+        let id = try app.threads.send(text: "Watch", source: .text)
+        let key = try draft(["rule", "add", "--when", "github.pr.opened", "--origin", "o/a",
+                             "--action", "watch"], in: id)
+        let pending = try XCTUnwrap(settings.load().profiles.first?.blocks?.pending.first)
+        guard case .rule(_, let proposed?) = pending.change else { return XCTFail("Missing rule") }
+        XCTAssertNil(proposed.createdAt)
+        try app.threads.send(text: "ok", source: .text, threadId: id)
+        XCTAssertEqual(block(["rule", "confirm", "--draft", key], id).exitCode, 0)
+        let created = try XCTUnwrap(settings.load().profiles.first?.blocks?.rules.first?.createdAt)
+        XCTAssertGreaterThanOrEqual(created, pending.createdAt)
+    }
+
     private func block(_ args: [String], _ thread: String? = nil, profile: String = "a") -> CLIResult {
         DockCLI(paths: paths).run(args + ["--dori", profile] + (thread.map { ["--thread", $0] } ?? []))
     }
