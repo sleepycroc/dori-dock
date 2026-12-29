@@ -60,11 +60,19 @@ struct ProfileCredentialFile: Sendable {
         return values
     }
 
+    /// Runs `body` while holding the exclusive credential lock that `set` takes.
+    func locked<T>(_ body: () throws -> T) throws -> T {
+        guard let result = try withDirectory(create: true, { _ in try body() }) else { throw unavailable }
+        return result
+    }
+
+    /// `precondition` runs under the credential lock before anything is written; throwing skips the write.
     func set(_ token: String?, kind: String, deleteEmpty: Bool = false,
-             commit: () throws -> Void = {}) throws {
+             precondition: () throws -> Void = {}, commit: () throws -> Void = {}) throws {
         if let token { try validate(token, kind: kind) }
         // Lock the directory, not the inode replaced by renameat.
         _ = try withDirectory(create: true) { dir in
+            try precondition()
             let original = try readTokens(dir)
             var values = original
             values[kind] = token

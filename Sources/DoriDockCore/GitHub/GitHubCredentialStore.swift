@@ -1,10 +1,10 @@
 import Foundation
 
-struct GitHubCredentialStore: Sendable {
-    enum Failure: LocalizedError {
+public struct GitHubCredentialStore: Sendable {
+    public enum Failure: LocalizedError, Equatable, Sendable {
         case invalidToken, unavailable
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .invalidToken: "Invalid GitHub token."
             case .unavailable: "Cannot access private GitHub credentials."
@@ -30,7 +30,11 @@ struct GitHubCredentialStore: Sendable {
         try file.snapshot()["token"]
     }
 
-    func replace(_ token: String?, commit: () throws -> Void) throws {
-        try file.set(token, kind: "token", deleteEmpty: true, commit: commit)
+    func replace(_ token: String?, precondition: () throws -> Void = {}, commit: () throws -> Void) throws {
+        try file.set(token, kind: "token", deleteEmpty: true, precondition: precondition, commit: commit)
+    }
+
+    func locked<T>(_ body: () throws -> T) throws -> T {
+        try file.locked(body)
     }
 }

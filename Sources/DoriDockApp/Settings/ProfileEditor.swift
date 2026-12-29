@@ -7,6 +7,10 @@ struct ProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var form: ProfileForm
     @State private var baselineOwnerMention: SlackOwnerMention
+    @State private var rulesState = RulesEditorState()
+    @State private var viewsState = ViewsEditorState()
+    @State private var statusesState = StatusesEditorState()
+    @State private var githubConnection: GitHubConnectionModel?
     @State private var invalidField: ProfileForm.Field?
     @State private var message = ""
     private let originalProfile: DoriProfile?
@@ -44,9 +48,42 @@ struct ProfileEditor: View {
                     originalProfile: originalProfile,
                     paths: model.paths
                 )
+                if let blocksStore {
+                    RulesSection(
+                        form: $form,
+                        baselineOwnerMention: $baselineOwnerMention,
+                        state: $rulesState,
+                        savedProfile: liveSavedProfile,
+                        store: blocksStore
+                    )
+                    ViewsSection(
+                        form: $form,
+                        baselineOwnerMention: $baselineOwnerMention,
+                        state: $viewsState,
+                        savedProfile: liveSavedProfile,
+                        store: blocksStore
+                    )
+                    StatusesSection(
+                        form: $form,
+                        baselineOwnerMention: $baselineOwnerMention,
+                        state: $statusesState,
+                        savedProfile: liveSavedProfile,
+                        store: blocksStore
+                    )
+                    if let githubConnection {
+                        GitHubSection(connection: githubConnection)
+                    }
+                    PendingDraftsSection(drafts: (liveSavedProfile?.blocks ?? form.blocks)?.pending ?? [])
+                } else {
+                    Section("Rules, views, statuses, and GitHub") {
+                        deliveryCaption(BlocksProfileStore.saveProfileFirstMessage)
+                    }
+                }
             }
             .formStyle(.grouped)
+            .onAppear { makeGitHubConnection() }
             .onChange(of: form) { message = "" }
+            .onChange(of: model.profiles) { syncSavedBlocks() }
             Divider()
             HStack {
                 feedback(nil)
@@ -116,6 +153,35 @@ struct ProfileEditor: View {
             }
             .accessibilityLabel("Choose \(title)")
         }
+    }
+
+    private var liveSavedProfile: DoriProfile? {
+        guard let id = originalProfile?.id else { return nil }
+        return model.profiles.first(where: { $0.id == id }) ?? originalProfile
+    }
+
+    private var blocksStore: BlocksProfileStore? {
+        guard let id = originalProfile?.id else { return nil }
+        return BlocksProfileStore(profileId: id) { profileId, transform in
+            let saved = try model.settingsStore.update(id: profileId, transform: transform)
+            model.reloadSettings()
+            return saved
+        }
+    }
+
+    private func syncSavedBlocks() {
+        guard let saved = liveSavedProfile else { return }
+        form.adoptSavedBlocksProfile(saved, baselineOwnerMention: &baselineOwnerMention)
+        githubConnection?.adoptSaved(login: saved.github?.login)
+    }
+
+    private func makeGitHubConnection() {
+        guard githubConnection == nil, let id = originalProfile?.id else { return }
+        githubConnection = GitHubConnectionModel(
+            account: model.githubAccount(profileId: id),
+            login: liveSavedProfile?.github?.login,
+            onSaved: { [model] _ in model.reloadSettings() }
+        )
     }
 
     @ViewBuilder

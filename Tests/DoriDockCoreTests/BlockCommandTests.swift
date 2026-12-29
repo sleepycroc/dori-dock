@@ -138,6 +138,19 @@ extension SlackServiceTests {
         XCTAssertEqual(try settings.load().profiles.first?.slack?.capabilities.requests.defaultAction, .now)
     }
 
+    func testViewStatusAndGroupByInputsStayLiteral() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        profile.configPath = paths.root.appendingPathComponent("config.json").path
+        let app = try await service()
+        let id = try app.threads.send(text: "Views", source: .text)
+        XCTAssertEqual(block(["view", "draft", "edit", "--view", "main", "--status", " done "], id).exitCode, 64)
+        try approve(["view", "edit", "--view", "main", "--status", "done", "--status", "done",
+                     "--group-by", " none "], in: id, app: app)
+        let main = try XCTUnwrap(settings.load().profiles.first?.blocks?.views?.first { $0.id == "main" })
+        XCTAssertEqual(main.filter.statuses, ["done", "done"])
+        XCTAssertEqual(main.groupByLabelPrefix, " none ")
+    }
+
     func testBlockSlackCommandRequiresCurrentCapability() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         profile.configPath = paths.root.appendingPathComponent("config.json").path

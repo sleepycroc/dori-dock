@@ -29,8 +29,10 @@ public enum DockPlacement: String, Codable, CaseIterable, Sendable {
 }
 
 public struct DockRule: Codable, Hashable, Sendable, Identifiable {
+    public enum ConditionsRequester: String, Codable, CaseIterable, Sendable { case owner, other }
+
     public struct Conditions: Codable, Hashable, Sendable {
-        public enum Requester: String, Codable, Sendable { case owner, other }
+        public typealias Requester = ConditionsRequester
         public var senders, origins: [String]?
         public var requester: Requester?
         public init(senders: [String]? = nil, origins: [String]? = nil, requester: Requester? = nil) {

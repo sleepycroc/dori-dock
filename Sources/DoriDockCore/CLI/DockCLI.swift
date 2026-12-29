@@ -138,6 +138,8 @@ public struct DockCLI: Sendable {
             return .success()
         } catch let error as UsageError {
             return .failure(error.message, code: 64)
+        } catch is BlockValidationError {
+            return .failure(BlockCommand.invalid.message, code: 64)
         } catch ThreadServiceError.invalidThread(let reference) {
             return .failure("Invalid thread reference '\(reference)'", code: 64)
         } catch ThreadServiceError.emptyText {
