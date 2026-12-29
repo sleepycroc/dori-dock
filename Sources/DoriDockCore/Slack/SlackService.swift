@@ -58,10 +58,10 @@ struct SlackService: Sendable {
         let destination = history ?? SlackChannel(id: channel, name: nil, isMember: nil, isIm: direct, isMpim: nil)
         var live = identity.verified
         live.ownerMention = try account.currentSettings(identity).ownerMention
-        lazy var candidate = SlackRouting(event: event, channel: destination, settings: live)
         let activity = ThreadStore.SlackActivity(team: identity.team, channel: channel, root: threadTs, ts: ts)
-        let firstReply = try threads.store.noteSlackActivity(activity) { candidate?.via == .followUp }
-        guard event.subtype == nil, let route = candidate, route.via != .followUp || firstReply != nil else { return }
+        let watched = try threads.store.noteSlackActivity(activity)
+        guard event.subtype == nil, let route = SlackRouting(event: event, channel: destination, settings: live),
+              route.via != .followUp || watched else { return }
         guard try !threads.store.hasSeenSlack(channelId: channel, ts: ts) else { return }
         let sender = try await api.user(user, token: token)
         guard permits(sender, id: user) else { return }

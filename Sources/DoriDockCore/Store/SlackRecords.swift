@@ -187,12 +187,8 @@ extension ThreadStore {
     func recordSlackReply(_ message: DockMessage, todo: String?, post: SlackPost? = nil) throws {
         try transaction { db in
             try db.saveSlackMessage(message, status: .waiting)
-            let time = String(post?.timestamp ?? message.createdAt.timeIntervalSince1970)
-            _ = try db.change("""
-                UPDATE slack_threads SET app_replied_at = coalesce(app_replied_at, ?),
-                    last_activity_at = max(coalesce(last_activity_at, 0), CAST(? AS REAL))
-                WHERE thread_id = ?
-                """, [.text(post?.asOwner == true ? nil : time), .text(time), .text(message.threadId)])
+            try db.advanceSlackActivity(message.threadId, at: post?.timestamp ?? message.createdAt.timeIntervalSince1970,
+                                        appPost: post?.asOwner != true)
             if let todo {
                 _ = try db.change("INSERT INTO slack_todos VALUES (?, ?, ?, 'open', ?, NULL)", [
                     .text(UUID().uuidString), .text(message.threadId), .text(todo), .date(message.createdAt),

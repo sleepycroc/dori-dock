@@ -5,31 +5,45 @@ extension ThreadStore {
         let team, channel, root, ts: String
     }
 
-    // Advance activity before routing, but judge this event against the previous window.
-    func noteSlackActivity(_ event: SlackActivity, isFollowUp: () -> Bool) throws -> Double? {
+    func noteSlackActivity(_ event: SlackActivity) throws -> Bool {
         guard let time = Double(event.ts), time.isFinite else { throw ThreadStoreError.invalidRow }
         let key: [Binding] = [.text(event.team), .text(event.channel), .text(event.root)]
-        var firstReply: Double?
+        var watched = false
         try transaction { db in
-            guard let activity = try db.query("""
-                SELECT app_replied_at, last_activity_at FROM slack_threads
+            guard let id = try db.query("""
+                SELECT thread_id FROM slack_threads
                 WHERE team_id = ? AND channel_id = ? AND thread_ts = ?
-                """, key, decode: { (first: $0.real(0), last: $0.real(1)) }).first else { return false }
-            _ = try db.change("""
-                UPDATE slack_threads SET last_activity_at = ?1
-                WHERE team_id = ?2 AND channel_id = ?3 AND thread_ts = ?4
-                    AND (last_activity_at IS NULL OR last_activity_at < ?1)
-                """, [.text(event.ts)] + key)
-            guard let first = activity.first, time > first, let last = activity.last else { return false }
-            if time - last <= 259_200 {
-                firstReply = first
-            } else if isFollowUp() {
-                // A retry must not qualify against the activity bump made by its own first delivery.
-                _ = try db.change("INSERT OR IGNORE INTO slack_seen VALUES (?, ?)",
-                                  [.text(event.channel), .text(event.ts)])
+                """, key, decode: { $0.text(0) }).first ?? nil else { return false }
+            watched = try db.advanceSlackActivity(id, at: time, appPost: false)
+            return false
+        }
+        return watched
+    }
+}
+
+extension SQLite {
+    // Expire the watch without moving the clock. A delayed event cannot reopen it.
+    @discardableResult
+    func advanceSlackActivity(_ id: String, at time: Double, appPost: Bool) throws -> Bool {
+        guard let activity = try query("""
+            SELECT app_replied_at, last_activity_at FROM slack_threads WHERE thread_id = ?
+            """, [.text(id)], decode: { (first: $0.real(0), last: $0.real(1)) }).first else {
+            throw ThreadStoreError.invalidRow
+        }
+        let expired = activity.last.map { time - $0 > 259_200 } ?? true
+        if expired && !appPost {
+            if activity.first != nil {
+                _ = try change("UPDATE slack_threads SET app_replied_at = NULL WHERE thread_id = ?", [.text(id)])
             }
             return false
         }
-        return firstReply
+        let first = expired ? nil : activity.first
+        let start = first ?? (appPost ? time : nil)
+        let last = max(activity.last ?? time, time)
+        if start != activity.first || last != activity.last {
+            _ = try change("UPDATE slack_threads SET app_replied_at = ?, last_activity_at = ? WHERE thread_id = ?",
+                           [.text(start.map { String($0) }), .text(String(last)), .text(id)])
+        }
+        return first.map { time > $0 } ?? false
     }
 }

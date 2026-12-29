@@ -79,14 +79,36 @@ extension SlackServiceTests {
         XCTAssertEqual(try app.threads.store.messages(threadId: id).count, 2)
     }
 
-    func testExpiredFollowUpIsDroppedEvenOnReplayButRefreshesActivity() async throws {
+    func testExpiredFollowUpAndSubsequentChatterStayDropped() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let (app, id) = try await answeredThread()
         let late = try question("Too late", ts: "259211.000002")
         try await app.ingest(late)
         try await app.ingest(late)
         try await app.ingest(question("New question", ts: "259212.0"))
-        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready", "New question"])
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready"])
+    }
+
+    func testOwnerPostCannotAdvanceExpiredActivity() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        let store = app.threads.store
+        let message = DockMessage(id: UUID().uuidString, threadId: id, role: .dori,
+                                  text: "Owner", source: .slack, createdAt: Date())
+        try store.recordSlackReply(message, todo: nil, post: .init(timestamp: 259212, asOwner: true))
+        XCTAssertEqual(try store.readRows("SELECT last_activity_at FROM slack_threads", []) { $0.real(0) }, [11.000001])
+    }
+
+    func testOnlyAppPostRearmsExpiredFollowUps() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        try await app.ingest(question("<@U0> Again?", ts: "259212.0"))
+        try await app.ingest(question("Still expired", ts: "259213.0"))
+        await transport.advanceTo(259213)
+        try await app.reply(.init(thread: id, text: "Ready again", todo: nil, asOwner: false))
+        try await app.ingest(question("Rearmed", ts: "259215.0"))
+        let messages = try app.threads.store.messages(threadId: id)
+        XCTAssertEqual(messages.filter { $0.slackVia == .followUp }.map(\.text), ["Rearmed"])
     }
 
     func testIgnoredChatterKeepsThreeDayBoundaryWithoutMovingBackwards() async throws {

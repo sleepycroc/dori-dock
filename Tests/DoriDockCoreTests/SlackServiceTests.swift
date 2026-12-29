@@ -8,11 +8,13 @@ actor SlackFixture: SlackTransport {
     private var replies: [String] = []
     private var rootUser = "U1"
     private var postedReplies: [String: [String]] = [:]
+    private var postSecond = 10
     private var missed: String?
     private var missingScope = false
 
     func setReplies(_ messages: [String]) { replies = messages }
     func setRootUser(_ user: String) { rootUser = user }
+    func advanceTo(_ second: Int) { postSecond = second }
     func setMissed(_ message: String) { missed = message }
     func removeGroupScope() { missingScope = true }
     private var socketURL = "ws://127.0.0.1:0/socket?ticket=unverified"
@@ -87,7 +89,8 @@ actor SlackFixture: SlackTransport {
             let post = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
             posts.append(post)
             let root = try XCTUnwrap(post["thread_ts"])
-            let ts = "\(10 + posts.count).000001"
+            postSecond += 1
+            let ts = "\(postSecond).000001"
             var message = ["type": "message", "ts": ts, "thread_ts": root, "text": try XCTUnwrap(post["text"])]
             if request.value(forHTTPHeaderField: "Authorization") == "Bearer xoxb-private" {
                 message["bot_id"] = "B1"
