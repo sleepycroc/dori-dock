@@ -57,6 +57,7 @@ extension SlackModeResolution {
                 "Answer the app question only once as the app, then notify the owner. Do not send a second answer."
             case .both where !requiresOwnerResponse:
                 "Answer the app question. For the separate owner mention: " + replyMode.instruction(owner)
+            case .ownerCommand: "Follow the owner workflow."
             case .app, .owner, .both, .followUp: replyMode.instruction(owner)
             }
             lines.append("Effective owner reply mode: \(replyMode.rawValue). \(action)")

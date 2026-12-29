@@ -1,9 +1,11 @@
 import Foundation
 
 public struct SlackThread: Sendable, Equatable {
+    public enum Origin: String, Sendable { case request, owner }
     public let threadId, teamId, channelId, channelName, threadTs: String
     public let requesterId, requesterName, permalink: String
     public let createdAt: Date
+    public internal(set) var origin: Origin = .request
 }
 
 struct SlackRequest {
@@ -34,15 +36,16 @@ public struct SlackTodo: Sendable, Equatable, Identifiable {
 
 extension ThreadStore {
     private static let linkColumns = """
-        thread_id, team_id, channel_id, channel_name, thread_ts, requester_id, requester_name, permalink, created_at
+        thread_id, team_id, channel_id, channel_name, thread_ts, requester_id, requester_name, permalink, created_at, origin
         """
 
     private static func decodeLink(_ row: Row) throws -> SlackThread {
         guard let thread = row.text(0), let team = row.text(1), let channel = row.text(2),
               let name = row.text(3), let ts = row.text(4), let user = row.text(5),
-              let requester = row.text(6), let permalink = row.text(7) else { throw ThreadStoreError.invalidRow }
+              let requester = row.text(6), let permalink = row.text(7),
+              let origin = row.text(9).flatMap(SlackThread.Origin.init(rawValue:)) else { throw ThreadStoreError.invalidRow }
         return SlackThread(threadId: thread, teamId: team, channelId: channel, channelName: name, threadTs: ts,
-                           requesterId: user, requesterName: requester, permalink: permalink, createdAt: row.date(8))
+                           requesterId: user, requesterName: requester, permalink: permalink, createdAt: row.date(8), origin: origin)
     }
 
     public func slackThread(threadId: String) throws -> SlackThread? {
@@ -140,8 +143,32 @@ extension ThreadStore {
         }.first ?? false
     }
 
-    func recordSlackRequest(_ request: SlackRequest, deliver: (DockMessage) throws -> Void) throws {
+    @discardableResult
+    func recordSlackRequest(_ request: SlackRequest, deliver: (DockMessage) throws -> Void) throws -> Bool {
+        guard request.via != .ownerCommand else { throw InboundError.invalidOwnerMessage }
+        return try recordInbound(request, origin: .request) { message, _ in try deliver(message) }
+    }
+
+    func recordSlackOwnerCommand(_ request: SlackRequest, command: SlackOwnerCommand,
+                                 deliver: (DockMessage, LaneLink?, Bool) throws -> Void) throws -> Bool {
+        guard request.via == .ownerCommand, command.author == request.link.requesterId,
+              command.messageID == "slack:\(request.link.channelId):\(request.ts)",
+              command.text == request.text else { throw InboundError.invalidOwnerMessage }
+        return try recordInbound(request, origin: .owner) { message, db in
+            let context = try db.query("SELECT title,lane_key,lane_status FROM threads WHERE id=?",
+                                       [.text(message.threadId)]) { row in
+                (row.text(1).map { LaneLink(laneKey: $0, laneStatus: row.text(2)) },
+                 row.text(0)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            }
+            guard let (lane, unnamed) = context.first else { throw ThreadStoreError.invalidRow }
+            try deliver(message, lane, unnamed)
+        }
+    }
+
+    private func recordInbound(_ request: SlackRequest, origin: SlackThread.Origin,
+                               deliver: (DockMessage, SQLite) throws -> Void) throws -> Bool {
         let link = request.link
+        var delivered = false
         try transaction { db in
             let key: [Binding] = [.text(link.channelId), .text(link.threadTs)]
             guard try db.change("INSERT OR IGNORE INTO slack_seen VALUES (?, ?)",
@@ -156,38 +183,46 @@ extension ThreadStore {
                 let title = link.requesterName + (request.ownerName.map { " mentioned \($0)" } ?? "") + suffix
                 _ = try db.change("""
                     INSERT INTO threads(id,title,status,created_at,updated_at) VALUES (?,?,'working',?,?)
-                    """, [.text(link.threadId), .text(title), .date(link.createdAt), .date(link.createdAt)])
+                    """, [.text(link.threadId), .text(origin == .owner ? nil : title), .date(link.createdAt), .date(link.createdAt)])
                 _ = try db.change("""
-                    INSERT INTO slack_threads (\(Self.linkColumns), last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+                    INSERT INTO slack_threads (\(Self.linkColumns), last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
                     """, [
                     .text(link.threadId), .text(link.teamId), .text(link.channelId), .text(link.channelName),
                     .text(link.threadTs), .text(link.requesterId), .text(link.requesterName),
-                    .text(link.permalink), .date(link.createdAt), .text(request.ts),
+                    .text(link.permalink), .date(link.createdAt), .text(origin.rawValue), .text(request.ts),
                 ])
             }
             var message = DockMessage(
                 id: "slack:\(link.channelId):\(request.ts)", threadId: existing?.threadId ?? link.threadId,
-                role: .requester, text: request.text, source: .slack, createdAt: link.createdAt
+                role: origin == .owner ? .owner : .requester, text: request.text, source: .slack, createdAt: link.createdAt
             )
             message.slackAuthor = .init(userId: SlackContent.redacted(link.requesterId),
                                         userName: SlackContent.redacted(link.requesterName))
             message.slackVia = request.via
             message.slackMention = request.mention
             try db.saveSlackMessage(message, status: .working)
-            try deliver(message)
+            try deliver(message, db)
+            delivered = true
             return true
         }
+        return delivered
     }
 
     struct SlackPost {
-        let timestamp: Double
+        let timestamp: String
         let asOwner: Bool
     }
 
     func recordSlackReply(_ message: DockMessage, todo: String?, post: SlackPost? = nil) throws {
         try transaction { db in
             try db.saveSlackMessage(message, status: .waiting)
-            try db.advanceSlackActivity(message.threadId, at: post?.timestamp ?? message.createdAt.timeIntervalSince1970,
+            if let post {
+                guard let channel = try db.query("SELECT channel_id FROM slack_threads WHERE thread_id=?",
+                                                 [.text(message.threadId)], decode: { $0.text(0) }).first ?? nil
+                else { throw ThreadStoreError.invalidRow }
+                try db.insertPost(message, channel: channel, post: post)
+            }
+            try db.advanceSlackActivity(message.threadId, at: post.flatMap { Double($0.timestamp) } ?? message.createdAt.timeIntervalSince1970,
                                         appPost: post?.asOwner != true)
             if let todo {
                 _ = try db.change("INSERT INTO slack_todos VALUES (?, ?, ?, 'open', ?, NULL)", [

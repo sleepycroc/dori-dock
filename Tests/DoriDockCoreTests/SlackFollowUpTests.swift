@@ -95,7 +95,7 @@ extension SlackServiceTests {
         let store = app.threads.store
         let message = DockMessage(id: UUID().uuidString, threadId: id, role: .dori,
                                   text: "Owner", source: .slack, createdAt: Date())
-        try store.recordSlackReply(message, todo: nil, post: .init(timestamp: 259212, asOwner: true))
+        try store.recordSlackReply(message, todo: nil, post: .init(timestamp: "259212", asOwner: true))
         XCTAssertEqual(try store.readRows("SELECT last_activity_at FROM slack_threads", []) { $0.real(0) }, [11.000001])
     }
 

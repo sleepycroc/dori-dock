@@ -106,7 +106,23 @@ extension SQLite {
                 ALTER TABLE messages RENAME COLUMN slack_route TO slack_via;
                 INSERT INTO schema_migrations VALUES (6);
                 """)
-        case 6: break
+            fallthrough
+        case 6:
+            try execute("""
+                ALTER TABLE slack_threads ADD COLUMN origin TEXT NOT NULL DEFAULT 'request' CHECK(origin IN ('request','owner'));
+                ALTER TABLE messages ADD COLUMN slack_route TEXT CHECK(slack_route IN ('app','owner','both','followUp','ownerCommand'));
+                UPDATE messages SET slack_route = slack_via WHERE slack_via IS NOT NULL;
+                ALTER TABLE messages DROP COLUMN slack_via;
+                ALTER TABLE messages RENAME COLUMN slack_route TO slack_via;
+                CREATE TABLE slack_posts (
+                    id TEXT PRIMARY KEY NOT NULL, channel_id TEXT NOT NULL, ts TEXT,
+                    thread_id TEXT NOT NULL REFERENCES threads(id), message_id TEXT UNIQUE NOT NULL REFERENCES messages(id),
+                    as_owner INTEGER NOT NULL, text TEXT NOT NULL, created_at REAL NOT NULL, edited_at REAL,
+                    UNIQUE(channel_id, ts)
+                );
+                INSERT INTO schema_migrations VALUES (7);
+                """)
+        case 7: break
         case let version?: throw ThreadStoreError.unsupportedSchema(version)
         }
         try execute("COMMIT")

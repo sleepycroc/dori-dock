@@ -29,6 +29,7 @@ public struct SlackAccount: Sendable, Equatable {
         let team, bot: String
         let verified: SlackSettings
         let botName: String
+        var botId: String?
     }
 
     func identity(api: SlackAPI) async throws -> Identity {
@@ -48,7 +49,8 @@ public struct SlackAccount: Sendable, Equatable {
         verified.teamName = (auth.team ?? settings.teamName).map(SlackContent.redacted)
         verified.appId = app
         verified.botUserId = user
-        return Identity(team: team, bot: user, verified: verified, botName: SlackContent.redacted(auth.user ?? user))
+        return Identity(team: team, bot: user, verified: verified, botName: SlackContent.redacted(auth.user ?? user),
+                        botId: auth.botId)
     }
 
     func checkUser(_ identity: Identity, api: SlackAPI) async throws -> String {
@@ -100,20 +102,20 @@ public struct SlackAccount: Sendable, Equatable {
     }
 
     private func matches(_ saved: SlackSettings, _ identity: Identity) -> Bool {
-        var snapshot = saved
-        snapshot.ownerMention = settings.ownerMention
-        snapshot.modes = settings.modes
-        snapshot.pendingModes = settings.pendingModes
-        return snapshot == settings || snapshot == identity.verified
+        [settings, identity.verified].contains {
+            saved.enabled == $0.enabled && saved.appName == $0.appName && saved.teamId == $0.teamId
+                && saved.teamName == $0.teamName && saved.botUserId == $0.botUserId && saved.appId == $0.appId
+        }
     }
 
     func bind(_ identity: Identity) throws {
         try updateSettings { saved in
             guard matches(saved, identity) else { throw SlackError.identityMismatch }
-            var bound = identity.verified
-            bound.ownerMention = saved.ownerMention
-            bound.modes = saved.modes
-            bound.pendingModes = saved.pendingModes
+            var bound = saved
+            bound.teamId = identity.team
+            bound.teamName = identity.verified.teamName
+            bound.botUserId = identity.bot
+            bound.appId = identity.verified.appId
             return bound
         }
     }

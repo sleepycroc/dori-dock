@@ -1,6 +1,6 @@
 import Foundation
 
-public enum SlackVia: String, Codable, Sendable { case app, owner, both, followUp }
+public enum SlackVia: String, Codable, Sendable { case app, owner, both, followUp, ownerCommand }
 public enum SlackMention: String, Codable, Sendable { case personal, here, channel, group }
 
 /// Who wrote a message.

@@ -93,6 +93,7 @@ struct SlackThreadCard: View {
 
     var headerText: String {
         switch latestSlackVia {
+        case .ownerCommand: "Your message in \(slackThread.channelLabel)"
         case .app, .followUp:
             "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
         case .owner:
