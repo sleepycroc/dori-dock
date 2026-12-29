@@ -209,8 +209,10 @@ struct SlackService: Sendable {
             }
         }
         let sender = reply.asOwner ? try await account.checkUser(identity, api: api) : token
-        guard try threads.store.latestSlackRequest(threadId: id).id == request.id,
-              try threads.store.latestBlockRules(threadId: id) == rules,
+        let currentRequest = try threads.store.latestSlackRequest(threadId: id)
+        let currentRules = try threads.store.latestBlockRules(threadId: id)
+        guard currentRequest.id == request.id,
+              currentRules?.outboundAction == nil || currentRules == rules,
               try account.currentPolicy(identity) == (live, blocks) else {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }
