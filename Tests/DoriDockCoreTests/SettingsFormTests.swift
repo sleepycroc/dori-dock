@@ -3,6 +3,16 @@ import Foundation
 import Testing
 
 struct SettingsFormTests {
+    @Test func renamePreservesBlocksAndDeletedViews() {
+        var blocks = DockBlocks()
+        blocks.rules = [.init(name: "Quiet", when: .appMention, action: .notifyOnly)]
+        blocks.statuses = [.init(name: "Review")]
+        blocks.views = []
+        var form = ProfileForm(DoriProfile(id: "work", name: "Work", workingDirectory: "~", blocks: blocks))
+        form.name = "Renamed"
+        #expect(form.profile.blocks == blocks)
+    }
+
     @Test func editingPreservesValuesAndClearsOptionalFields() {
         let profile = DoriProfile(
             id: "work", name: "Work", workingDirectory: "~/Projects",
