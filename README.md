@@ -169,13 +169,21 @@ dori-dock slack mode --dori work templates
 dori-dock slack mode --dori work draft --thread REF --from-template notify-only --channels C123
 dori-dock slack mode --dori work confirm --thread REF --draft DRAFT_ID
 dori-dock slack mode --dori work list
+dori-dock slack mode --dori work disable MODE_ID --thread REF
+# After the owner confirms the proposed change in REF:
+dori-dock slack mode --dori work confirm --thread REF --draft DISABLE_DRAFT_ID
 dori-dock slack mode --dori work export MODE_ID --out mode.json
 dori-dock slack mode --dori personal import --thread OTHER_REF --file mode.json
 dori-dock slack mode --dori personal enable NEW_ID --thread OTHER_REF
+# After the owner confirms in OTHER_REF:
+dori-dock slack mode --dori personal confirm --thread OTHER_REF --draft ENABLE_DRAFT_ID
 ```
 
-Use `--mode-id` to edit an existing mode. Each new draft replaces the pending draft in its thread.
-Imports start disabled and require a new owner confirmation in the importing thread before enabling.
+Use `--mode-id` to edit an existing mode. `enable`, `disable` and `remove` print a pending draft on stdout
+and exit 64 without applying it. Show the owner the proposed change. Only after explicit approval in the
+same thread, run `confirm` with the draft's `id`. An earlier message does not count. Each new proposal
+replaces the pending draft in that thread. Imports start disabled; request and confirm activation in the
+importing thread. Changes the owner makes directly in Settings do not require a CLI confirmation.
 `slack policy --dori ID --thread REF` shows matching modes and conflicts. Dori follows the more cautious
 value and tells you in the dock thread. Refresh the lead instructions for each profile after upgrading.
 

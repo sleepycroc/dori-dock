@@ -7,12 +7,16 @@ func modeJSON(_ value: some Encodable) throws -> String {
 }
 
 struct PendingMode: Codable, Hashable, Sendable {
+    enum Action: String, Codable, Sendable { case enable, disable, remove }
+
     let id: String
     let thread: String
     let createdAt: Date
     let mode: SlackMode
     let original: SlackMode?
     let activation: Bool
+    // Ordinary document drafts, including those saved before toggle drafts, have no action.
+    var action: Action?
 
     var valid: Bool {
         guard UUID(uuidString: id) != nil, !SlackContent.containsToken(thread) else { return false }
@@ -46,7 +50,7 @@ struct OwnerConversation {
 
 enum SlackModeCommand {
     case list, templates, show(String), export(String, String)
-    case draft([String: String]), confirm(String), enable(String), disable(String), remove(String), load(String)
+    case draft([String: String]), confirm(String), change(PendingMode.Action, String), load(String)
 
     init(_ words: [String], flags: [String: String]) throws {
         let invalid = UsageError(message: "Invalid Slack mode options. See dori-dock --help.")
@@ -54,9 +58,9 @@ enum SlackModeCommand {
         case ("list", 1, 0): self = .list
         case ("templates", 1, 0): self = .templates
         case ("show", 2, 0): self = .show(words[1])
-        case ("enable", 2, 0): self = .enable(words[1])
-        case ("disable", 2, 0): self = .disable(words[1])
-        case ("remove", 2, 0): self = .remove(words[1])
+        case (let name?, 2, 0):
+            guard let action = PendingMode.Action(rawValue: name) else { throw invalid }
+            self = .change(action, words[1])
         case ("export", 2, 1):
             guard let out = flags["--out"] else { throw invalid }
             self = .export(words[1], out)
@@ -77,7 +81,7 @@ enum SlackModeCommand {
         }
     }
 
-    func run(account: SlackAccount, api: SlackAPI, thread: String?) async throws -> String {
+    func run(account: SlackAccount, api: SlackAPI, thread: String?) async throws -> CLIResult {
         var settings = account.settings
         func find(_ id: String) throws -> SlackMode {
             guard let mode = settings.modes.first(where: { $0.id == id }) else {
@@ -93,14 +97,24 @@ enum SlackModeCommand {
             settings.pendingModes.append(.init(id: UUID().uuidString, thread: conversation.id, createdAt: Date(),
                                                mode: mode, original: nil, activation: true))
         }
+        func stage(_ draft: PendingMode) throws -> CLIResult {
+            try draft.mode.validate()
+            let json = try modeJSON(draft)
+            settings.pendingModes.removeAll { !$0.activation && $0.thread == draft.thread }
+            settings.pendingModes.append(draft)
+            try account.saveBehavior(settings)
+            guard draft.action != nil else { return .success(json) }
+            return CLIResult(exitCode: 64, stdout: json,
+                             stderr: "dori-dock: Change pending. After owner approval, use slack mode confirm with --draft \(draft.id).")
+        }
         let output: String
         switch self {
-        case .list: return try modeJSON(settings.modes)
-        case .templates: return try modeJSON(SlackMode.templates)
-        case .show(let id): return try modeJSON(find(id))
+        case .list: return try .success(modeJSON(settings.modes))
+        case .templates: return try .success(modeJSON(SlackMode.templates))
+        case .show(let id): return try .success(modeJSON(find(id)))
         case .export(let id, let path):
             try find(id).exported().write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
-            return ""
+            return .success()
         case .load(let path):
             let conversation = try owner()
             let mode = try SlackMode.imported(from: Data(contentsOf: URL(fileURLWithPath: path)))
@@ -111,12 +125,20 @@ enum SlackModeCommand {
             let conversation = try owner()
             let original = try flags["--mode-id"].map(find)
             let mode = try await account.draftMode(flags, original: original, api: api)
-            try mode.validate()
-            let draft = PendingMode(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
-                                    mode: mode, original: original, activation: false)
-            settings.pendingModes.removeAll { !$0.activation && $0.thread == conversation.id }
-            settings.pendingModes.append(draft)
-            output = try modeJSON(draft)
+            return try stage(.init(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
+                                   mode: mode, original: original, activation: false))
+        case .change(let action, let id):
+            let conversation = try owner()
+            let original = try find(id)
+            var proposed = original
+            switch action {
+            case .enable: proposed.enabled = true
+            case .disable: proposed.enabled = false
+            case .remove:
+                guard !original.builtIn else { throw UsageError(message: "Disable the built-in mode instead.") }
+            }
+            return try stage(.init(id: UUID().uuidString.lowercased(), thread: conversation.id, createdAt: Date(),
+                                   mode: proposed, original: original, activation: false, action: action))
         case .confirm(let id):
             let conversation = try owner()
             guard let draft = settings.pendingModes.first(where: { !$0.activation && $0.id == id }),
@@ -125,38 +147,30 @@ enum SlackModeCommand {
             }
             try draft.authorize(in: conversation)
             settings.pendingModes.removeAll { $0.id == id }
-            if let index = settings.modes.firstIndex(where: { $0.id == draft.mode.id }) {
-                settings.modes[index] = draft.mode
-            } else { settings.modes.append(draft.mode) }
-            if draft.mode.imported && !draft.mode.enabled { activation(draft.mode, in: conversation) }
-            output = try modeJSON(draft.mode)
-        case .enable(let id), .disable(let id):
-            let conversation = try owner()
-            var mode = try find(id)
-            if case .enable = self {
-                if mode.imported && !mode.enabled {
-                    guard let pending = settings.pendingModes.first(where: { $0.activation && $0.mode == mode }) else {
+            let mode = draft.mode
+            switch draft.action {
+            case .remove:
+                guard !mode.builtIn else { throw UsageError(message: "Disable the built-in mode instead.") }
+                settings.modes.removeAll { $0.id == mode.id }
+                settings.pendingModes.removeAll { $0.mode.id == mode.id }
+                output = ""
+            case .enable, .disable, nil:
+                if mode.imported, mode.enabled, draft.original?.enabled == false {
+                    guard let pending = settings.pendingModes.first(where: { $0.activation && $0.mode == draft.original }) else {
                         throw UsageError(message: "Review and confirm this imported mode in Settings first.")
                     }
                     try pending.authorize(in: conversation)
                     settings.pendingModes.removeAll { $0.id == pending.id }
                 }
-                mode.enabled = true
-            } else if mode.enabled {
-                mode.enabled = false
-                if mode.imported { activation(mode, in: conversation) }
+                if let index = settings.modes.firstIndex(where: { $0.id == mode.id }) {
+                    settings.modes[index] = mode
+                } else { settings.modes.append(mode) }
+                if mode.imported && !mode.enabled { activation(mode, in: conversation) }
+                output = try modeJSON(mode)
             }
-            settings.modes = settings.modes.map { $0.id == id ? mode : $0 }
-            output = try modeJSON(mode)
-        case .remove(let id):
-            _ = try owner()
-            guard try !find(id).builtIn else { throw UsageError(message: "Disable the built-in mode instead.") }
-            settings.modes.removeAll { $0.id == id }
-            settings.pendingModes.removeAll { $0.mode.id == id }
-            output = ""
         }
         try account.saveBehavior(settings)
-        return output
+        return .success(output)
     }
 }
 

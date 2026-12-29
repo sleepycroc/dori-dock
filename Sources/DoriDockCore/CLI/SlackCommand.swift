@@ -76,7 +76,7 @@ struct SlackCommand {
         guard options.isEmpty else { throw usage }
     }
 
-    func run(paths: DockPaths, api: SlackAPI, omo: OmoClient) async throws -> String {
+    func run(paths: DockPaths, api: SlackAPI, omo: OmoClient) async throws -> CLIResult {
         let store = SettingsStore(paths: paths, locations: .init())
         let config = try store.load()
         try store.validate(config)
@@ -97,25 +97,26 @@ struct SlackCommand {
                 guard let token = readLine() else { throw UsageError(message: "Expected a token on stdin.") }
                 try credentials.save(kind: kind, token: token)
             }
-        case .manifest: return try settings.manifest()
+        case .manifest: return try .success(settings.manifest())
         case .mode(let thread, let command):
             do { return try await command.run(account: account(), api: api, thread: thread) }
             catch let error as SettingsValidationError { throw UsageError(message: error.description) }
         case .mention(let thread, let flags):
-            if flags.isEmpty { return try modeJSON(MentionOutput(settings: settings)) }
+            if flags.isEmpty { return try .success(modeJSON(MentionOutput(settings: settings))) }
             let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
             _ = try OwnerConversation(thread, in: threads)
-            return try await account().editMentions(flags, api: api)
+            return try await .success(account().editMentions(flags, api: api))
         case .policy(let thread):
-            guard let thread else { return settings.policy }
-            return try settings.policy(thread: thread, in: ThreadService(profile: profile, paths: paths, omo: omo))
-        case .status: return try await account().status(api: api)
+            guard let thread else { return .success(settings.policy) }
+            let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
+            return try .success(settings.policy(thread: thread, in: threads))
+        case .status: return try await .success(account().status(api: api))
         case .reply(let reply): try await service().reply(reply)
         case .done(let reference, let todo):
             let threads = try ThreadService(profile: profile, paths: paths, omo: omo)
             try threads.store.completeSlackTodo(threadId: threads.requireThread(reference).id, todoId: todo)
         case .read(let channel, let thread, let limit):
-            return try await service().read(channel: channel, thread: thread, limit: limit)
+            return try await .success(service().read(channel: channel, thread: thread, limit: limit))
         case .listen:
             let current = try account()
             guard current.canListen else {
@@ -130,6 +131,6 @@ struct SlackCommand {
                 FileHandle.standardError.write(Data((line + "\n").utf8))
             }
         }
-        return ""
+        return .success()
     }
 }

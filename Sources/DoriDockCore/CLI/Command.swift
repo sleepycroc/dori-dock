@@ -42,7 +42,9 @@ enum Command {
       slack mode --dori ID enable|disable|remove ID --thread REF
       slack mode --dori ID export ID --out PATH
       slack mode --dori ID import --file PATH --thread REF
-      Changes require a non-Slack dock thread. Confirm drafts and enable imports only after a new owner message there.
+      Use a non-Slack dock thread. Enable, disable and remove print a pending draft (exit 64), not a saved change.
+      Show the draft and run confirm with its id only after a new owner approval in that thread.
+      Imports start disabled. Request and confirm enable in the importing thread.
       slack mention --dori ID [--thread REF] (changes require a non-Slack owner thread)
         [--enabled on|off] [--channels all|#name,CID,GID] [--channel-reply #name=notify|answer|default,...]
         [--groups none|here,channel,SID,@handle] [--reply notify|answer] [--lookup known|search]

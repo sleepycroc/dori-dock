@@ -72,11 +72,63 @@ extension SlackServiceTests {
         }
         let remove = await command(["mode", "remove", builtin, "--thread", own])
         XCTAssertEqual(remove.exitCode, 64)
-        let disable = await command(["mode", "disable", builtin, "--thread", own])
-        XCTAssertEqual(disable.exitCode, 0)
+        XCTAssertTrue(remove.stdout.isEmpty)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.modes, [.ownerDefault])
+    }
+
+    func testDisableKeepsNotifyOnlyUntilNewerOwnerMessageAndConfirm() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var fallback = try XCTUnwrap(SlackMode.templates.first { $0.id == "answer-directly" })
+        fallback.situation = .ownerMention
+        profile.slack?.modes.append(fallback)
+        let app = try await linkedService()
+        try await app.ingest(question())
+        let slack = try XCTUnwrap(app.threads.store.threads().first?.id)
+        let own = try ownerMessage()
+        let disable = await command(["mode", "disable", "owner-mention-default", "--thread", own])
+        XCTAssertEqual(disable.exitCode, 64)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMode.enabled, true)
+        let reply = await command(["reply", "--thread", slack, "--text", "Answer"])
+        XCTAssertEqual(reply.exitCode, 64)
+        let posts = await transport.posts
+        XCTAssertTrue(posts.isEmpty)
+        let pending = try JSONDecoder().decode(PendingMode.self, from: Data(disable.stdout.utf8))
+        let confirm = ["mode", "confirm", "--thread", own, "--draft", pending.id]
+        let denied = await command(confirm)
+        XCTAssertEqual(denied.exitCode, 64)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMode.enabled, true)
+        _ = try ownerMessage(own)
+        let applied = await command(confirm)
+        XCTAssertEqual(applied.exitCode, 0, applied.stderr)
         let list = await command(["mode", "list"])
         let modes = try JSONDecoder().decode([SlackMode].self, from: Data(list.stdout.utf8))
-        XCTAssertEqual(modes.map(\.enabled), [false])
+        XCTAssertEqual(modes.map(\.enabled), [false, true])
+        let allowed = await command(["reply", "--thread", slack, "--text", "Answer"])
+        XCTAssertEqual(allowed.exitCode, 0, allowed.stderr)
+    }
+
+    func testEnableAndRemoveRequireSeparateConfirmedDrafts() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var mode = try XCTUnwrap(SlackMode.templates.first)
+        mode.enabled = false
+        profile.slack?.modes.append(mode)
+        try settings.save(.init(profiles: [profile]))
+        for action in ["enable", "remove"] {
+            let own = try ownerMessage()
+            let request = await command(["mode", action, mode.id, "--thread", own])
+            XCTAssertEqual(request.exitCode, 64)
+            XCTAssertEqual(try settings.load().profiles.first?.slack?.modes, [.ownerDefault, mode])
+            let pending = try JSONDecoder().decode(PendingMode.self, from: Data(request.stdout.utf8))
+            let confirm = ["mode", "confirm", "--thread", own, "--draft", pending.id]
+            let denied = await command(confirm)
+            XCTAssertEqual(denied.exitCode, 64)
+            XCTAssertEqual(try settings.load().profiles.first?.slack?.modes, [.ownerDefault, mode])
+            _ = try ownerMessage(own)
+            let applied = await command(confirm)
+            XCTAssertEqual(applied.exitCode, 0, applied.stderr)
+            mode.enabled = true
+        }
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.modes, [.ownerDefault])
     }
 
     func testImportedModeIsIsolatedDisabledAndNeedsOwnerConfirmation() async throws {
@@ -99,16 +151,26 @@ extension SlackServiceTests {
         XCTAssertFalse(mode.builtIn)
         XCTAssertTrue(mode.imported)
         let enable = ["mode", "enable", mode.id, "--thread", own]
-        let denied = await command(enable)
+        let request = await command(enable)
+        XCTAssertEqual(request.exitCode, 64)
+        let pending = try JSONDecoder().decode(PendingMode.self, from: Data(request.stdout.utf8))
+        let confirm = ["mode", "confirm", "--draft", pending.id, "--thread", own]
+        let denied = await command(confirm)
         XCTAssertEqual(denied.exitCode, 64)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.modes.last?.enabled, false)
         _ = try ownerMessage(own)
-        let accepted = await command(enable)
+        let accepted = await command(confirm)
         XCTAssertEqual(accepted.exitCode, 0, accepted.stderr)
         let saved = try settings.load()
         XCTAssertEqual(saved.profiles.last, source)
         XCTAssertEqual(saved.profiles.first?.slack?.modes.last?.enabled, true)
-        let remove = await command(["mode", "remove", mode.id, "--thread", own])
-        XCTAssertEqual(remove.exitCode, 0)
+        let other = try ownerMessage()
+        let remove = await command(["mode", "remove", mode.id, "--thread", other])
+        XCTAssertEqual(remove.exitCode, 64)
+        let removal = try JSONDecoder().decode(PendingMode.self, from: Data(remove.stdout.utf8))
+        _ = try ownerMessage(other)
+        let removed = await command(["mode", "confirm", "--thread", other, "--draft", removal.id])
+        XCTAssertEqual(removed.exitCode, 0, removed.stderr)
         XCTAssertEqual(try settings.load().profiles.first?.slack?.modes, [.ownerDefault])
     }
 
