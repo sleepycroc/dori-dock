@@ -25,7 +25,7 @@ extension SlackService {
         let store = threads.store
         let denied = UsageError(message: "An owner conversation or an authorized message request is required.")
         guard !asOwner || settings.sendAsOwner else { throw UsageError(message: "Sending as owner is disabled.") }
-        if let limit = try store.latestBlockRules(threadId: thread)?.ceiling, limit != .workNow { throw denied }
+        if let action = try store.latestBlockRules(threadId: thread)?.outboundAction, action != .workNow { throw denied }
         guard let link = try store.slackThread(threadId: thread) else { return }
         guard link.teamId == identity.team else { throw denied }
         if try store.ownerInput(link, settings: settings) { return }

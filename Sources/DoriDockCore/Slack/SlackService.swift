@@ -183,7 +183,9 @@ struct SlackService: Sendable {
             throw UsageError(message: "This thread has no Slack link in this workspace.")
         }
         let request = try threads.store.latestSlackRequest(threadId: id)
-        try request.rules?.checkReply(todo: reply.todo != nil, ownerResponded: request.ownerResponded)
+        // A dock owner response clears the restriction; a held Slack command carries its own.
+        let rules = try threads.store.latestBlockRules(threadId: id)
+        try rules?.checkReply(todo: reply.todo != nil)
         let resolution = live.capabilities.requests.resolve(requester: request.requester, channel: link.channelId,
                                                            workType: reply.workType)
         guard reply.todo == nil || resolution.action != .decline else {
@@ -208,6 +210,7 @@ struct SlackService: Sendable {
         }
         let sender = reply.asOwner ? try await account.checkUser(identity, api: api) : token
         guard try threads.store.latestSlackRequest(threadId: id).id == request.id,
+              try threads.store.latestBlockRules(threadId: id) == rules,
               try account.currentPolicy(identity) == (live, blocks) else {
             throw UsageError(message: "The request or settings changed. Read the thread policy again.")
         }

@@ -21,6 +21,7 @@ public struct ProfileForm: Sendable, Equatable {
     /// KEY=value pairs separated by whitespace.
     public var omoEnvironment: String
     public var slack: SlackSettings?
+    public var blocks: DockBlocks?
 
     /// A saved profile's modes and pending mode records change only through their own atomic writes; the form
     /// shows the saved values, and saving the profile keeps them. Without saved Slack settings there are none to
@@ -41,6 +42,7 @@ public struct ProfileForm: Sendable, Equatable {
         id = profile?.id ?? ""
         name = profile?.name ?? ""
         slack = profile?.slack
+        blocks = profile?.blocks
         workingDirectory = profile?.workingDirectory ?? ""
         configPath = profile?.configPath ?? DoriProfile.defaultConfigPath
         stateDirOverride = profile?.stateDirOverride ?? ""
@@ -72,7 +74,7 @@ public struct ProfileForm: Sendable, Equatable {
             id: id, name: name, workingDirectory: workingDirectory,
             configPath: configPath.isEmpty ? DoriProfile.defaultConfigPath : configPath,
             stateDirOverride: stateDirOverride.isEmpty ? nil : stateDirOverride,
-            runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead, slack: slack
+            runtime: runtime, leadSession: session.isEmpty ? nil : session, delivery: lead, slack: slack, blocks: blocks
         )
     }
 

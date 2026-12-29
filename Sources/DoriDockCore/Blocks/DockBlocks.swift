@@ -121,7 +121,7 @@ public struct CustomStatus: Codable, Hashable, Sendable, Identifiable {
 
 public struct BlockDraft: Codable, Hashable, Sendable, Identifiable {
     enum Change: Codable, Hashable, Sendable {
-        case rule(original: DockRule?, proposed: DockRule?)
+        case rule(original: DockRule?, proposed: DockRule?, snapshot: DefaultRuleSnapshot?)
         case views(original: [DockView], proposed: [DockView])
         case status(original: CustomStatus?, proposed: CustomStatus?)
     }

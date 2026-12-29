@@ -569,7 +569,7 @@ struct SlackProfileEditorState: Equatable {
 
     /// Saves an edited or added profile while serializing against concurrent `dori-dock slack mention`
     /// writes under the data-root exclusive lock so untouched `ownerMention` settings are preserved. An edited
-    /// profile keeps its latest saved modes, pending mode records, and Default mode behavior fields (capabilities,
+    /// profile keeps its latest saved blocks, modes, pending mode records, and Default mode behavior fields (capabilities,
     /// whoCanAsk, readScope, sendAsOwner, sharing), which only their own actions write, and never writes the form's
     /// stale copy.
     static func saveProfile(
@@ -583,6 +583,7 @@ struct SlackProfileEditorState: Equatable {
             var nextBaseline = baselineOwnerMention
             try store.update(id: form.id) { latestSaved in
                 var workingForm = nextForm
+                workingForm.blocks = latestSaved.blocks
                 workingForm.adoptSavedModes(from: latestSaved.slack)
                 if let savedSlack = latestSaved.slack {
                     workingForm.adoptSavedBehavior(from: savedSlack)
