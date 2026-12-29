@@ -307,21 +307,73 @@ final class AppModel {
 
     @discardableResult
     func updateBlocks(_ transform: (inout DockBlocks) throws -> Void) -> Bool {
-        guard let profileId = selectedProfile?.id else { return false }
         do {
-            try settingsStore.update(id: profileId) { latest in
-                var updated = latest
-                var currentBlocks = latest.blocks ?? DockBlocks()
-                try transform(&currentBlocks)
-                updated.blocks = currentBlocks
-                return updated
-            }
-            try state.reload(from: settingsStore)
-            refresh()
+            try modifyBlocks(transform)
             return true
         } catch {
             lastError = String(describing: error)
             return false
+        }
+    }
+
+    func modifyBlocks(_ transform: (inout DockBlocks) throws -> Void) throws {
+        guard let profileId = selectedProfile?.id else { return }
+        try settingsStore.update(id: profileId) { latest in
+            var updated = latest
+            var currentBlocks = latest.blocks ?? DockBlocks()
+            try transform(&currentBlocks)
+            updated.blocks = currentBlocks
+            return updated
+        }
+        try state.reload(from: settingsStore)
+        refresh()
+    }
+
+    func addView(_ view: DockView) throws {
+        try modifyBlocks { blocks in
+            var views = blocks.effectiveViews
+            views.append(view)
+            blocks.views = views
+        }
+    }
+
+    func renameView(id: String, name: String) throws {
+        try modifyBlocks { blocks in
+            var views = blocks.effectiveViews
+            guard let index = views.firstIndex(where: { $0.id == id }) else {
+                throw SidebarViewValidationError.missingView
+            }
+            views[index].name = name
+            blocks.views = views
+        }
+    }
+
+    func deleteView(id: String) throws {
+        try modifyBlocks { blocks in
+            var views = blocks.effectiveViews
+            guard views.contains(where: { $0.id == id }) else {
+                throw SidebarViewValidationError.missingView
+            }
+            views.removeAll { $0.id == id }
+            blocks.views = views
+        }
+    }
+
+    func setViewGroupBy(id: String, prefix: String?) throws {
+        if let prefix {
+            guard !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !prefix.contains(where: \.isNewline),
+                  !sidebarTextContainsToken(prefix) else {
+                throw SettingsValidationError.slackTokenInRules
+            }
+        }
+        try modifyBlocks { blocks in
+            var views = blocks.effectiveViews
+            guard let index = views.firstIndex(where: { $0.id == id }) else {
+                throw SidebarViewValidationError.missingView
+            }
+            views[index].groupByLabelPrefix = prefix
+            blocks.views = views
         }
     }
 

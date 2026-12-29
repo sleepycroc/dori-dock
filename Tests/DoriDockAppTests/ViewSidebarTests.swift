@@ -5,6 +5,66 @@ import SwiftUI
 import Testing
 
 @MainActor
+private final class HostedSidebarViewsHarness: ObservableObject {
+    @Published var viewsState = SidebarViewsEditorState()
+}
+
+private struct HostedSidebarWithViewsHarness: View {
+    let profile: DoriProfile
+    @ObservedObject var harness: HostedSidebarViewsHarness
+
+    var body: some View {
+        ThreadSidebar(
+            profile: profile,
+            viewsState: $harness.viewsState,
+            presentsModals: false
+        )
+    }
+}
+
+private struct HostedAddViewEditor: View {
+    @ObservedObject var harness: HostedSidebarViewsHarness
+    let model: AppModel
+    var onCreated: ((DockView) -> Void)? = nil
+
+    var body: some View {
+        if harness.viewsState.addDraft != nil {
+            AddViewSheet(
+                draft: Binding(
+                    get: { harness.viewsState.addDraft ?? AddViewDraft() },
+                    set: { harness.viewsState.addDraft = $0 }
+                ),
+                customStatuses: model.customStatuses,
+                onCancel: { harness.viewsState.cancelAdding() },
+                onAdd: {
+                    if let created = harness.viewsState.commitAdd(in: model) {
+                        onCreated?(created)
+                    }
+                }
+            )
+        }
+    }
+}
+
+private struct HostedRenameViewEditor: View {
+    @ObservedObject var harness: HostedSidebarViewsHarness
+    let model: AppModel
+
+    var body: some View {
+        if let current = harness.viewsState.renameDraft {
+            RenameViewSheet(
+                draft: Binding(
+                    get: { harness.viewsState.renameDraft ?? current },
+                    set: { harness.viewsState.renameDraft = $0 }
+                ),
+                onCancel: { harness.viewsState.cancelRenaming() },
+                onSave: { _ = harness.viewsState.commitRename(in: model) }
+            )
+        }
+    }
+}
+
+@MainActor
 @Suite(.serialized)
 struct ViewSidebarTests {
     private static let keepAliveWindow: NSWindow = {
@@ -106,8 +166,25 @@ struct ViewSidebarTests {
 
     func sidebarViewButtons(in view: NSView) -> [NSButton] {
         buttons(in: view)
-            .filter { $0.convert($0.bounds, to: view).minX < 120 }
+            .filter { $0.title != "Add View" && $0.convert($0.bounds, to: view).minX < 120 }
             .sorted { $0.convert($0.bounds, to: view).minY < $1.convert($1.bounds, to: view).minY }
+    }
+
+    func sidebarAddViewButton(in view: NSView) -> NSButton? {
+        if let byTitle = buttons(in: view).first(where: { $0.title == "Add View" }) {
+            return byTitle
+        }
+        let trailing = buttons(in: view)
+            .filter { $0.convert($0.bounds, to: view).minX >= 120 }
+            .sorted { $0.convert($0.bounds, to: view).minY < $1.convert($1.bounds, to: view).minY }
+        return trailing.count >= 2 ? trailing[1] : nil
+    }
+
+    func textFields(in view: NSView) -> [NSTextField] {
+        descendants(of: view).compactMap { candidate in
+            guard let field = candidate as? NSTextField, !field.isHiddenOrHasHiddenAncestor else { return nil }
+            return field
+        }
     }
 
     @Test func appModelExposesBlocksLabelsPlacementCustomStatusAndSlackLinked() throws {
@@ -572,5 +649,169 @@ struct ViewSidebarTests {
         settleLayout(hosted.view)
         #expect(model.placement(for: "t-main-working") == .main)
         #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working", "t-main-custom"])
+    }
+
+    @Test func viewRenameDeleteGroupByAndAddPersistToSettingsJsonOnLatestDiskStateAndSurviveReload() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+        let settingsStore = SettingsStore(paths: fixture.paths, locations: ProfileLocations())
+        let profile = try #require(model.selectedProfile)
+
+        // Initially blocks.views is nil on disk (defaults are computed).
+        #expect(try settingsStore.load().profiles.first?.blocks?.views == nil)
+
+        let harness = HostedSidebarViewsHarness()
+        let hostedSidebar = render(
+            HostedSidebarWithViewsHarness(profile: profile, harness: harness)
+                .environment(model),
+            width: 320,
+            height: 860
+        )
+        defer { close(hostedSidebar) }
+
+        // 1. Delete a default view ("Waiting", id: "waiting") -> first edit persists the full remaining list (4 views),
+        //    and deleting a default keeps it deleted across store and AppModel reloads.
+        #expect(harness.viewsState.deleteView(id: "waiting", in: model))
+        settleLayout(hostedSidebar.view)
+
+        let persistedAfterDelete = try #require(try settingsStore.load().profiles.first?.blocks?.views)
+        #expect(persistedAfterDelete.map(\.id) == ["main", "slackDori", "working", "done"])
+        #expect(sidebarViewButtons(in: hostedSidebar.view).count == 4)
+
+        let reloadedAfterDelete = AppModel(paths: fixture.paths, runsPeriodicSync: false)
+        #expect(reloadedAfterDelete.effectiveViews.map(\.id) == ["main", "slackDori", "working", "done"])
+
+        // 2. Rename "My conversations" via RenameViewSheet -> blank rejected inline, valid name persists to disk.
+        let mainView = try #require(model.effectiveViews.first { $0.id == "main" })
+        harness.viewsState.beginRenaming(mainView)
+        do {
+            let hostedRename = render(HostedRenameViewEditor(harness: harness, model: model), width: 380, height: 200)
+            defer { close(hostedRename) }
+
+            let nameField = try #require(textFields(in: hostedRename.view).first { $0.isEditable })
+            #expect(nameField.stringValue == "My conversations")
+
+            harness.viewsState.renameDraft?.name = "   "
+            #expect(harness.viewsState.commitRename(in: model) == false)
+            settleLayout(hostedRename.view)
+            #expect(harness.viewsState.renameDraft?.errorMessage == "Enter a view name.")
+            #expect(textFields(in: hostedRename.view).map(\.stringValue).contains("Enter a view name."))
+
+            harness.viewsState.renameDraft?.name = "Direct threads"
+            #expect(harness.viewsState.commitRename(in: model) == true)
+            settleLayout(hostedRename.view)
+            #expect(harness.viewsState.renameDraft == nil)
+        }
+        #expect(try settingsStore.load().profiles.first?.blocks?.views?.first?.name == "Direct threads")
+
+        // 3. Group by label submenu exposes "None" plus dynamic prefixes from threads ("channel:", "repo:", "source:").
+        let renamedMain = try #require(model.effectiveViews.first { $0.id == "main" })
+        let viewMenu = ViewContextMenuModel(view: renamedMain, availablePrefixes: model.availableLabelPrefixes)
+        #expect(viewMenu.groupOptions == [
+            .init(prefix: nil, title: "None", isSelected: true),
+            .init(prefix: "channel:", title: "channel:", isSelected: false),
+            .init(prefix: "repo:", title: "repo:", isSelected: false),
+            .init(prefix: "source:", title: "source:", isSelected: false),
+        ])
+        #expect(harness.viewsState.setGroupBy(id: "main", prefix: "repo:", in: model))
+        settleLayout(hostedSidebar.view)
+        #expect(try settingsStore.load().profiles.first?.blocks?.views?.first?.groupByLabelPrefix == "repo:")
+        #expect(try renderedOutlineStructure(in: hostedSidebar.view, model: model).groupRows == [0, 3, 5])
+
+        let groupedMenu = ViewContextMenuModel(
+            view: try #require(model.effectiveViews.first { $0.id == "main" }),
+            availablePrefixes: model.availableLabelPrefixes
+        )
+        #expect(groupedMenu.groupOptions.first { $0.prefix == "repo:" }?.isSelected == true)
+        #expect(harness.viewsState.setGroupBy(id: "main", prefix: nil, in: model))
+        settleLayout(hostedSidebar.view)
+        #expect(try settingsStore.load().profiles.first?.blocks?.views?.first?.groupByLabelPrefix == nil)
+
+        // 4. Concurrent external settings write (e.g. CLI adding a rule) before clicking "Add View" and submitting:
+        //    Add View writes through SettingsStore.update on the latest disk state without clobbering the rule.
+        let concurrentRule = DockRule(
+            id: "cli-rule",
+            name: "CLI PR rule",
+            when: .prOpened,
+            conditions: .init(origins: ["sleepycroc/dori-dock"]),
+            action: .workNow,
+            placement: .newConversation
+        )
+        try settingsStore.update(id: profile.id) { latest in
+            var next = latest
+            var blocks = next.blocks ?? DockBlocks()
+            blocks.rules.append(concurrentRule)
+            next.blocks = blocks
+            return next
+        }
+
+        let addViewTrigger = try #require(sidebarAddViewButton(in: hostedSidebar.view))
+        addViewTrigger.performClick(nil)
+        #expect(harness.viewsState.addDraft != nil)
+
+        var createdView: DockView?
+        do {
+            let hostedAdd = render(
+                HostedAddViewEditor(harness: harness, model: model) { createdView = $0 },
+                width: 440,
+                height: 560
+            )
+            defer { close(hostedAdd) }
+
+            // Verify the hosted AddViewSheet renders editable Name, Labels, and Last N days fields plus filter toggles.
+            let editableFields = textFields(in: hostedAdd.view).filter(\.isEditable)
+            #expect(editableFields.count == 3)
+
+            // Invalid days validation check renders inline error in the hosted sheet.
+            harness.viewsState.addDraft?.name = "Alpha GitHub Reviews"
+            harness.viewsState.addDraft?.lastDaysText = "0"
+            #expect(harness.viewsState.commitAdd(in: model) == nil)
+            settleLayout(hostedAdd.view)
+            #expect(harness.viewsState.addDraft?.errorMessage == "Enter a positive number of days, or leave it blank.")
+            #expect(textFields(in: hostedAdd.view).map(\.stringValue)
+                .contains("Enter a positive number of days, or leave it blank."))
+
+            // Set placement (.main), status (custom:review), source (.github), label (repo:alpha), last N days (7).
+            harness.viewsState.addDraft?.placements = [.main]
+            harness.viewsState.addDraft?.statuses = ["custom:review"]
+            harness.viewsState.addDraft?.sources = [.github]
+            harness.viewsState.addDraft?.labelsText = "repo:alpha"
+            harness.viewsState.addDraft?.lastDaysText = "7"
+            createdView = harness.viewsState.commitAdd(in: model)
+            settleLayout(hostedAdd.view)
+            #expect(harness.viewsState.addDraft == nil)
+        }
+
+        let added = try #require(createdView)
+        #expect(added.name == "Alpha GitHub Reviews")
+        #expect(added.filter == DockView.Filter(
+            placements: [.main],
+            statuses: ["custom:review"],
+            sources: [.github],
+            labels: ["repo:alpha"],
+            lastDays: 7
+        ))
+
+        settleLayout(hostedSidebar.view)
+        let updatedViewButtons = sidebarViewButtons(in: hostedSidebar.view)
+        #expect(updatedViewButtons.count == 5)
+        // Select the newly added view in the hosted sidebar and confirm it shows only t-main-custom.
+        updatedViewButtons[4].performClick(nil)
+        settleLayout(hostedSidebar.view)
+        #expect(try renderedOutlineStructure(in: hostedSidebar.view, model: model).threadIds == ["t-main-custom"])
+
+        // Reload from disk in a fresh SettingsStore and fresh AppModel: rename, delete, add, AND concurrent CLI rule all survived.
+        let diskProfile = try #require(try settingsStore.load().profiles.first)
+        #expect(diskProfile.blocks?.rules == [concurrentRule])
+        #expect(diskProfile.blocks?.views?.map(\.name) == [
+            "Direct threads", "Slack Dori", "In progress", "Done", "Alpha GitHub Reviews",
+        ])
+
+        let reloadedModel = AppModel(paths: fixture.paths, runsPeriodicSync: false)
+        #expect(reloadedModel.effectiveViews.map(\.name) == [
+            "Direct threads", "Slack Dori", "In progress", "Done", "Alpha GitHub Reviews",
+        ])
+        #expect(reloadedModel.blocks.rules == [concurrentRule])
     }
 }

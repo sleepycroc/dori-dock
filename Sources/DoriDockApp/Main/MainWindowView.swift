@@ -196,14 +196,29 @@ struct ThreadContextMenuModel: Equatable {
 
 struct ThreadSidebar: View {
     let profile: DoriProfile
+    private let externalViewsState: Binding<SidebarViewsEditorState>?
+    private let presentsModals: Bool
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var selectedViewId: String? = SidebarSections.defaultViewId
+    @State private var internalViewsState = SidebarViewsEditorState()
 
-    init(profile: DoriProfile, initialViewId: String? = SidebarSections.defaultViewId, initialQuery: String = "") {
+    init(
+        profile: DoriProfile,
+        initialViewId: String? = SidebarSections.defaultViewId,
+        initialQuery: String = "",
+        viewsState: Binding<SidebarViewsEditorState>? = nil,
+        presentsModals: Bool = true
+    ) {
         self.profile = profile
+        self.externalViewsState = viewsState
+        self.presentsModals = presentsModals
         _selectedViewId = State(initialValue: initialViewId)
         _query = State(initialValue: initialQuery)
+    }
+
+    private var viewsState: Binding<SidebarViewsEditorState> {
+        externalViewsState ?? $internalViewsState
     }
 
     var body: some View {
@@ -229,15 +244,69 @@ struct ThreadSidebar: View {
                 selectedViewId = resolvedId
             }
         }
+        .sheet(isPresented: Binding(
+            get: { presentsModals && viewsState.wrappedValue.addDraft != nil },
+            set: { if !$0 { viewsState.wrappedValue.cancelAdding() } }
+        )) {
+            if let draftBinding = addDraftBinding {
+                AddViewSheet(
+                    draft: draftBinding,
+                    customStatuses: model.customStatuses,
+                    onCancel: { viewsState.wrappedValue.cancelAdding() },
+                    onAdd: {
+                        if let created = viewsState.wrappedValue.commitAdd(in: model) {
+                            selectedViewId = created.id
+                        }
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { presentsModals && viewsState.wrappedValue.renameDraft != nil },
+            set: { if !$0 { viewsState.wrappedValue.cancelRenaming() } }
+        )) {
+            if let draftBinding = renameDraftBinding {
+                RenameViewSheet(
+                    draft: draftBinding,
+                    onCancel: { viewsState.wrappedValue.cancelRenaming() },
+                    onSave: { _ = viewsState.wrappedValue.commitRename(in: model) }
+                )
+            }
+        }
+    }
+
+    private var addDraftBinding: Binding<AddViewDraft>? {
+        guard viewsState.wrappedValue.addDraft != nil else { return nil }
+        return Binding(
+            get: { viewsState.wrappedValue.addDraft ?? AddViewDraft() },
+            set: { viewsState.wrappedValue.addDraft = $0 }
+        )
+    }
+
+    private var renameDraftBinding: Binding<RenameViewDraft>? {
+        guard let current = viewsState.wrappedValue.renameDraft else { return nil }
+        return Binding(
+            get: { viewsState.wrappedValue.renameDraft ?? current },
+            set: { viewsState.wrappedValue.renameDraft = $0 }
+        )
     }
 
     private func viewsSection(_ sections: SidebarSections) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let prefixes = model.availableLabelPrefixes
+        return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text("Views")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button {
+                    viewsState.wrappedValue.beginAdding()
+                } label: {
+                    Label("Add View", systemImage: "plus")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.link)
+                .help("Add View")
             }
             .padding(.horizontal, 12)
             .padding(.top, 4)
@@ -251,6 +320,7 @@ struct ThreadSidebar: View {
                     .padding(.vertical, 6)
             } else {
                 ForEach(sections.views) { entry in
+                    let menu = ViewContextMenuModel(view: entry.view, availablePrefixes: prefixes)
                     SidebarViewRow(
                         entry: entry,
                         isSelected: !sections.isSearching && sections.selectedView?.id == entry.view.id,
@@ -259,6 +329,32 @@ struct ThreadSidebar: View {
                             if sections.isSearching { query = "" }
                         }
                     )
+                    .contextMenu {
+                        Button("Rename…") {
+                            viewsState.wrappedValue.beginRenaming(entry.view)
+                        }
+                        Menu("Group by label") {
+                            ForEach(menu.groupOptions) { option in
+                                Button {
+                                    _ = viewsState.wrappedValue.setGroupBy(
+                                        id: entry.view.id,
+                                        prefix: option.prefix,
+                                        in: model
+                                    )
+                                } label: {
+                                    if option.isSelected {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(verbatim: option.title)
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Delete", role: .destructive) {
+                            _ = viewsState.wrappedValue.deleteView(id: entry.view.id, in: model)
+                        }
+                    }
                     .padding(.horizontal, 6)
                 }
             }
