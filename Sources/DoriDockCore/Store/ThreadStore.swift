@@ -43,7 +43,13 @@ public final class ThreadStore: @unchecked Sendable {
     }
 
     private static let threadColumns = """
-        id, title, status, created_at, updated_at, lane_key, lane_status, lane_session, last_seen_at, finished_at
+        id, title, status, created_at, updated_at, lane_key, lane_status, lane_session, last_seen_at, finished_at,
+        placement, source, custom_status
+        """
+
+    private static let selectThreads = """
+        SELECT \(threadColumns), (SELECT json_group_array(label) FROM
+            (SELECT label FROM thread_labels WHERE thread_id = threads.id ORDER BY label)) FROM threads
         """
 
     public func createThread(_ thread: DockThread) throws {
@@ -59,36 +65,68 @@ public final class ThreadStore: @unchecked Sendable {
 
     private func insert(_ thread: DockThread, ifAbsent: Bool) throws {
         let conflict = ifAbsent ? " ON CONFLICT(id) DO NOTHING" : ""
-        try write("INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\(conflict)", [
-            .text(thread.id), .text(thread.title), .text(thread.status.rawValue),
-            .date(thread.createdAt), .date(thread.updatedAt), .text(thread.lane?.laneKey),
-            .text(thread.lane?.laneStatus), .text(thread.lane?.session), .date(thread.lastSeenAt),
-            .date(thread.finishedAt),
-        ])
+        try transaction { db in
+            guard try db.change("""
+                INSERT INTO threads (\(Self.threadColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\(conflict)
+                """, [
+                    .text(thread.id), .text(thread.title), .text(thread.status.rawValue),
+                    .date(thread.createdAt), .date(thread.updatedAt), .text(thread.lane?.laneKey),
+                    .text(thread.lane?.laneStatus), .text(thread.lane?.session), .date(thread.lastSeenAt),
+                    .date(thread.finishedAt), .text(thread.placement.rawValue), .text(thread.source.rawValue),
+                    .text(thread.customStatus),
+                ]) else { return false }
+            try Self.insertLabels(thread.labels, for: thread.id, in: db)
+            return true
+        }
+    }
+
+    static func insertLabels(_ labels: [String], for id: String, in db: SQLite) throws {
+        for label in labels {
+            _ = try db.change("INSERT OR IGNORE INTO thread_labels VALUES (?, ?)", [.text(id), .text(label)])
+        }
+    }
+
+    public func labels(threadId: String) throws -> [String] {
+        try readRows("SELECT label FROM thread_labels WHERE thread_id = ? ORDER BY label", [.text(threadId)]) {
+            $0.text(0)
+        }.compactMap { $0 }
+    }
+
+    public func setCustomStatus(threadId: String, statusId: String?) throws {
+        try update(threadId, "custom_status = ?", [.text(statusId)])
+    }
+
+    public func setPlacement(threadId: String, _ placement: ThreadPlacement) throws {
+        try update(threadId, "placement = ?, pulled_out_at = ?",
+                   [.text(placement.rawValue), .date(placement == .main ? Date() : nil)])
     }
 
     private static func decodeThread(_ row: Row) throws -> DockThread {
-        guard let id = row.text(0), let status = row.text(2).flatMap(ThreadStatus.init(rawValue:)) else {
+        guard let id = row.text(0), let status = row.text(2).flatMap(ThreadStatus.init(rawValue:)),
+              let placement = row.text(10).flatMap(ThreadPlacement.init(rawValue:)),
+              let source = row.text(11).flatMap(DockSource.init(rawValue:)), let labels = row.text(13) else {
             throw ThreadStoreError.invalidRow
         }
         return DockThread(
             id: id, title: row.text(1), status: status, createdAt: row.date(3), updatedAt: row.date(4),
             lane: row.text(5).map { LaneLink(laneKey: $0, laneStatus: row.text(6), session: row.text(7)) },
             lastSeenAt: sqlite3_column_type(row.statement, 8) == SQLITE_NULL ? nil : row.date(8),
-            finishedAt: sqlite3_column_type(row.statement, 9) == SQLITE_NULL ? nil : row.date(9)
+            finishedAt: sqlite3_column_type(row.statement, 9) == SQLITE_NULL ? nil : row.date(9),
+            placement: placement, source: source, customStatus: row.text(12),
+            labels: try JSONDecoder().decode([String].self, from: Data(labels.utf8))
         )
     }
 
     public func thread(id: String) throws -> DockThread? {
         try lock.withLock {
-            try database.query("SELECT \(Self.threadColumns) FROM threads WHERE id = ?",
+            try database.query("\(Self.selectThreads) WHERE id = ?",
                                [.text(id)], decode: Self.decodeThread).first
         }
     }
 
     public func threads() throws -> [DockThread] {
         try lock.withLock {
-            try database.query("SELECT \(Self.threadColumns) FROM threads ORDER BY updated_at DESC, id",
+            try database.query("\(Self.selectThreads) ORDER BY updated_at DESC, id",
                                decode: Self.decodeThread)
         }
     }
@@ -158,7 +196,7 @@ public final class ThreadStore: @unchecked Sendable {
     public func messages(threadId: String) throws -> [DockMessage] {
         try lock.withLock {
             try database.query("""
-                SELECT \(Self.messageColumns) FROM messages WHERE thread_id = ? ORDER BY created_at, rowid
+                SELECT \(Self.messageColumns), requester_thread FROM messages WHERE thread_id = ? ORDER BY created_at, rowid
                 """, [.text(threadId)]) { row in
                 guard let id = row.text(0), let thread = row.text(1),
                       let role = row.text(2).flatMap(MessageRole.init(rawValue:)),
@@ -176,6 +214,7 @@ public final class ThreadStore: @unchecked Sendable {
                 }
                 message.slackVia = row.text(11).flatMap(SlackVia.init(rawValue:))
                 message.slackMention = row.text(12).flatMap(SlackMention.init(rawValue:))
+                message.requesterThread = row.text(13)
                 return message
             }
         }

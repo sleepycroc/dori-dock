@@ -77,6 +77,9 @@ public struct DockCLI: Sendable {
             }
         }
         do {
+            if let name = arguments.first, ["rule", "view", "status", "thread"].contains(name) {
+                return try BlockCommand(arguments).run(paths: paths)
+            }
             let (id, command) = try Command.parse(arguments)
             let settings = SettingsStore(paths: paths, locations: .init())
             let configuration = try settings.load()

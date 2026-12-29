@@ -259,6 +259,8 @@ struct ThreadStoreTests {
         #expect(sqlite3_column_int(statement, 0) == 6)
         try #require(sqlite3_step(statement) == SQLITE_ROW)
         #expect(sqlite3_column_int(statement, 0) == 7)
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        #expect(sqlite3_column_int(statement, 0) == 8)
         #expect(sqlite3_step(statement) == SQLITE_DONE)
     }
 }

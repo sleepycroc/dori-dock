@@ -74,10 +74,10 @@ public struct SlackRequestPolicy: Codable, Hashable, Sendable {
         return (action, matches.map { "\($0)=\($1.rawValue)" })
     }
 
-    func instructions(requester: String, channel: String) -> String {
+    func instructions(requester: String, channel: String, display: (Action) -> String = { $0.rawValue }) -> String {
         func decision(_ type: SlackWorkType?) -> String {
             let result = resolve(requester: requester, channel: channel, workType: type)
-            return result.action.rawValue + (result.conflict.isEmpty ? "" : " (conflict: \(result.conflict.joined(separator: ", ")))")
+            return display(result.action) + (result.conflict.isEmpty ? "" : " (conflict: \(result.conflict.joined(separator: ", ")))")
         }
         let table = SlackWorkType.allCases.map { "\($0.rawValue): \(decision($0))" }.joined(separator: "\n")
         return """

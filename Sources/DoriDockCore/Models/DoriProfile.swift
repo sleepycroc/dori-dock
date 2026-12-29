@@ -68,6 +68,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
     public var delivery: LeadDelivery
     public var slack: SlackSettings?
     public var github: GitHubSettings?
+    public var blocks: DockBlocks?
 
     public static let defaultConfigPath = "~/.dori/config.json"
 
@@ -81,7 +82,8 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         leadSession: String? = nil,
         delivery: LeadDelivery = .inboundFile,
         slack: SlackSettings? = nil,
-        github: GitHubSettings? = nil
+        github: GitHubSettings? = nil,
+        blocks: DockBlocks? = nil
     ) {
         self.id = id
         self.name = name
@@ -93,6 +95,7 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         self.delivery = delivery
         self.slack = slack
         self.github = github
+        self.blocks = blocks
     }
 
     public init(from decoder: Decoder) throws {
@@ -108,5 +111,6 @@ public struct DoriProfile: Codable, Hashable, Sendable, Identifiable {
         delivery = try values.decodeIfPresent(LeadDelivery.self, forKey: .delivery) ?? .inboundFile
         slack = try values.decodeIfPresent(SlackSettings.self, forKey: .slack)
         github = try values.decodeIfPresent(GitHubSettings.self, forKey: .github)
+        blocks = try values.decodeIfPresent(DockBlocks.self, forKey: .blocks)
     }
 }

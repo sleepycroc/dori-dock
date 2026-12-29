@@ -15,7 +15,7 @@ struct SlackRouting {
     let via: SlackVia
     let mention: SlackMention?
 
-    init?(event: SlackEvent, channel: SlackChannel, settings: SlackSettings) {
+    init?(event: SlackEvent, channel: SlackChannel, settings: SlackSettings, postReply: Bool = false) {
         guard let raw = event.text, let bot = settings.botUserId else { return nil }
         if channel.direct {
             guard channel.id.hasPrefix("D"), event.type == "message",
@@ -41,6 +41,13 @@ struct SlackRouting {
         }
         text = SlackContent.containsToken(raw) ? SlackContent.redacted(raw) :
             SlackContent.redacted(body.trimmingCharacters(in: .whitespacesAndNewlines))
+        if postReply {
+            if let owner = settings.ownerMention.ownerUserId, event.user == owner { return nil }
+            guard !text.isEmpty else { return nil }
+            via = .followUp
+            mention = nil
+            return
+        }
         if let owner = settings.ownerMention.ownerUserId, event.user == owner {
             let flags = settings.capabilities.ownerCommands
             guard event.subtype == nil, event.botId == nil, event.botProfile == nil, event.appId == nil,

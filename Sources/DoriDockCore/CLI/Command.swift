@@ -34,6 +34,20 @@ enum Command {
       github disconnect --dori ID
       github status --dori ID
 
+    Rules and views:
+      rule|view|status list --dori ID [--json]
+      rule draft --dori ID --thread REF (add|edit|remove|enable|disable) [--rule R] [--name N]
+        [--when K] [--sender S]... [--origin O]... [--requester owner|other] [--action A] [--placement P] [--does TEXT]
+        K: \(DockEventKind.allCases.map(\.rawValue).joined(separator: "|"))
+        A: notifyOnly|todo|summarize|watch|reply|workNow. P: original|slackDori|newConversation.
+      view draft --dori ID --thread REF (add|rename|remove|edit|move) [--view V] [--name N] [--position N (1-based)]
+        [--placement main|slackDori]... [--status working|waiting|done|custom:ID]... [--source dock|slack|github]...
+        [--label L]... [--days N] [--group-by PREFIX]
+      status draft --dori ID --thread REF (add|rename|remove) [--status S] [--name N]
+      rule|view|status confirm --dori ID --thread REF --draft D (after a newer owner approval)
+      thread status --dori ID --thread REF --set ID|none
+      thread placement --dori ID --thread REF --set main|slackDori
+
     Slack (create an app-level token with connections:write separately):
       slack reply --dori ID --thread REF --text T [--todo T] [--as-owner] [--work-type TYPE]
       slack post --dori ID --thread REF --channel <#name|C/G/D/U ID> --text T [--as-owner]
