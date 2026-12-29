@@ -10,6 +10,7 @@ struct ProfileEditor: View {
     @State private var rulesState = RulesEditorState()
     @State private var viewsState = ViewsEditorState()
     @State private var statusesState = StatusesEditorState()
+    @State private var githubConnection: GitHubConnectionModel?
     @State private var invalidField: ProfileForm.Field?
     @State private var message = ""
     private let originalProfile: DoriProfile?
@@ -68,9 +69,17 @@ struct ProfileEditor: View {
                     savedProfile: liveSavedProfile,
                     store: blocksStore
                 )
+                if let githubConnection {
+                    GitHubSection(connection: githubConnection)
+                } else {
+                    Section("GitHub") {
+                        deliveryCaption("Save this profile to connect GitHub.")
+                    }
+                }
                 PendingDraftsSection(drafts: (liveSavedProfile?.blocks ?? form.blocks)?.pending ?? [])
             }
             .formStyle(.grouped)
+            .onAppear { makeGitHubConnection() }
             .onChange(of: form) { message = "" }
             .onChange(of: model.profiles) { syncSavedBlocks() }
             Divider()
@@ -161,6 +170,16 @@ struct ProfileEditor: View {
     private func syncSavedBlocks() {
         guard let saved = liveSavedProfile else { return }
         form.adoptSavedBlocksProfile(saved, baselineOwnerMention: &baselineOwnerMention)
+        githubConnection?.adoptSaved(login: saved.github?.login)
+    }
+
+    private func makeGitHubConnection() {
+        guard githubConnection == nil, let id = originalProfile?.id else { return }
+        githubConnection = GitHubConnectionModel(
+            account: model.githubAccount(profileId: id),
+            login: liveSavedProfile?.github?.login,
+            onSaved: { [model] _ in model.reloadSettings() }
+        )
     }
 
     @ViewBuilder

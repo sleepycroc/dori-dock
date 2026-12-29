@@ -96,6 +96,26 @@ struct HostedViewEditorView: View {
     }
 }
 
+private struct GitHubUserFixture: GitHubTransport {
+    let login: String
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url, url.path.hasSuffix("/user"), request.httpMethod == "GET",
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [:]) else {
+            throw URLError(.badURL)
+        }
+        return (Data(#"{"login":"\#(login)","id":42}"#.utf8), response)
+    }
+}
+
+private struct HostedGitHubFormView: View {
+    let connection: GitHubConnectionModel
+
+    var body: some View {
+        Form { GitHubSection(connection: connection) }.formStyle(.grouped)
+    }
+}
+
 @MainActor
 @Suite(.serialized)
 struct BlocksSettingsUITests {
@@ -356,5 +376,59 @@ struct BlocksSettingsUITests {
         #expect(try fixture.work().blocks?.statuses.isEmpty == true)
         // After removal, thread falls back to builtin .working and matches "In progress"
         #expect(try fixture.work().blocks?.threads(in: workingView, threads: [thread], now: now).first?.threads.map(\.id) == ["t1"])
+    }
+
+    @Test func githubConnectMismatchAndDisconnectNeverRenderTheToken() async throws {
+        let fixture = try BlocksSettingsFixture()
+        defer { fixture.remove() }
+        let token = "ghp_uifixture0123456789abcdef"
+        let credentials = fixture.paths.profileDirectory("work").appendingPathComponent("github/credentials.json")
+        let account = GitHubAccount(
+            paths: fixture.paths, profileId: "work", locations: ProfileLocations(homeDirectory: fixture.root.path)
+        )
+        func renderedTokenFree(_ view: NSView) -> Bool {
+            !OffscreenSettingsHost.renderedStrings(in: view).contains { $0.contains(token) }
+        }
+
+        let settingsBefore = try Data(contentsOf: fixture.paths.settingsFile)
+        let mismatch = GitHubConnectionModel(account: account, login: nil, transport: GitHubUserFixture(login: "samsung-ops"))
+        let mismatchHost = OffscreenSettingsHost.render(HostedGitHubFormView(connection: mismatch), width: 560, height: 420)
+        defer { OffscreenSettingsHost.close(mismatchHost) }
+        mismatch.expectedLogin = "sleepycroc"
+        mismatch.token = token
+        await mismatch.connect()
+        OffscreenSettingsHost.settleLayout(mismatchHost.view, window: mismatchHost.window)
+        #expect(OffscreenSettingsHost.renderedStrings(in: mismatchHost.view)
+            .contains("GitHub login does not match the expected account."))
+        #expect(mismatch.login == nil)
+        #expect(try Data(contentsOf: fixture.paths.settingsFile) == settingsBefore)
+        #expect(!FileManager.default.fileExists(atPath: credentials.path))
+        #expect(renderedTokenFree(mismatchHost.view))
+
+        var savedLogins: [String?] = []
+        let connection = GitHubConnectionModel(
+            account: account, login: nil, transport: GitHubUserFixture(login: "sleepycroc"),
+            onSaved: { savedLogins.append($0.github?.login) }
+        )
+        let hosted = OffscreenSettingsHost.render(HostedGitHubFormView(connection: connection), width: 560, height: 420)
+        defer { OffscreenSettingsHost.close(hosted) }
+        connection.expectedLogin = "SleepyCroc"
+        connection.token = token
+        await connection.connect()
+        OffscreenSettingsHost.settleLayout(hosted.view, window: hosted.window)
+        #expect(OffscreenSettingsHost.renderedStrings(in: hosted.view).contains("Connected as sleepycroc"))
+        #expect(try fixture.work().github?.login == "sleepycroc")
+        #expect(try account.loadToken() == token)
+        #expect(!(try String(contentsOf: fixture.paths.settingsFile, encoding: .utf8).contains(token)))
+        #expect(renderedTokenFree(hosted.view))
+
+        connection.disconnect()
+        OffscreenSettingsHost.settleLayout(hosted.view, window: hosted.window)
+        #expect(try fixture.work().github == nil)
+        #expect(try account.loadToken() == nil)
+        #expect(!OffscreenSettingsHost.renderedStrings(in: hosted.view).contains("Connected as sleepycroc"))
+        #expect(connection.showsForm)
+        #expect(savedLogins == ["sleepycroc", nil])
+        #expect(renderedTokenFree(hosted.view))
     }
 }

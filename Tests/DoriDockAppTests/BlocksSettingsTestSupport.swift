@@ -190,7 +190,7 @@ enum OffscreenSettingsHost {
     /// SwiftUI draws checkbox labels itself, so tests address checkboxes by order instead of title.
     static func checkboxes(in view: NSView) -> [NSButton] {
         descendants(of: view).compactMap { candidate in
-            guard let button = candidate as? NSButton, !(button is NSPopUpButton), !(button is NSSwitch),
+            guard let button = candidate as? NSButton, !(button is NSPopUpButton),
                   !button.isHiddenOrHasHiddenAncestor,
                   button.superview.map({ String(describing: type(of: $0)).contains("Checkbox") }) == true
             else { return nil }

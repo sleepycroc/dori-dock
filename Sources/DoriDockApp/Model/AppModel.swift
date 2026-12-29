@@ -92,6 +92,10 @@ final class AppModel {
         }
     }
 
+    func githubAccount(profileId: String) -> GitHubAccount {
+        GitHubAccount(paths: paths, profileId: profileId, locations: locations)
+    }
+
     func select(_ profileId: String) {
         do {
             try state.select(profileId, in: settingsStore)
