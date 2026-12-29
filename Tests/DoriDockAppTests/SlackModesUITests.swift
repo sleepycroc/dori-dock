@@ -964,4 +964,138 @@ struct SlackModesUITests {
         #expect(survivingRecord.thread == threadB)
         #expect(try store.load().profiles.first { $0.id == "personal" } == controlProfile)
     }
+
+    enum ReactivationPath: CaseIterable { case row, editor, editorOpenAcrossRefresh, rowWithSeenRecordStillCurrent }
+
+    @Test(arguments: ReactivationPath.allCases)
+    func importToggledOnOffAcrossRefreshThenOnCannotOverrideNewerCliDisable(_ path: ReactivationPath) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dori-dock-modes-r3-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DockPaths(root: root)
+        let store = SettingsStore(paths: paths, locations: ProfileLocations(homeDirectory: root.path))
+        let workProfile = DoriProfile(
+            id: "work",
+            name: "Work",
+            workingDirectory: root.path,
+            configPath: root.appendingPathComponent("work-config.json").path,
+            stateDirOverride: root.appendingPathComponent("work-state").path,
+            slack: SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        )
+        try store.save(DockSettings(profiles: [workProfile]))
+        try SlackCredentialStore(paths: paths, profileId: "work").save(kind: .bot, token: "xoxb-fake-token")
+
+        func sendOwner(_ threadId: String? = nil) throws -> String {
+            let timestamp = threadId == nil ? Date.distantPast : Date.distantFuture
+            let service = try ThreadService(profile: workProfile, paths: paths, now: { timestamp })
+            return try service.send(text: threadId == nil ? "Start thread" : "Approved", source: .text, threadId: threadId)
+        }
+        func loadWork() throws -> DoriProfile { try #require(store.load().profiles.first { $0.id == "work" }) }
+        func pendingRecords() throws -> [[String: Any]] {
+            let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: paths.settingsFile)) as? [String: Any]
+            let profiles = raw?["profiles"] as? [[String: Any]]
+            let slack = profiles?.first { ($0["id"] as? String) == "work" }?["slack"] as? [String: Any]
+            return slack?["pendingModes"] as? [[String: Any]] ?? []
+        }
+        func activationRecord(for modeID: String) throws -> (id: String, thread: String)? {
+            guard let match = try pendingRecords().first(where: {
+                ($0["activation"] as? Bool) == true && (($0["mode"] as? [String: Any])?["id"] as? String) == modeID
+            }), let id = match["id"] as? String, let thread = match["thread"] as? String else { return nil }
+            return (id, thread)
+        }
+        let cli = DockCLI(paths: paths)
+        func stageAndConfirm(_ action: String, _ modeID: String, thread: String) async throws {
+            let staged = await cli.execute(["slack", "mode", "--dori", "work", action, modeID, "--thread", thread])
+            #expect(staged.exitCode == 64)
+            let object = try JSONSerialization.jsonObject(with: Data(staged.stdout.utf8)) as? [String: Any]
+            let draftID = try #require(object?["id"] as? String)
+            _ = try sendOwner(thread)
+            let confirmed = await cli.execute([
+                "slack", "mode", "--dori", "work", "confirm", "--thread", thread, "--draft", draftID,
+            ])
+            #expect(confirmed.exitCode == 0)
+        }
+
+        // 1. CLI import from T1 creates activation A; Settings toggles the row on, then off, without saving.
+        let importFile = root.appendingPathComponent("imported.json")
+        try #require(SlackMode.templates.first { $0.id == "notify-only" }).exported().write(to: importFile)
+        let threadA = try sendOwner()
+        let importRes = await cli.execute([
+            "slack", "mode", "--dori", "work", "import", "--thread", threadA, "--file", importFile.path,
+        ])
+        #expect(importRes.exitCode == 0)
+        let modeID = try JSONDecoder().decode(SlackMode.self, from: Data(importRes.stdout.utf8)).id
+        let recordA = try #require(try activationRecord(for: modeID))
+
+        let opened = try loadWork()
+        var form = ProfileForm(opened)
+        var mentionState = SlackOwnerMentionEditorState(ownerMention: opened.slack!.ownerMention)
+        var baselineMention = opened.slack!.ownerMention
+        var modesState = SlackModesEditorState()
+        modesState.setModeEnabled(true, id: modeID, in: &form)
+        modesState.setModeEnabled(false, id: modeID, in: &form)
+
+        // 2. An unrelated CLI document change (an enable staged in T1) reaches the form through a refresh.
+        let stagedEnable = await cli.execute(["slack", "mode", "--dori", "work", "enable", modeID, "--thread", threadA])
+        #expect(stagedEnable.exitCode == 64)
+        let stagedEnableID = try #require(
+            (try JSONSerialization.jsonObject(with: Data(stagedEnable.stdout.utf8)) as? [String: Any])?["id"] as? String
+        )
+        _ = mentionState.reconcileExternalOwnerMention(saved: try loadWork(), into: &form)
+        baselineMention = mentionState.baselineOwnerMention
+        let refreshed = try #require(form.slack?.modes.first { $0.id == modeID })
+        #expect(refreshed.enabled == false)
+        #expect(refreshed.imported == true)
+
+        // 3. The owner turns it on again, while the form still shows A.
+        switch path {
+        case .row, .rowWithSeenRecordStillCurrent:
+            modesState.setModeEnabled(true, id: modeID, in: &form)
+        case .editor, .editorOpenAcrossRefresh:
+            modesState.beginEditing(refreshed, in: form)
+            modesState.activeDraft?.mode.enabled = true
+            if path == .editor { #expect(modesState.commitActiveDraft(into: &form) == true) }
+        }
+
+        if path == .rowWithSeenRecordStillCurrent {
+            try SlackProfileEditorState.saveProfile(
+                form: &form, baselineOwnerMention: &baselineMention, editing: true, store: store
+            )
+            let saved = try #require(try loadWork().slack?.modes.first { $0.id == modeID })
+            #expect(saved.enabled == true)
+            #expect(saved.imported == false)
+            #expect(try activationRecord(for: modeID) == nil)
+            #expect(try pendingRecords().contains { ($0["id"] as? String) == stagedEnableID })
+            return
+        }
+
+        // 4. CLI confirms the enable against A in T1, then a disable in T2, creating replacement B.
+        _ = try sendOwner(threadA)
+        let confirmEnable = await cli.execute([
+            "slack", "mode", "--dori", "work", "confirm", "--thread", threadA, "--draft", stagedEnableID,
+        ])
+        #expect(confirmEnable.exitCode == 0)
+        let threadB = try sendOwner()
+        try await stageAndConfirm("disable", modeID, thread: threadB)
+        let recordB = try #require(try activationRecord(for: modeID))
+        #expect(recordB.id != recordA.id)
+        #expect(recordB.thread == threadB)
+
+        if path == .editorOpenAcrossRefresh {
+            _ = mentionState.reconcileExternalOwnerMention(saved: try loadWork(), into: &form)
+            baselineMention = mentionState.baselineOwnerMention
+            #expect(modesState.commitActiveDraft(into: &form) == true)
+        }
+
+        // 5. Saving the stale form keeps the newer disable, the imported mark and B.
+        try SlackProfileEditorState.saveProfile(
+            form: &form, baselineOwnerMention: &baselineMention, editing: true, store: store
+        )
+        let saved = try #require(try loadWork().slack?.modes.first { $0.id == modeID })
+        #expect(saved.enabled == false)
+        #expect(saved.imported == true)
+        let surviving = try #require(try activationRecord(for: modeID))
+        #expect(surviving.id == recordB.id)
+        #expect(surviving.thread == threadB)
+    }
 }

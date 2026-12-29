@@ -41,6 +41,12 @@ public struct ProfileForm: Sendable, Equatable {
         localImportActivations[modeID] = .some(seenRecordID)
     }
 
+    /// Withdraws the owner's local activation of an imported mode; returns whether one was recorded.
+    @discardableResult
+    public mutating func withdrawLocalImportActivation(modeID: String) -> Bool {
+        localImportActivations.removeValue(forKey: modeID) != nil
+    }
+
     /// Applies only the editable fields that differ between `edited` and `editorBaseline` onto `target`.
     /// Unchanged fields never write.
     public static func applyEditableFieldDiffs(
@@ -76,14 +82,6 @@ public struct ProfileForm: Sendable, Equatable {
         return result
     }
 
-    private static func mergeMode(saved: SlackMode, local: SlackMode, baseline: SlackMode) -> SlackMode {
-        var result = applyEditableFieldDiffs(from: local, against: baseline, onto: saved)
-        if !result.builtIn && local.imported != baseline.imported {
-            result.imported = local.imported
-        }
-        return result
-    }
-
     public mutating func reconcileModes(with latest: SlackSettings) {
         guard var current = slack else { return }
         let baselineByID = Dictionary(uniqueKeysWithValues: baselineModes.map { ($0.id, $0) })
@@ -113,10 +111,12 @@ public struct ProfileForm: Sendable, Equatable {
         for savedMode in latest.modes {
             if let localMode = currentByID[savedMode.id] {
                 if let baseMode = baselineByID[savedMode.id] {
-                    var mergedMode = Self.mergeMode(saved: savedMode, local: localMode, baseline: baseMode)
+                    var mergedMode = Self.applyEditableFieldDiffs(from: localMode, against: baseMode, onto: savedMode)
+                    // `imported` is cleared only by a live local activation of the exact record the owner saw.
                     if staleActivationModeIDs.contains(savedMode.id) {
                         mergedMode.enabled = savedMode.enabled
-                        mergedMode.imported = savedMode.imported
+                    } else if localImportActivations[savedMode.id] != nil, mergedMode.enabled, !mergedMode.builtIn {
+                        mergedMode.imported = false
                     }
                     merged.append(mergedMode)
                 } else {

@@ -246,6 +246,8 @@ struct SlackModesEditorState: Equatable, Sendable {
         if enabled && wasDisabledImport {
             form.slack?.modes[index].imported = false
             form.recordLocalImportActivation(modeID: id, seenRecordID: form.pendingActivationID(forMode: id))
+        } else if !enabled && form.withdrawLocalImportActivation(modeID: id) {
+            form.slack?.modes[index].imported = true
         }
         clearBanner()
     }
@@ -321,7 +323,8 @@ struct SlackModesEditorState: Equatable, Sendable {
                 return false
             }
 
-            let toggledEnabledOn = validated.enabled != draft.editorBaseline.enabled && validated.enabled
+            let toggledEnabled = validated.enabled != draft.editorBaseline.enabled
+            let toggledEnabledOn = toggledEnabled && validated.enabled
             let wasDisabledImport = current.imported && !current.enabled
             var updated = ProfileForm.applyEditableFieldDiffs(
                 from: validated,
@@ -332,6 +335,9 @@ struct SlackModesEditorState: Equatable, Sendable {
                 updated.imported = false
             }
             try updated.validate()
+            if toggledEnabled && !validated.enabled && form.withdrawLocalImportActivation(modeID: updated.id) {
+                updated.imported = true
+            }
             form.slack?.modes[index] = updated
             if toggledEnabledOn && wasDisabledImport {
                 form.recordLocalImportActivation(modeID: updated.id, seenRecordID: draft.seenActivationID)
