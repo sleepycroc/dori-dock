@@ -278,7 +278,7 @@ struct SettingsStoreTests {
             initial.slack = SlackSettings(appName: "Godori", ownerName: "Geonhee")
             try store.add(initial)
             var concurrent = try store.load()
-            concurrent.profiles[0].slack?.ownerMention.rules = "CLI rule"
+            concurrent.profiles[0].slack?.ownerMode.does = "CLI rule"
             try store.save(concurrent)
 
             try store.update(id: initial.id) { latest in
@@ -291,7 +291,7 @@ struct SettingsStoreTests {
                     #expect(lockError == EWOULDBLOCK)
                     close(lockFD)
                 }
-                #expect(latest.slack?.ownerMention.rules == "CLI rule")
+                #expect(latest.slack?.ownerMode.does == "CLI rule")
                 var updated = latest
                 updated.name = "Renamed Under Lock"
                 return updated
@@ -299,7 +299,7 @@ struct SettingsStoreTests {
 
             let final = try #require(try store.load().profiles.first)
             #expect(final.name == "Renamed Under Lock")
-            #expect(final.slack?.ownerMention.rules == "CLI rule")
+            #expect(final.slack?.ownerMode.does == "CLI rule")
 
             let lockFD = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
             #expect(lockFD >= 0)

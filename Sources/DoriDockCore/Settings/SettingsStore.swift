@@ -14,7 +14,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     case invalidOmoEnvironment(String)
     case invalidSpeechURL
     case emptySpeechModel
-    case invalidSlackNames, invalidSlackMember, sharedSlackApp
+    case invalidSlackNames, invalidSlackMember, sharedSlackApp, invalidSlackMode
     case missingSlackOwner, invalidSlackChannel, invalidSlackGroup, slackRulesTooLong, slackTokenInRules
 
     public var errorDescription: String? { description }
@@ -22,6 +22,7 @@ public enum SettingsValidationError: LocalizedError, Equatable, CustomStringConv
     public var description: String {
         switch self {
         case .invalidSlackNames: "Enter both Slack app and owner names."
+        case .invalidSlackMode: "Keep the built-in mode and use unique IDs, a name up to 100 characters and valid mode text."
         case .invalidSlackMember: "Enter Slack member IDs starting with U or W."
         case .missingSlackOwner: "Link your Slack account in Settings before enabling owner mentions."
         case .invalidSlackChannel: "Enter Slack channel IDs starting with C or G."
@@ -160,6 +161,7 @@ public struct SettingsStore: Sendable {
         for profile in settings.profiles {
             if let slack = profile.slack {
                 try slack.ownerMention.validate()
+                try slack.validateModes()
                 guard [slack.appName, slack.ownerName].allSatisfy({
                     !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }) else { throw SettingsValidationError.invalidSlackNames }

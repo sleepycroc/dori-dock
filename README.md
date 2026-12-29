@@ -151,9 +151,44 @@ dori-dock slack mention --dori ID --thread REF --channels '#dev,G123' --channel-
 dori-dock slack mention --dori ID --thread REF --groups 'here,channel,@devs' --reply answer
 ```
 
+`--enabled`, `--channels` and `--groups` apply immediately. Behavior flags print a pending mode draft
+(exit 64), even when combined with receive settings. Review it and, after a new owner approval, run
+`dori-dock slack mode --dori ID confirm --thread REF --draft DRAFT_ID` before proposing another change.
 Use `--channels all`, `--groups none` or `--channel-reply '#dev=default'` to reset selections.
 See `dori-dock --help` for lookup, handoff, approval, reply and custom rule options. The command
 cannot link or unlink an account.
+
+### Slack modes
+
+Each profile has its own documents describing when a mode applies and what Dori should do. Existing owner
+mention behavior moves to **Owner mention default**; `slack mention` still edits it. Disable it rather than
+removing it. Modes never expand the receive scope, authorize work, or override safety. Slack app setup and
+permissions are up to you (or an agent using a browser or computer on your behalf); dori-dock grants none.
+
+Ask Dori in any non-Slack dock thread. Review the draft and confirm it in that same conversation:
+
+```sh
+dori-dock slack mode --dori work templates
+dori-dock slack mode --dori work draft --thread REF --from-template notify-only --channels C123
+dori-dock slack mode --dori work confirm --thread REF --draft DRAFT_ID
+dori-dock slack mode --dori work list
+dori-dock slack mode --dori work disable MODE_ID --thread REF
+# After the owner confirms the proposed change in REF:
+dori-dock slack mode --dori work confirm --thread REF --draft DISABLE_DRAFT_ID
+dori-dock slack mode --dori work export MODE_ID --out mode.json
+dori-dock slack mode --dori personal import --thread OTHER_REF --file mode.json
+dori-dock slack mode --dori personal enable NEW_ID --thread OTHER_REF
+# After the owner confirms in OTHER_REF:
+dori-dock slack mode --dori personal confirm --thread OTHER_REF --draft ENABLE_DRAFT_ID
+```
+
+Use `--mode-id` to edit an existing mode. `enable`, `disable` and `remove` print a pending draft on stdout
+and exit 64 without applying it. Show the owner the proposed change. Only after explicit approval in the
+same thread, run `confirm` with the draft's `id`. An earlier message does not count. Each new proposal
+replaces the pending draft in that thread. Imports start disabled; request and confirm activation in the
+importing thread. Changes the owner makes directly in Settings do not require a CLI confirmation.
+`slack policy --dori ID --thread REF` shows matching modes and conflicts. Dori follows the more cautious
+value and tells you in the dock thread. Refresh the lead instructions for each profile after upgrading.
 
 ## Use
 

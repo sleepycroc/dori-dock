@@ -21,6 +21,17 @@ public struct ProfileForm: Sendable, Equatable {
     /// KEY=value pairs separated by whitespace.
     public var omoEnvironment: String
     public var slack: SlackSettings?
+    public private(set) var baselineOwnerMode: SlackMode
+
+    public mutating func reconcileModes(with latest: SlackSettings) {
+        guard var current = slack else { return }
+        let edited = current.ownerMode
+        current.modes = latest.modes
+        current.pendingModes = latest.pendingModes
+        if edited != baselineOwnerMode { current.ownerMode = edited }
+        baselineOwnerMode = latest.ownerMode
+        slack = current
+    }
 
     public mutating func attachSlack() {
         if slack == nil { slack = SlackSettings(appName: name, ownerName: name) }
@@ -30,6 +41,7 @@ public struct ProfileForm: Sendable, Equatable {
         id = profile?.id ?? ""
         name = profile?.name ?? ""
         slack = profile?.slack
+        baselineOwnerMode = profile?.slack?.ownerMode ?? .ownerDefault
         workingDirectory = profile?.workingDirectory ?? ""
         configPath = profile?.configPath ?? DoriProfile.defaultConfigPath
         stateDirOverride = profile?.stateDirOverride ?? ""
@@ -79,7 +91,7 @@ public struct ProfileForm: Sendable, Equatable {
 extension SettingsValidationError {
     public var formField: ProfileForm.Field? {
         switch self {
-        case .invalidSpeechURL, .emptySpeechModel, .invalidSlackNames, .invalidSlackMember, .sharedSlackApp: nil
+        case .invalidSpeechURL, .emptySpeechModel, .invalidSlackNames, .invalidSlackMember, .sharedSlackApp, .invalidSlackMode: nil
         case .missingSlackOwner, .invalidSlackChannel, .invalidSlackGroup, .slackRulesTooLong, .slackTokenInRules: nil
         case .invalidId, .duplicateId, .unknownProfile: .id
         case .emptyName: .name

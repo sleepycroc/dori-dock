@@ -5,7 +5,7 @@ final class SlackSettingsTests: XCTestCase {
     func testSavingTokenShapedOwnerRulesFailsBeforeWriting() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         var profile = DoriProfile(id: "a", name: "A", workingDirectory: "~", slack: .init(appName: "A", ownerName: "B"))
-        profile.slack?.ownerMention.rules = "Private\nxoxb-sentinel"
+        profile.slack?.ownerMode.does = "Private\nxoxb-sentinel"
         XCTAssertThrowsError(try store.save(.init(profiles: [profile]))) { error in
             XCTAssertEqual(error as? SettingsValidationError, .slackTokenInRules)
             XCTAssertFalse(error.localizedDescription.contains("xoxb-sentinel"))
@@ -19,13 +19,16 @@ final class SlackSettingsTests: XCTestCase {
         XCTAssertTrue(legacy.sendAsOwner)
         XCTAssertFalse(legacy.ownerMention.enabled)
         let json = #"{"appName":"App","ownerName":"Owner","ownerMention":{"groups":{"here":true}}}"#
-        let mention = try JSONDecoder().decode(SlackSettings.self, from: Data(json.utf8)).ownerMention
+        let settings = try JSONDecoder().decode(SlackSettings.self, from: Data(json.utf8))
+        let mention = settings.ownerMention
         XCTAssertTrue(mention.groups.here)
         XCTAssertFalse(mention.groups.channel)
-        XCTAssertEqual(mention.replyMode, .notifyOnly)
-        XCTAssertEqual(mention.lookup, .lookUp)
-        XCTAssertEqual(mention.handoff, .firstAnalysis)
-        XCTAssertTrue(mention.stayOutWhenOwnerReplied && mention.answerOnceWhenBothMentioned && mention.draftNeedsOwnerOK)
+        XCTAssertEqual(settings.ownerMode.replyMode, .notifyOnly)
+        XCTAssertEqual(settings.ownerMode.lookup, .lookUp)
+        XCTAssertEqual(settings.ownerMode.handoff, .firstAnalysis)
+        XCTAssertEqual(settings.ownerMode.stayOutWhenOwnerReplied, true)
+        XCTAssertEqual(settings.ownerMode.answerOnceWhenBothMentioned, true)
+        XCTAssertEqual(settings.ownerMode.draftNeedsOwnerOK, true)
     }
 
     func testOwnerMentionValidationChecksLinkIDsAndRuleLength() throws {
@@ -39,15 +42,15 @@ final class SlackSettingsTests: XCTestCase {
         p.slack?.ownerMention.channels = .selected(["D1"])
         XCTAssertThrowsError(try validate())
         p.slack?.ownerMention.channels = .selected(["G1"])
-        p.slack?.ownerMention.channelReplyModes = ["#dev": .notifyOnly]
+        p.slack?.ownerMode.channelReplyModes = ["#dev": .notifyOnly]
         XCTAssertThrowsError(try validate())
-        p.slack?.ownerMention.channelReplyModes = ["C1": .notifyOnly]
+        p.slack?.ownerMode.channelReplyModes = ["C1": .notifyOnly]
         p.slack?.ownerMention.groups.userGroups = ["devs"]
         XCTAssertThrowsError(try validate())
         p.slack?.ownerMention.groups.userGroups = ["S1"]
-        p.slack?.ownerMention.rules = String(repeating: "a", count: 2000)
+        p.slack?.ownerMode.does = String(repeating: "a", count: 2000)
         try validate()
-        p.slack?.ownerMention.rules += "b"
+        p.slack?.ownerMode.does += "b"
         XCTAssertThrowsError(try validate())
     }
 

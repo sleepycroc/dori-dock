@@ -390,17 +390,18 @@ struct SlackSettingsUITests {
         #expect(mention.ownerUserId == nil)
         #expect(mention.ownerUserName == nil)
         #expect(mention.channels == .allInvited)
-        #expect(mention.channelReplyModes.isEmpty)
+        let mode = form.slack?.ownerMode
+        #expect(mode?.channelReplyModes == [:])
         #expect(mention.groups.here == false)
         #expect(mention.groups.channel == false)
         #expect(mention.groups.userGroups.isEmpty)
-        #expect(mention.replyMode == .notifyOnly)
-        #expect(mention.lookup == .lookUp)
-        #expect(mention.handoff == .firstAnalysis)
-        #expect(mention.draftNeedsOwnerOK == true)
-        #expect(mention.stayOutWhenOwnerReplied == true)
-        #expect(mention.answerOnceWhenBothMentioned == true)
-        #expect(mention.rules.isEmpty)
+        #expect(mode?.replyMode == .notifyOnly)
+        #expect(mode?.lookup == .lookUp)
+        #expect(mode?.handoff == .firstAnalysis)
+        #expect(mode?.draftNeedsOwnerOK == true)
+        #expect(mode?.stayOutWhenOwnerReplied == true)
+        #expect(mode?.answerOnceWhenBothMentioned == true)
+        #expect(mode?.does == "")
         #expect(state.ownerMention.isLinked(mention) == false)
         #expect(state.ownerMention.canLink(mention) == false)
     }
@@ -573,13 +574,13 @@ struct SlackSettingsUITests {
 
         state.setChannelReplyOverride(.answerAndNotify, channelId: "C01DEV", into: &form)
         state.setChannelReplyOverride(.notifyOnly, channelId: "G02OPS", into: &form)
-        #expect(form.slack?.ownerMention.channelReplyModes == [
+        #expect(form.slack?.ownerMode.channelReplyModes == [
             "C01DEV": .answerAndNotify,
             "G02OPS": .notifyOnly,
         ])
 
         state.setChannelReplyOverride(.default, channelId: "C01DEV", into: &form)
-        #expect(form.slack?.ownerMention.channelReplyModes == ["G02OPS": .notifyOnly])
+        #expect(form.slack?.ownerMode.channelReplyModes == ["G02OPS": .notifyOnly])
 
         state.setChannelFilterChoice(.allInvited, into: &form)
         #expect(form.slack?.ownerMention.channels == .allInvited)
@@ -747,8 +748,8 @@ struct SlackSettingsUITests {
         // Meanwhile `dori-dock slack mention` updates ownerMention in settings.json.
         var cliUpdated = saved
         cliUpdated.slack?.ownerMention.enabled = true
-        cliUpdated.slack?.ownerMention.replyMode = .answerAndNotify
-        cliUpdated.slack?.ownerMention.channelReplyModes = ["C01DEV": .notifyOnly]
+        cliUpdated.slack?.ownerMode.replyMode = .answerAndNotify
+        cliUpdated.slack?.ownerMode.channelReplyModes = ["C01DEV": .notifyOnly]
         try store.update(cliUpdated)
 
         // Saving the form preserves the CLI's ownerMention changes alongside the user's name edit.
@@ -761,6 +762,7 @@ struct SlackSettingsUITests {
         let persisted = try store.load().profiles.first!
         #expect(persisted.name == "Work Updated")
         #expect(persisted.slack?.ownerMention == cliUpdated.slack?.ownerMention)
+        #expect(persisted.slack?.modes == cliUpdated.slack?.modes)
 
         // When a CLI write holds the data-root exclusive lock and commits an ownerMention change right before
         // saveProfile acquires the lock, the locked save loads the fresh CLI changes and preserves untouched ownerMention,
@@ -804,8 +806,8 @@ struct SlackSettingsUITests {
         // Verify saveOutcome is still nil while lockFD holds LOCK_EX, proving saveProfile blocks on the data-root lock.
         #expect(saveOutcome.get() == nil)
         var currentSettings = try store.load()
-        currentSettings.profiles[0].slack?.ownerMention.rules = "CLI edit right before locked save"
-        currentSettings.profiles[0].slack?.ownerMention.lookup = .knownContext
+        currentSettings.profiles[0].slack?.ownerMode.does = "CLI edit right before locked save"
+        currentSettings.profiles[0].slack?.ownerMode.lookup = .knownContext
         try store.save(currentSettings)
         #expect(saveOutcome.get() == nil)
         #expect(flock(lockFD, LOCK_UN) == 0)
@@ -814,19 +816,20 @@ struct SlackSettingsUITests {
         let (reconciledForm, reconciledBaseline) = try saveOutcome.get()!.get()
         let afterLockedSave = try store.load().profiles.first!
         #expect(afterLockedSave.name == "Work Locked Save")
-        #expect(afterLockedSave.slack?.ownerMention.rules == "CLI edit right before locked save")
-        #expect(afterLockedSave.slack?.ownerMention.lookup == .knownContext)
-        #expect(reconciledForm.slack?.ownerMention.rules == "CLI edit right before locked save")
-        #expect(reconciledBaseline.rules == "CLI edit right before locked save")
+        #expect(afterLockedSave.slack?.ownerMode.does == "CLI edit right before locked save")
+        #expect(afterLockedSave.slack?.ownerMode.lookup == .knownContext)
+        #expect(reconciledForm.slack?.ownerMode.does == "CLI edit right before locked save")
+        #expect(reconciledForm.baselineOwnerMode.does == "CLI edit right before locked save")
+        #expect(reconciledBaseline == afterLockedSave.slack?.ownerMention)
 
         // When the form DID edit ownerMention, form edits still win over external ownerMention changes.
         var editedForm = ProfileForm(afterLockedSave)
         var editedBaseline = afterLockedSave.slack!.ownerMention
         editedForm.name = "Work Form Wins"
-        editedForm.slack?.ownerMention.rules = "Form explicit rule"
+        editedForm.slack?.ownerMode.does = "Form explicit rule"
 
         var competingSettings = try store.load()
-        competingSettings.profiles[0].slack?.ownerMention.rules = "Background CLI rule"
+        competingSettings.profiles[0].slack?.ownerMode.does = "Background CLI rule"
         try store.save(competingSettings)
 
         try SlackProfileEditorState.saveProfile(
@@ -837,7 +840,7 @@ struct SlackSettingsUITests {
         )
         let afterFormWins = try store.load().profiles.first!
         #expect(afterFormWins.name == "Work Form Wins")
-        #expect(afterFormWins.slack?.ownerMention.rules == "Form explicit rule")
+        #expect(afterFormWins.slack?.ownerMode.does == "Form explicit rule")
 
         // Also verify live reconciliation updates the form while open when untouched,
         // but keeps explicit form edits to ownerMention when the user did edit ownerMention.
@@ -845,11 +848,12 @@ struct SlackSettingsUITests {
         var secondState = SlackOwnerMentionEditorState(ownerMention: saved.slack!.ownerMention)
         #expect(secondState.reconcileExternalOwnerMention(saved: cliUpdated, into: &secondForm) == true)
         #expect(secondForm.slack?.ownerMention == cliUpdated.slack?.ownerMention)
+        #expect(secondForm.slack?.ownerMode == cliUpdated.slack?.ownerMode)
 
-        secondForm.slack?.ownerMention.rules = "Edited in UI"
+        secondForm.slack?.ownerMode.does = "Edited in UI"
         var secondCliUpdate = cliUpdated
-        secondCliUpdate.slack?.ownerMention.lookup = .knownContext
+        secondCliUpdate.slack?.ownerMode.lookup = .knownContext
         #expect(secondState.reconcileExternalOwnerMention(saved: secondCliUpdate, into: &secondForm) == false)
-        #expect(secondForm.slack?.ownerMention.rules == "Edited in UI")
+        #expect(secondForm.slack?.ownerMode.does == "Edited in UI")
     }
 }

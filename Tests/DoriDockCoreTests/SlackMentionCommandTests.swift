@@ -2,16 +2,49 @@ import XCTest
 @testable import DoriDockCore
 
 extension SlackServiceTests {
+    func approveMention(_ proposal: CLIResult, in thread: String) async throws -> CLIResult {
+        XCTAssertEqual(proposal.exitCode, 64)
+        let draft = try JSONDecoder().decode(PendingMode.self, from: Data(proposal.stdout.utf8))
+        let later = try ThreadService(profile: profile, paths: paths, now: { .distantFuture })
+        _ = try later.send(text: "Approved", source: .text, threadId: thread)
+        let applied = await command(["mode", "confirm", "--draft", draft.id, "--thread", thread])
+        XCTAssertEqual(applied.exitCode, 0, applied.stderr)
+        return applied
+    }
+
+    func testMentionBehaviorNeedsNewOwnerMessageEvenInDoriOnlyThread() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        _ = try await linkedService()
+        let created = await DockCLI(paths: paths).execute(["reply", "--dori", "a", "--thread", "only-dori",
+                                                          "--text", "Current settings"])
+        XCTAssertEqual(created.exitCode, 0)
+        let proposal = await command(["mention", "--thread", "only-dori", "--reply", "answer", "--rules", "Dates only"])
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMode, .ownerDefault)
+        XCTAssertEqual(proposal.exitCode, 64)
+        let draft = try JSONDecoder().decode(PendingMode.self, from: Data(proposal.stdout.utf8))
+        let confirm = ["mode", "confirm", "--draft", draft.id, "--thread", "only-dori"]
+        let denied = await command(confirm)
+        XCTAssertEqual(denied.exitCode, 64)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMode, .ownerDefault)
+        let later = try ThreadService(profile: profile, paths: paths, now: { .distantFuture })
+        _ = try later.send(text: "Approved", source: .text, threadId: "only-dori")
+        let applied = await command(confirm)
+        XCTAssertEqual(applied.exitCode, 0, applied.stderr)
+        let mode = try XCTUnwrap(settings.load().profiles.first?.slack?.ownerMode)
+        XCTAssertEqual(mode.replyMode, .answerAndNotify)
+        XCTAssertEqual(mode.does, "Dates only")
+    }
+
     func testStaleBindingPreservesEditsAndStaleEditorCannotOverwriteThem() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let app = try await linkedService()
         let id = try app.threads.send(text: "Notify in dev", source: .text)
         let edited = await command(["mention", "--thread", id, "--channel-reply", "C1=answer"])
-        XCTAssertEqual(edited.exitCode, 0, edited.stderr)
+        _ = try await approveMention(edited, in: id)
         try app.account.bind(app.identity)
-        XCTAssertThrowsError(try app.account.saveMentions(app.account.settings.ownerMention))
+        XCTAssertThrowsError(try app.account.saveBehavior(app.account.settings))
         let saved = try XCTUnwrap(settings.load().profiles.first?.slack)
-        XCTAssertEqual(saved.ownerMention.replyMode(for: "C1"), .answerAndNotify)
+        XCTAssertEqual(saved.ownerMode.replyMode(for: "C1"), .answerAndNotify)
         XCTAssertEqual(saved.botUserId, "U0")
     }
 
@@ -87,20 +120,27 @@ extension SlackServiceTests {
             "--handoff", "draft", "--draft-needs-ok", "off", "--stay-out", "off",
             "--answer-once", "off", "--rules", rules,
         ])
-        XCTAssertEqual(changed.exitCode, 0, changed.stderr)
+        let interim = try XCTUnwrap(settings.load().profiles.first?.slack)
+        XCTAssertEqual(interim.ownerMode, .ownerDefault)
+        XCTAssertEqual(interim.ownerMention.channels, .selected(["C1", "G2"]))
+        XCTAssertEqual(interim.ownerMention.groups.userGroups, ["S1"])
+        let confirmed = try await approveMention(changed, in: own)
         let config = try settings.load()
         XCTAssertEqual(config.profiles.last, other)
         let mention = try XCTUnwrap(config.profiles.first?.slack?.ownerMention)
         XCTAssertEqual(mention.ownerUserId, "U3")
         XCTAssertEqual(mention.channels, .selected(["C1", "G2"]))
-        XCTAssertEqual(mention.channelReplyModes, ["C1": .answerAndNotify, "G2": .notifyOnly])
+        let mode = try XCTUnwrap(config.profiles.first?.slack?.ownerMode)
+        XCTAssertEqual(mode.channelReplyModes, ["C1": .answerAndNotify, "G2": .notifyOnly])
         XCTAssertEqual(mention.groups.userGroups, ["S1"])
         XCTAssertTrue(mention.groups.here && mention.groups.channel)
-        XCTAssertEqual(mention.lookup, .knownContext)
-        XCTAssertEqual(mention.handoff, .firstDraft)
-        XCTAssertFalse(mention.draftNeedsOwnerOK || mention.stayOutWhenOwnerReplied || mention.answerOnceWhenBothMentioned)
+        XCTAssertEqual(mode.lookup, .knownContext)
+        XCTAssertEqual(mode.handoff, .firstDraft)
+        XCTAssertEqual(mode.draftNeedsOwnerOK, false)
+        XCTAssertEqual(mode.stayOutWhenOwnerReplied, false)
+        XCTAssertEqual(mode.answerOnceWhenBothMentioned, false)
         let current = await command(["mention"])
-        XCTAssertEqual(current.stdout, changed.stdout)
+        XCTAssertEqual(current.stdout, confirmed.stdout)
         XCTAssertFalse(current.stdout.contains("xoxb-"))
         let policy = await command(["policy", "--thread", id])
         XCTAssertTrue(policy.stdout.contains(rules))
@@ -111,12 +151,15 @@ extension SlackServiceTests {
         XCTAssertEqual(reply.exitCode, 0, reply.stderr)
         let reset = await command(edit + ["--channel-reply", "C1=default", "--groups", "none",
                                           "--channels", "all", "--clear-rules", "--enabled", "off"])
-        XCTAssertEqual(reset.exitCode, 0)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMode, mode)
+        XCTAssertEqual(try settings.load().profiles.first?.slack?.ownerMention.enabled, false)
+        _ = try await approveMention(reset, in: own)
         let updated = try XCTUnwrap(settings.load().profiles.first?.slack?.ownerMention)
-        XCTAssertEqual(updated.channelReplyModes, ["G2": .notifyOnly])
+        let updatedMode = try XCTUnwrap(settings.load().profiles.first?.slack?.ownerMode)
+        XCTAssertEqual(updatedMode.channelReplyModes, ["G2": .notifyOnly])
         XCTAssertEqual(updated.channels, .allInvited)
         XCTAssertEqual(updated.groups, SlackGroupMentions())
-        XCTAssertEqual(updated.rules, "")
+        XCTAssertEqual(updatedMode.does, "")
         XCTAssertFalse(updated.enabled)
         XCTAssertEqual(updated.ownerUserId, "U3")
         let fresh = await command(["policy", "--thread", id])

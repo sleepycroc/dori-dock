@@ -92,16 +92,18 @@ public struct SlackAccount: Sendable, Equatable {
     }
 
     // A running listener must see edits made by a separate CLI process.
-    func currentMentions(_ identity: Identity) throws -> SlackOwnerMention {
+    func currentSettings(_ identity: Identity) throws -> SlackSettings {
         let config = try SettingsStore(paths: paths, locations: .init()).load()
         guard let saved = config.profiles.first(where: { $0.id == profile.id })?.slack,
               matches(saved, identity) else { throw SlackError.identityMismatch }
-        return saved.ownerMention
+        return saved
     }
 
     private func matches(_ saved: SlackSettings, _ identity: Identity) -> Bool {
         var snapshot = saved
         snapshot.ownerMention = settings.ownerMention
+        snapshot.modes = settings.modes
+        snapshot.pendingModes = settings.pendingModes
         return snapshot == settings || snapshot == identity.verified
     }
 
@@ -110,18 +112,18 @@ public struct SlackAccount: Sendable, Equatable {
             guard matches(saved, identity) else { throw SlackError.identityMismatch }
             var bound = identity.verified
             bound.ownerMention = saved.ownerMention
+            bound.modes = saved.modes
+            bound.pendingModes = saved.pendingModes
             return bound
         }
     }
 
-    func saveMentions(_ value: SlackOwnerMention) throws {
+    func saveBehavior(_ value: SlackSettings) throws {
         try updateSettings { saved in
             guard saved == settings else {
                 throw UsageError(message: "Slack settings changed. Read the current settings and retry.")
             }
-            var updated = saved
-            updated.ownerMention = value
-            return updated
+            return value
         }
     }
 

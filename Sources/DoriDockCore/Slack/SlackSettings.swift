@@ -34,6 +34,8 @@ public struct SlackSettings: Codable, Hashable, Sendable {
     public var sendAsOwner = false
     public var catchUpWhenOffline = true
     public var ownerMention = SlackOwnerMention()
+    public var modes: [SlackMode] = [.ownerDefault]
+    var pendingModes: [PendingMode] = []
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,6 +53,15 @@ public struct SlackSettings: Codable, Hashable, Sendable {
         sendAsOwner = try c.decodeIfPresent(Bool.self, forKey: .sendAsOwner) ?? sendAsOwner
         catchUpWhenOffline = try c.decodeIfPresent(Bool.self, forKey: .catchUpWhenOffline) ?? catchUpWhenOffline
         ownerMention = try c.decodeIfPresent(SlackOwnerMention.self, forKey: .ownerMention) ?? ownerMention
+        if c.contains(.modes) {
+            let saved = (try? c.decode([SavedMode].self, forKey: .modes)) ?? []
+            var ids = Set<String>()
+            modes = saved.compactMap(\.mode).filter { ids.insert($0.id).inserted }
+            if !modes.contains(where: \.builtIn) { modes.insert(.ownerDefault, at: 0) }
+        } else if let legacy = try? c.decode(LegacyMentionBehavior.self, forKey: .ownerMention) {
+            modes = [legacy.mode]
+        }
+        pendingModes = ((try? c.decode([PendingMode].self, forKey: .pendingModes)) ?? []).filter(\.valid)
     }
 
     public init(appName: String, ownerName: String) {

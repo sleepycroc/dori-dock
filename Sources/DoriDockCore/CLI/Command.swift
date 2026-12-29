@@ -34,7 +34,20 @@ enum Command {
       slack todo-done --dori ID --thread REF --todo TODO_ID
       slack read --dori ID --channel <#name|ID> [--thread TS] [--limit N]
       slack policy --dori ID [--thread REF]
+      slack mode --dori ID list | show ID | templates
+      slack mode --dori ID draft --thread REF [--mode-id ID]
+        [--from-template ID | --name NAME --situation ownerMention|appMention|directMessage|anySlack --when T --does T]
+        [--channels, --channel-reply, --reply, --lookup, --handoff, --draft-needs-ok, --stay-out, --answer-once as below]
+      slack mode --dori ID confirm --thread REF --draft DRAFT_ID
+      slack mode --dori ID enable|disable|remove ID --thread REF
+      slack mode --dori ID export ID --out PATH
+      slack mode --dori ID import --file PATH --thread REF
+      Use a non-Slack dock thread. Enable, disable and remove print a pending draft (exit 64), not a saved change.
+      Show the draft and run confirm with its id only after a new owner approval in that thread.
+      Imports start disabled. Request and confirm enable in the importing thread.
       slack mention --dori ID [--thread REF] (changes require a non-Slack owner thread)
+        --enabled, --channels and --groups apply immediately. Other options print a pending draft (exit 64).
+        After owner approval use slack mode confirm --dori ID --thread REF --draft DRAFT_ID.
         [--enabled on|off] [--channels all|#name,CID,GID] [--channel-reply #name=notify|answer|default,...]
         [--groups none|here,channel,SID,@handle] [--reply notify|answer] [--lookup known|search]
         [--handoff pass|analyze|draft] [--draft-needs-ok on|off] [--stay-out on|off]

@@ -61,7 +61,7 @@ extension SlackServiceTests {
 
     func testAnswerModeStaysOutOnlyAfterLatestSlackRequest() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
-        profile.slack?.ownerMention.replyMode = .answerAndNotify
+        profile.slack?.ownerMode.replyMode = .answerAndNotify
         let app = try await linkedService()
         try await app.ingest(question())
         let store = app.threads.store
@@ -97,12 +97,12 @@ extension SlackServiceTests {
         XCTAssertEqual(try store.messages(threadId: id).map(\.role), [.requester])
 
         var config = try settings.load()
-        config.profiles[0].slack?.ownerMention.stayOutWhenOwnerReplied = false
+        config.profiles[0].slack?.ownerMode.stayOutWhenOwnerReplied = false
         try settings.save(config)
         let disabled = await command(args)
         XCTAssertEqual(disabled.exitCode, 0, disabled.stderr)
 
-        config.profiles[0].slack?.ownerMention.stayOutWhenOwnerReplied = true
+        config.profiles[0].slack?.ownerMode.stayOutWhenOwnerReplied = true
         try settings.save(config)
         try await app.ingest(question("<@U0> <@U3> update?", ts: "14.0"))
         let earlier = await command(args)

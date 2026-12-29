@@ -7,14 +7,20 @@ extension SlackServiceTests {
         let sentinel = "xoxb-legacy-sentinel"
         profile.slack?.ownerMention.enabled = true
         profile.slack?.ownerMention.ownerUserId = "U3"
-        profile.slack?.ownerMention.rules = "Private: \(sentinel)"
         var other = profile
         other.id = "b"
         other.configPath = "~/other.json"
-        other.slack?.ownerMention.rules = "Keep this rule."
+        other.slack?.ownerMode.does = "Keep this rule."
         let legacy = DockSettings(profiles: [profile, other])
         try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
-        try JSONEncoder().encode(legacy).write(to: paths.settingsFile)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        var profiles = try XCTUnwrap(json["profiles"] as? [[String: Any]])
+        var slack = try XCTUnwrap(profiles[0]["slack"] as? [String: Any])
+        slack.removeValue(forKey: "modes")
+        slack["ownerMention"] = ["enabled": true, "ownerUserId": "U3", "rules": "Private: \(sentinel)"]
+        profiles[0]["slack"] = slack
+        json["profiles"] = profiles
+        try JSONSerialization.data(withJSONObject: json).write(to: paths.settingsFile)
 
         let cli = DockCLI(paths: paths)
         for id in ["b", "a"] {
@@ -24,7 +30,7 @@ extension SlackServiceTests {
             XCTAssertEqual(result.stdout.contains("Keep this rule."), id == "b")
         }
         let loaded = try settings.load()
-        XCTAssertEqual(loaded.profiles.map { $0.slack?.ownerMention.rules }, ["", "Keep this rule."])
+        XCTAssertEqual(loaded.profiles.map { $0.slack?.ownerMode.does }, ["", "Keep this rule."])
         try settings.save(loaded)
         let disk = try String(contentsOf: paths.settingsFile, encoding: .utf8)
         XCTAssertFalse(disk.contains(sentinel))

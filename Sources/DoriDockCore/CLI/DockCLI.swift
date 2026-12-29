@@ -34,7 +34,7 @@ public struct DockCLI: Sendable {
         guard arguments.first == "slack" else { return run(arguments, emit: emit) }
         do {
             let command = try SlackCommand(arguments.dropFirst())
-            return .success(try await command.run(paths: paths, api: api, omo: omo))
+            return try await command.run(paths: paths, api: api, omo: omo)
         } catch SlackCredentialStore.Failure.invalidToken {
             return .failure(SlackCredentialStore.Failure.invalidToken.localizedDescription, code: 64)
         } catch ThreadServiceError.invalidThread, ThreadStoreError.missingThread {
