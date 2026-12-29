@@ -7,15 +7,28 @@ actor SlackFixture: SlackTransport {
     private var responses: [String: String] = [:]
     private var replies: [String] = []
     private var rootUser = "U1"
-    private var postedReplies: [String: [String]] = [:]
+    private var threadReplies: [String: [String]] = [:]
     private var postSecond = 10
-    private var missed: String?
+    private var channelHistory = [
+        #"{"type":"message","text":"<@U0> missed","ts":"12.000001","user":"U1"}"#,
+        #"{"type":"message","text":"ordinary","ts":"11.000001","user":"U1"}"#,
+    ]
     private var missingScope = false
 
     func setReplies(_ messages: [String]) { replies = messages }
     func setRootUser(_ user: String) { rootUser = user }
     func advanceTo(_ second: Int) { postSecond = second }
-    func setMissed(_ message: String) { missed = message }
+    func setMissed(_ message: String) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let event = try decoder.decode(SlackEvent.self, from: Data(message.utf8))
+        if let root = event.threadTs, root != event.ts {
+            threadReplies[root, default: []].append(message)
+            channelHistory = event.subtype == "thread_broadcast" ? [message] : []
+        } else {
+            channelHistory = [message]
+        }
+    }
     func removeGroupScope() { missingScope = true }
     private var socketURL = "ws://127.0.0.1:0/socket?ticket=unverified"
 
@@ -74,15 +87,11 @@ actor SlackFixture: SlackTransport {
         case "conversations.replies":
             let ts = try XCTUnwrap(value("ts"))
             let root = #"{"type":"message","user":"\#(rootUser)","ts":"\#(ts)","thread_ts":"\#(ts)","text":"Status?"}"#
-            let messages = [root] + (postedReplies[ts] ?? []) + replies
+            let messages = [root] + (threadReplies[ts] ?? []) + replies
             body = #"{"ok":true,"messages":[\#(messages.joined(separator: ","))]}"#
         case "conversations.history":
             historyReads += 1
-            body = missed.map { #"{"ok":true,"messages":[\#($0)]}"# } ?? """
-            {"ok":true,"messages":[
-              {"type":"message","text":"<@U0> missed","ts":"12.000001","user":"U1"},
-              {"type":"message","text":"ordinary","ts":"11.000001","user":"U1"}]}
-            """
+            body = #"{"ok":true,"messages":[\#(channelHistory.joined(separator: ","))]}"#
         case "chat.getPermalink":
             body = #"{"ok":true,"permalink":"https://example.slack.com/archives/C1/p1"}"#
         case "chat.postMessage":
@@ -98,7 +107,7 @@ actor SlackFixture: SlackTransport {
             } else {
                 message["user"] = "UOWNER"
             }
-            postedReplies[root, default: []].append(String(decoding: try JSONEncoder().encode(message), as: UTF8.self))
+            threadReplies[root, default: []].append(String(decoding: try JSONEncoder().encode(message), as: UTF8.self))
             body = #"{"ok":true,"ts":"\#(ts)"}"#
         default: throw SlackError.invalidResponse
         }

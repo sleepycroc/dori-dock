@@ -201,4 +201,33 @@ extension SlackServiceTests {
         try await app.ingest(question("When?", ts: "12.0"))
         XCTAssertEqual(try app.threads.store.messages(threadId: id).last?.slackVia, .followUp)
     }
+
+    func testCatchUpDoesNotInventPlainThreadRepliesFromChannelHistory() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        try await transport.setMissed(#"{"type":"message","user":"U1","ts":"12.0","thread_ts":"10.1","text":"When?"}"#)
+        try await app.catchUp()
+        XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready"])
+        let thread = try await api.history(.init(channel: "C1", thread: "10.1"), token: "xoxb-private")
+        XCTAssertEqual(thread.map(\.ts), ["10.1", "11.000001", "12.0"])
+    }
+
+    func testChannelHistoryIncludesThreadBroadcast() async throws {
+        try await transport.setMissed("""
+            {"type":"message","subtype":"thread_broadcast","user":"U1","ts":"12.0","thread_ts":"10.1","text":"News"}
+            """)
+        let history = try await api.history(.init(channel: "C1"), token: "xoxb-private")
+        XCTAssertEqual(history.map(\.subtype), ["thread_broadcast"])
+    }
+
+    func testLiveFollowUpRedactsSlackToken() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let (app, id) = try await answeredThread()
+        try await app.ingest(question("xoxb-fake", ts: "12.0"))
+        let message = try XCTUnwrap(app.threads.store.messages(threadId: id).last)
+        XCTAssertEqual(message.slackVia, .followUp)
+        XCTAssertEqual(message.text, "[redacted]")
+        let log = try String(contentsOf: paths.inboundFile("a"), encoding: .utf8)
+        XCTAssertFalse(log.contains("xoxb-fake"))
+    }
 }

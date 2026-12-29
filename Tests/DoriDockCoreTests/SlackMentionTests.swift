@@ -159,7 +159,7 @@ extension SlackServiceTests {
         try await app.ingest(question("<@U30> <!subteam^S1>"))
         XCTAssertTrue(try store.threads().isEmpty)
         try store.advanceSlackCursor(channelId: "C1", ts: "9.0")
-        await transport.setMissed(#"{"type":"message","user":"U1","ts":"10.1","text":"<@U3> missed"}"#)
+        try await transport.setMissed(#"{"type":"message","user":"U1","ts":"10.1","text":"<@U3> missed"}"#)
         try await app.catchUp()
         let id = try XCTUnwrap(store.threads().first?.id)
         XCTAssertEqual(try store.messages(threadId: id).map(\.slackVia), [.owner])
