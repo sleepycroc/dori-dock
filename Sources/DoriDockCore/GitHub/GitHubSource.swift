@@ -107,23 +107,33 @@ struct GitHubChange {
 
 private struct PullState: Codable {
     let state, headSha: String
-    let merged: Bool
-    let reviewers: Set<String>
+    var merged, draft: Bool?
+    var reviewers: Set<String>?
 
     init(_ pull: GitHubPull) {
         state = pull.state
         headSha = pull.head.sha
-        merged = pull.mergedAt != nil
-        reviewers = Set(pull.requestedReviewers.map(\.login))
+        merged = pull.merged
+        draft = pull.draft
+        reviewers = pull.requestedReviewers.map { Set($0.map(\.login)) }
+    }
+
+    mutating func retainMissingFields(from old: Self?) {
+        merged = merged ?? old?.merged
+        draft = draft ?? old?.draft
+        reviewers = reviewers ?? old?.reviewers
     }
 
     func changes(from old: Self?) -> [DockEventKind] {
         var result: [DockEventKind] = []
         if state == "open", old?.state != "open" { result.append(.prOpened) }
         if let old, headSha != old.headSha { result.append(.prUpdated) }
-        if !reviewers.isSubset(of: old?.reviewers ?? []) { result.append(.prReviewRequested) }
-        if merged, old?.merged != true { result.append(.prMerged) }
-        else if !merged, state == "closed", old?.state != "closed" { result.append(.prClosed) }
+        // A new pull can arrive with requests. On an existing pull, require a known baseline.
+        if let reviewers, let prior = old == nil ? [] : old?.reviewers, !reviewers.isSubset(of: prior) {
+            result.append(.prReviewRequested)
+        }
+        if merged == true, old == nil || old?.merged == false { result.append(.prMerged) }
+        else if merged == false, state == "closed", old?.state != "closed" { result.append(.prClosed) }
         return result
     }
 }
@@ -156,8 +166,6 @@ private struct GitHubWatch {
         for pull in pulls {
             try Task.checkCancellation()
             let key = "\(repo)#\(pull.number)"
-            let state = PullState(pull)
-            let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
             try service.store.transaction { db in
                 // Another process may have committed a newer page during the HTTP request.
                 guard try db.githubCursor("watch:" + repo) == cursor.generation else { return false }
@@ -169,6 +177,7 @@ private struct GitHubWatch {
                 let old = try raw.map { try JSONDecoder().decode(PullState.self, from: Data($0.utf8)) }
                 var changed = false
                 let previous = cursor.first ? nil : old
+                var state = PullState(pull)
                 for kind in state.changes(from: previous) {
                     // First sight in the updated window is not necessarily a new opening.
                     let eligible = previous == nil || kind == .prOpened
@@ -185,6 +194,8 @@ private struct GitHubWatch {
                         changed = true
                     }
                 }
+                state.retainMissingFields(from: previous)
+                let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
                 if let thread {
                     _ = try db.change("""
                         INSERT INTO source_links(source,key,thread_id,state) VALUES ('github',?,?,?)

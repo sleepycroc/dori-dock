@@ -2,6 +2,59 @@ import XCTest
 @testable import DoriDockCore
 
 extension GitHubSourceTests {
+    private func pollReviewers(_ logins: [String]?) async throws {
+        let data = Data(pull().utf8)
+        var item = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        item["requested_reviewers"] = logins?.map { ["login": $0] }
+        await fixture.page(String(decoding: try JSONSerialization.data(withJSONObject: [item]), as: UTF8.self))
+        try await source.pollOnce(now: now)
+    }
+
+    func testOmittedReviewersDoNotRepeatExistingRequest() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var review = rule(.prReviewRequested)
+        review.createdAt = now
+        let store = try prepare([review])
+        try await pollReviewers(["other_user"])
+        try await pollReviewers(nil)
+        try await pollReviewers(["other_user"])
+
+        XCTAssertEqual(try seen(store), [])
+        XCTAssertTrue(try store.threads().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.inboundFile("qa").path))
+    }
+
+    func testFirstKnownReviewersBaselineThenNewReviewerDelivers() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var review = rule(.prReviewRequested)
+        review.createdAt = now
+        let store = try prepare([review])
+        try await pollReviewers(nil)
+        try await pollReviewers(["other_user"])
+        XCTAssertTrue(try store.threads().isEmpty)
+        try await pollReviewers(nil)
+        try await pollReviewers(["other_user", "new_user"])
+
+        XCTAssertEqual(try store.threads().map(\.title), ["o/a#7"])
+        XCTAssertEqual(try lines().filter { $0.contains("github.pr.reviewRequested") }.count, 1)
+    }
+
+    func testMissingMergeTimeDoesNotRepeatMerge() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var merge = rule(.prMerged)
+        merge.createdAt = now
+        let store = try prepare([merge])
+        let merged = pull(state: "closed", merged: true)
+        var sparse = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(merged.utf8)) as? [String: Any])
+        sparse.removeValue(forKey: "merged_at")
+        for page in ["[\(merged)]", String(decoding: try JSONSerialization.data(withJSONObject: [sparse]), as: UTF8.self),
+                     "[\(merged)]"] {
+            await fixture.page(page)
+            try await source.pollOnce(now: now)
+        }
+        XCTAssertTrue(try store.threads().isEmpty)
+    }
+
     func testLegacyMixedCaseWatchKeepsFollowingItsThread() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let store = try prepare([rule(.prOpened, .watch)])

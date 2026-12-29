@@ -46,12 +46,13 @@ struct GitHubPull: Decodable, Sendable {
     let number: Int
     let title, htmlUrl, state: String
     let mergedAt: String?
-    let draft: Bool
+    let merged: Bool?
+    let draft: Bool?
     let user: Actor?
     let head: Head
     let updatedAt, createdAt: String
     let creationDate: Date
-    let requestedReviewers: [Actor]
+    let requestedReviewers: [Actor]?
 
     private enum CodingKeys: CodingKey {
         case number, title, htmlUrl, state, mergedAt, draft, user, head, updatedAt, createdAt, requestedReviewers
@@ -64,10 +65,12 @@ struct GitHubPull: Decodable, Sendable {
         htmlUrl = try fields.decode(String.self, forKey: .htmlUrl)
         state = try fields.decode(String.self, forKey: .state)
         mergedAt = try fields.decodeIfPresent(String.self, forKey: .mergedAt)
-        draft = try fields.decodeIfPresent(Bool.self, forKey: .draft) ?? false
+        // An explicit null means unmerged; an absent key tells us nothing.
+        merged = fields.contains(.mergedAt) ? mergedAt != nil : nil
+        draft = try fields.decodeIfPresent(Bool.self, forKey: .draft)
         user = try fields.decodeIfPresent(Actor.self, forKey: .user)
         head = try fields.decode(Head.self, forKey: .head)
-        requestedReviewers = try fields.decodeIfPresent([Actor].self, forKey: .requestedReviewers) ?? []
+        requestedReviewers = try fields.decodeIfPresent([Actor].self, forKey: .requestedReviewers)
         updatedAt = try fields.decode(String.self, forKey: .updatedAt)
         createdAt = try fields.decode(String.self, forKey: .createdAt)
         creationDate = try Self.timestamp(createdAt)
