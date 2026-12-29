@@ -51,12 +51,13 @@ public struct GitHubSource: Sendable {
     func pollOnce(now: Date, handle: Handler) async throws {
         let current = try profile()
         let rules = current.rules.filter { $0.enabled && $0.when.rawValue.hasPrefix("github.") }
-        let origins = Set(rules.flatMap { $0.conditions.origins ?? [] })
+        let origins = Set(rules.flatMap { $0.canonicalOrigins ?? [] })
         guard !origins.isEmpty else { return }
         let credentials = GitHubCredentialStore(paths: paths, profileId: profileId)
         guard let token = try credentials.load() else { throw GitHubCredentialStore.Failure.unavailable }
         let api = GitHubAPI(token: token, transport: transport)
         let service = try ThreadService(profile: current, paths: paths, omo: omo)
+        try service.store.normalizeGitHubKeys()
         var failure: Error?
         for repo in origins.sorted() {
             let parts = repo.components(separatedBy: "/")
@@ -64,13 +65,20 @@ public struct GitHubSource: Sendable {
             try Task.checkCancellation()
             guard try profile() == current, try credentials.load() == token else { return }
             do {
-                let watch = GitHubWatch(repo: repo, rules: rules.filter { $0.conditions.origins?.contains(repo) == true })
+                let watch = GitHubWatch(repo: repo, rules: rules.filter { $0.canonicalOrigins?.contains(repo) == true })
                 let cursor = try watch.cursor(in: service.store)
                 let page = try await api.pulls(owner: parts[0], repo: parts[1], etag: cursor.etag)
-                guard case .items(let pulls, let etag) = page else { continue }
                 try Task.checkCancellation()
                 guard try profile() == current, try credentials.load() == token else { return }
-                try watch.apply(pulls, etag: etag, cursor: cursor, now: now, service: service, handle: handle)
+                switch page {
+                case .notModified: continue
+                case .items(let pulls, let etag):
+                    try watch.apply(pulls, etag: etag, cursor: cursor, now: now, service: service, handle: handle)
+                case .partial(let pulls, let skipped):
+                    // Retry without a validator so a 304 cannot hide skipped items.
+                    try watch.apply(pulls, etag: nil, cursor: cursor, now: now, service: service, handle: handle)
+                    throw GitHubError.malformedPulls(skipped)
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -127,9 +135,10 @@ private struct GitHubWatch {
     struct Cursor: Codable {
         let rules: Set<String>
         let generation: String
+        let startedAt: Date?
     }
 
-    typealias Snapshot = (generation: String?, etag: String?, first: Bool)
+    typealias Snapshot = (generation: String?, etag: String?, first: Bool, startedAt: Date?)
 
     func cursor(in store: ThreadStore) throws -> Snapshot {
         let pairs = try store.readRows("""
@@ -139,7 +148,7 @@ private struct GitHubWatch {
         let last = try raw.map { try JSONDecoder().decode(Cursor.self, from: Data($0.utf8)) }
         let first = last?.rules.isDisjoint(with: rules.map(\.id)) ?? true
         let etag = pairs.first { $0.0 == "etag:" + repo }?.1
-        return (raw, first || etag == "" ? nil : etag, first)
+        return (raw, first || etag == "" ? nil : etag, first, first ? nil : last?.startedAt)
     }
 
     func apply(_ pulls: [GitHubPull], etag: String?, cursor: Snapshot, now: Date,
@@ -149,14 +158,6 @@ private struct GitHubWatch {
             let key = "\(repo)#\(pull.number)"
             let state = PullState(pull)
             let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
-            let eligible: [DockRule]
-            if cursor.first {
-                let created = try Date.ISO8601FormatStyle(includingFractionalSeconds: pull.createdAt.contains("."))
-                    .parse(pull.createdAt)
-                eligible = rules.filter { ($0.createdAt ?? .distantFuture) < created }
-            } else {
-                eligible = rules
-            }
             try service.store.transaction { db in
                 // Another process may have committed a newer page during the HTTP request.
                 guard try db.githubCursor("watch:" + repo) == cursor.generation else { return false }
@@ -167,16 +168,21 @@ private struct GitHubWatch {
                 let raw = try link?.1 ?? db.githubCursor("baseline:" + key)
                 let old = try raw.map { try JSONDecoder().decode(PullState.self, from: Data($0.utf8)) }
                 var changed = false
-                if !eligible.isEmpty {
-                    for kind in state.changes(from: cursor.first ? nil : old) {
-                        let change = GitHubChange(repo: repo, pull: pull, kind: kind, rules: eligible,
-                                                  threadId: thread, now: now)
-                        guard try db.change("INSERT OR IGNORE INTO source_seen VALUES ('github',?)",
-                                            [.text(change.eventKey)]) else { continue }
-                        if let id = try handle(change, service, db) {
-                            thread = id
-                            changed = true
-                        }
+                let previous = cursor.first ? nil : old
+                for kind in state.changes(from: previous) {
+                    // First sight in the updated window is not necessarily a new opening.
+                    let eligible = previous == nil || kind == .prOpened
+                        ? rules.filter { ($0.createdAt ?? cursor.startedAt ?? now) < pull.creationDate }
+                        : rules
+                    guard !eligible.isEmpty, kind != .prOpened || eligible.contains(where: { $0.when == kind })
+                    else { continue }
+                    let change = GitHubChange(repo: repo, pull: pull, kind: kind, rules: eligible,
+                                              threadId: thread, now: now)
+                    guard try db.change("INSERT OR IGNORE INTO source_seen VALUES ('github',?)",
+                                        [.text(change.eventKey)]) else { continue }
+                    if let id = try handle(change, service, db) {
+                        thread = id
+                        changed = true
                     }
                 }
                 if let thread {
@@ -196,7 +202,8 @@ private struct GitHubWatch {
         }
         try service.store.transaction { db in
             guard try db.githubCursor("watch:" + repo) == cursor.generation else { return false }
-            let next = Cursor(rules: Set(rules.map(\.id)), generation: UUID().uuidString)
+            let next = Cursor(rules: Set(rules.map(\.id)), generation: UUID().uuidString,
+                              startedAt: cursor.startedAt ?? now)
             try db.setGitHubCursor("watch:" + repo, String(decoding: try JSONEncoder().encode(next), as: UTF8.self))
             try db.setGitHubCursor("etag:" + repo, etag ?? "")
             return false

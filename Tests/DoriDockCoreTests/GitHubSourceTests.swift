@@ -61,6 +61,24 @@ final class GitHubSourceTests: XCTestCase {
         try store.readRows("SELECT key FROM source_seen WHERE source='github' ORDER BY key", []) { $0.text(0) ?? "" }
     }
 
+    func testOldPullEnteringWindowBaselinesThenDeliversUpdate() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var opened = rule()
+        opened.createdAt = Date(timeIntervalSince1970: 1_767_225_600)
+        let store = try prepare([opened, rule(.prUpdated)])
+        try await source.pollOnce(now: now)
+        let old = "2025-06-01T00:00:00Z"
+        await fixture.page("[\(pull(created: old))]")
+        try await source.pollOnce(now: now)
+        XCTAssertTrue(try store.threads().isEmpty)
+        XCTAssertEqual(try seen(store), [])
+
+        await fixture.page("[\(pull(sha: "def", created: old))]")
+        try await source.pollOnce(now: now)
+        XCTAssertEqual(try seen(store), ["o/a#7:github.pr.updated:def"])
+        XCTAssertEqual(try store.threads().map(\.title), ["o/a#7"])
+    }
+
     func testFirstPollAndConditionalTransitions() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         var missing = rule()

@@ -17,6 +17,7 @@ private struct GitHubWebTransport: GitHubTransport {
 public enum GitHubError: LocalizedError, Equatable, Sendable {
     case connection, unauthorized, forbidden(reset: Int?), rateLimited(reset: Int?)
     case notFound, http(Int), decoding, identityMismatch
+    case malformedPulls(Int)
 
     public var errorDescription: String? {
         switch self {
@@ -27,6 +28,7 @@ public enum GitHubError: LocalizedError, Equatable, Sendable {
         case .notFound: "GitHub resource not found."
         case .http(let status): "GitHub returned HTTP \(status)."
         case .decoding: "Invalid GitHub response."
+        case .malformedPulls(let count): "Skipped \(count) malformed GitHub pull request(s)."
         case .identityMismatch: "GitHub login does not match the expected account."
         }
     }
@@ -48,12 +50,49 @@ struct GitHubPull: Decodable, Sendable {
     let user: Actor?
     let head: Head
     let updatedAt, createdAt: String
+    let creationDate: Date
     let requestedReviewers: [Actor]
+
+    private enum CodingKeys: CodingKey {
+        case number, title, htmlUrl, state, mergedAt, draft, user, head, updatedAt, createdAt, requestedReviewers
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        number = try fields.decode(Int.self, forKey: .number)
+        title = try fields.decode(String.self, forKey: .title)
+        htmlUrl = try fields.decode(String.self, forKey: .htmlUrl)
+        state = try fields.decode(String.self, forKey: .state)
+        mergedAt = try fields.decodeIfPresent(String.self, forKey: .mergedAt)
+        draft = try fields.decodeIfPresent(Bool.self, forKey: .draft) ?? false
+        user = try fields.decodeIfPresent(Actor.self, forKey: .user)
+        head = try fields.decode(Head.self, forKey: .head)
+        requestedReviewers = try fields.decodeIfPresent([Actor].self, forKey: .requestedReviewers) ?? []
+        updatedAt = try fields.decode(String.self, forKey: .updatedAt)
+        createdAt = try fields.decode(String.self, forKey: .createdAt)
+        creationDate = try Self.timestamp(createdAt)
+        _ = try Self.timestamp(updatedAt)
+        if let mergedAt { _ = try Self.timestamp(mergedAt) }
+        guard number > 0, ["open", "closed"].contains(state), !head.sha.isEmpty else { throw GitHubError.decoding }
+    }
+
+    private static func timestamp(_ text: String) throws -> Date {
+        try Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains(".")).parse(text)
+    }
+}
+
+private struct PullItem: Decodable {
+    let pull: GitHubPull?
+
+    init(from decoder: Decoder) {
+        pull = try? GitHubPull(from: decoder)
+    }
 }
 
 enum GitHubPullPage: Sendable {
     case notModified
     case items([GitHubPull], etag: String?)
+    case partial([GitHubPull], skipped: Int)
 }
 
 struct GitHubAPI: Sendable, CustomStringConvertible {
@@ -91,7 +130,10 @@ struct GitHubAPI: Sendable, CustomStringConvertible {
             URLQueryItem(name: "per_page", value: "50")
         ], etag: etag)
         if response.statusCode == 304 { return .notModified }
-        return try .items(decode(data), etag: response.value(forHTTPHeaderField: "ETag"))
+        let items: [PullItem] = try decode(data)
+        let pulls = items.compactMap(\.pull)
+        if pulls.count != items.count { return .partial(pulls, skipped: items.count - pulls.count) }
+        return .items(pulls, etag: response.value(forHTTPHeaderField: "ETag"))
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {

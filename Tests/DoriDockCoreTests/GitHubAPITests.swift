@@ -1,6 +1,33 @@
 @testable import DoriDockCore
 import XCTest
 
+extension GitHubSourceTests {
+    func testOptionalFieldsDoNotBlockNeighboringPulls() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = try prepare([rule()])
+        let ghost = pull(10).replacingOccurrences(of: #""draft":false,"#, with: "")
+            .replacingOccurrences(of: #"{"login":"author","id":3}"#, with: "null")
+        let sparse = pull(11).replacingOccurrences(of: #","draft":false"#, with: #","body":null"#)
+            .replacingOccurrences(of: #""merged_at":null,"#, with: "")
+            .replacingOccurrences(of: ",\n\"requested_reviewers\":[]", with: "")
+        await fixture.page("[\(ghost),\(pull()),\(sparse)]")
+        try await source.pollOnce(now: now)
+        XCTAssertEqual(try store.threads().compactMap(\.title).sorted(), ["o/a#10", "o/a#11", "o/a#7"])
+    }
+
+    func testMalformedItemReportsErrorAfterDeliveringValidPull() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = try prepare([rule()])
+        let invalid = pull(10).replacingOccurrences(of: #""number":10"#, with: #""number":null"#)
+        await fixture.page("[\(invalid),\(pull())]")
+        let result = await DockCLI(paths: paths).execute(["github", "poll", "--dori", "qa", "--once"],
+                                                        githubTransport: fixture)
+        XCTAssertEqual(result.exitCode, 1)
+        XCTAssertTrue(result.stderr.contains("1 malformed"))
+        XCTAssertEqual(try store.threads().map(\.title), ["o/a#7"])
+    }
+}
+
 struct GitHubFixture: GitHubTransport {
     static let token = "ghp_fixture"
     var status = 200

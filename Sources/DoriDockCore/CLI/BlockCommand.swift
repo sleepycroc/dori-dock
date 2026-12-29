@@ -135,6 +135,7 @@ struct BlockCommand {
                 return
             }
             guard current == old else { throw stale }
+            let new = new?.normalizedOriginsRule
             if let i = state.rules.firstIndex(where: { $0.id == id }) {
                 if let new { state.rules[i] = new } else { state.rules.remove(at: i) }
             } else if var new {
