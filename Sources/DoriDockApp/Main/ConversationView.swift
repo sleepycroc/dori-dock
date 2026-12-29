@@ -72,12 +72,14 @@ struct SlackThreadCard: View {
     @State private var answersContentHeight: CGFloat = 0
     @State private var todosContentHeight: CGFloat = 0
 
-    var latestSlackVia: SlackVia {
-        messages.last(where: { $0.role == .requester })?.slackVia ?? .app
+    private var routedRequest: DockMessage? {
+        messages.last { $0.role == .requester && $0.slackVia != .followUp }
     }
 
+    var latestSlackVia: SlackVia { routedRequest?.slackVia ?? .app }
+
     var latestRequesterName: String {
-        if let name = messages.last(where: { $0.role == .requester })?.slackAuthor?.userName
+        if let name = routedRequest?.slackAuthor?.userName
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !name.isEmpty {
             return name
@@ -91,7 +93,7 @@ struct SlackThreadCard: View {
 
     var headerText: String {
         switch latestSlackVia {
-        case .app:
+        case .app, .followUp:
             "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
         case .owner:
             "\(latestRequesterName) mentioned you in \(slackThread.channelLabel)"

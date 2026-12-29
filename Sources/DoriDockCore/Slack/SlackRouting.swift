@@ -31,10 +31,23 @@ struct SlackRouting {
             return String(match.0)
         }
         mention = channel.direct ? nil : settings.ownerMention.reason(tags: tags, channel: channel.id)
-        guard app || mention != nil else { return nil }
-        via = app ? (mention == nil ? .app : .both) : .owner
+        if app || mention != nil {
+            via = app ? (mention == nil ? .app : .both) : .owner
+        } else {
+            guard event.type == "message", let root = event.threadTs, root != event.ts,
+                  settings.ownerMention.ownerUserId != nil, Self.hasText(raw) else { return nil }
+            via = .followUp
+        }
         text = SlackContent.containsToken(raw) ? SlackContent.redacted(raw) :
             SlackContent.redacted(body.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func hasText(_ raw: String) -> Bool {
+        raw.replacing(/:[A-Za-z0-9_+\-]+:/, with: "").contains { character in
+            !character.isWhitespace && !character.unicodeScalars.contains { scalar in
+                (scalar.properties.isEmoji && scalar.value > 127) || scalar == "\u{20E3}"
+            }
+        }
     }
 }
 

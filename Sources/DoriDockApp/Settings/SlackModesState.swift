@@ -247,6 +247,7 @@ struct SlackModesEditorState: Equatable, Sendable {
         switch situation {
         case .ownerMention: "Owner mention"
         case .appMention: "App mention"
+        case .threadFollowUp: "Thread follow-up"
         case .directMessage: "Direct message"
         case .anySlack: "Any Slack message"
         }

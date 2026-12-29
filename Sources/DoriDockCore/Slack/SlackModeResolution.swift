@@ -21,8 +21,9 @@ struct SlackModeResolution {
         let applicable = candidates.filter { mode in
             guard mode.enabled, mode.channels.isEmpty || mode.channels.contains(channel) else { return false }
             switch mode.situation {
-            case .ownerMention: return via != .app
-            case .appMention: return !direct && via != .owner
+            case .ownerMention: return via == .owner || via == .both
+            case .appMention: return !direct && (via == .app || via == .both)
+            case .threadFollowUp: return via == .followUp
             case .directMessage: return direct
             case .anySlack: return true
             }
@@ -47,7 +48,7 @@ struct SlackModeResolution {
         lookup = choose("lookup", [.knownContext, .lookUp], \.lookup) ?? defaults?.lookup
         handoff = choose("handoff", [.passAsIs, .firstAnalysis, .firstDraft], \.handoff) ?? defaults?.handoff
         draftNeedsOwnerOK = choose("draftNeedsOwnerOK", [true, false], \.draftNeedsOwnerOK) ?? defaults?.draftNeedsOwnerOK
-        stayOut = choose("stayOutWhenOwnerReplied", [true, false], \.stayOutWhenOwnerReplied)
+        stayOut = via == .followUp ? true : choose("stayOutWhenOwnerReplied", [true, false], \.stayOutWhenOwnerReplied)
             ?? defaults?.stayOutWhenOwnerReplied
         answerOnceWhenBothMentioned = choose("answerOnceWhenBothMentioned", [true, false],
                                              \.answerOnceWhenBothMentioned) ?? defaults?.answerOnceWhenBothMentioned

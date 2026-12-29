@@ -59,7 +59,8 @@ public struct InboundLine: Sendable {
             guard slack.channel.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil else {
                 throw InboundError.invalidIdentifier(slack.channel)
             }
-            return "\(prefix) slack \(json) from=\(slack.user) channel=\(slack.channel)"
+            let suffix = message.slackVia == .followUp ? " via=follow-up" : ""
+            return "\(prefix) slack \(json) from=\(slack.user) channel=\(slack.channel)\(suffix)"
         }
         guard message.role == .owner, message.source != .slack else { throw InboundError.invalidOwnerMessage }
         var suffix = reopen.map { " reopen=\($0)" } ?? ""

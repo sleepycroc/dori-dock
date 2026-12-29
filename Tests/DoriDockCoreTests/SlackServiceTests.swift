@@ -6,11 +6,29 @@ actor SlackFixture: SlackTransport {
     private(set) var historyReads = 0
     private var responses: [String: String] = [:]
     private var replies: [String] = []
-    private var missed: String?
+    private var rootUser = "U1"
+    private var threadReplies: [String: [String]] = [:]
+    private var postSecond = 10
+    private var channelHistory = [
+        #"{"type":"message","text":"<@U0> missed","ts":"12.000001","user":"U1"}"#,
+        #"{"type":"message","text":"ordinary","ts":"11.000001","user":"U1"}"#,
+    ]
     private var missingScope = false
 
     func setReplies(_ messages: [String]) { replies = messages }
-    func setMissed(_ message: String) { missed = message }
+    func setRootUser(_ user: String) { rootUser = user }
+    func advanceTo(_ second: Int) { postSecond = second }
+    func setMissed(_ message: String) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let event = try decoder.decode(SlackEvent.self, from: Data(message.utf8))
+        if let root = event.threadTs, root != event.ts {
+            threadReplies[root, default: []].append(message)
+            channelHistory = event.subtype == "thread_broadcast" ? [message] : []
+        } else {
+            channelHistory = [message]
+        }
+    }
     func removeGroupScope() { missingScope = true }
     private var socketURL = "ws://127.0.0.1:0/socket?ticket=unverified"
 
@@ -68,20 +86,29 @@ actor SlackFixture: SlackTransport {
             body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_member":\#(id != "C9")}}"#
         case "conversations.replies":
             let ts = try XCTUnwrap(value("ts"))
-            let root = #"{"type":"message","user":"U1","ts":"\#(ts)","text":"<@U3> status?"}"#
-            body = #"{"ok":true,"messages":[\#(([root] + replies).joined(separator: ","))]}"#
+            let root = #"{"type":"message","user":"\#(rootUser)","ts":"\#(ts)","thread_ts":"\#(ts)","text":"Status?"}"#
+            let messages = [root] + (threadReplies[ts] ?? []) + replies
+            body = #"{"ok":true,"messages":[\#(messages.joined(separator: ","))]}"#
         case "conversations.history":
             historyReads += 1
-            body = missed.map { #"{"ok":true,"messages":[\#($0)]}"# } ?? """
-            {"ok":true,"messages":[
-              {"type":"message","text":"<@U0> missed","ts":"12.000001","user":"U1"},
-              {"type":"message","text":"ordinary","ts":"11.000001","user":"U1"}]}
-            """
+            body = #"{"ok":true,"messages":[\#(channelHistory.joined(separator: ","))]}"#
         case "chat.getPermalink":
             body = #"{"ok":true,"permalink":"https://example.slack.com/archives/C1/p1"}"#
         case "chat.postMessage":
-            posts.append(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody)))
-            body = #"{"ok":true}"#
+            let post = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+            posts.append(post)
+            let root = try XCTUnwrap(post["thread_ts"])
+            postSecond += 1
+            let ts = "\(postSecond).000001"
+            var message = ["type": "message", "ts": ts, "thread_ts": root, "text": try XCTUnwrap(post["text"])]
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer xoxb-private" {
+                message["bot_id"] = "B1"
+                message["user"] = "U0"
+            } else {
+                message["user"] = "UOWNER"
+            }
+            threadReplies[root, default: []].append(String(decoding: try JSONEncoder().encode(message), as: UTF8.self))
+            body = #"{"ok":true,"ts":"\#(ts)"}"#
         default: throw SlackError.invalidResponse
         }
         return (Data(body.utf8), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200,

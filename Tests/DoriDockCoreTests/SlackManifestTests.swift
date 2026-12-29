@@ -2,7 +2,7 @@ import XCTest
 @testable import DoriDockCore
 
 final class SlackManifestTests: XCTestCase {
-    func testOnlyOwnerMentionsSubscribeToChannelMessagesAndGroups() throws {
+    func testChannelEventsAreAlwaysSubscribedButGroupScopeRequiresOwnerMentions() throws {
         struct Manifest: Decodable {
             struct OAuth: Decodable { let scopes: [String: [String]] }
             struct Settings: Decodable { let event_subscriptions: [String: [String]] }
@@ -14,8 +14,8 @@ final class SlackManifestTests: XCTestCase {
         for enabled in [false, true] {
             slack.ownerMention.enabled = enabled
             let result = try JSONDecoder().decode(Manifest.self, from: Data(slack.manifest().utf8))
-            let extra = enabled ? ["message.channels", "message.groups"] : []
-            XCTAssertEqual(result.settings.event_subscriptions["bot_events"], ["app_mention", "message.im"] + extra)
+            XCTAssertEqual(result.settings.event_subscriptions["bot_events"],
+                           ["app_mention", "message.im", "message.channels", "message.groups"])
             XCTAssertEqual(result.oauth_config.scopes["bot"]?.contains("usergroups:read"), enabled)
         }
     }

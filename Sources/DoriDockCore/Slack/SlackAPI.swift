@@ -145,10 +145,13 @@ public struct SlackAPI: Sendable {
         return url
     }
 
-    func post(_ text: String, in link: SlackThread, token: String) async throws {
-        let _: Result = try await call("chat.postMessage", token, [
+    func post(_ text: String, in link: SlackThread, token: String) async throws -> Double {
+        struct Posted: Decodable { let ts: String }
+        let posted: Posted = try await call("chat.postMessage", token, [
             "channel": link.channelId, "thread_ts": link.threadTs, "text": text,
         ])
+        guard let time = Double(posted.ts), time.isFinite else { throw SlackError.invalidResponse }
+        return time
     }
 
     func permalink(channel: String, ts: String, token: String) async throws -> String {
