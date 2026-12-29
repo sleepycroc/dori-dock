@@ -88,10 +88,53 @@ extension SlackServiceTests {
         let app = try await linkedService()
         for fields in [#""user":"U0""#, #""bot_id":"B1""#, #""bot_id":"B2","bot_profile":{"app_id":"A1"}"#,
                        #""app_id":"A1","user":"U1""#, #""user":"U3","app_id":"A2""#, #""user":"U3","bot_id":"B2""#,
-                       #""user":"U1","subtype":"message_changed""#, #""user":"U1","subtype":"message_deleted""#] {
+                       #""user":"U1","subtype":"thread_broadcast""#] {
             try await app.ingest(event(#"{"type":"message","channel":"C1","ts":"7.1","text":"<@U0> go",\#(fields)}"#))
         }
         XCTAssertTrue(try app.threads.store.threads().isEmpty)
+    }
+
+    func testMutationEnvelopesCarryOriginalMessageAndNeverTriggerDelivery() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let app = try await linkedService()
+        struct Mutation: Decodable {
+            struct Message: Decodable { let ts, text, user: String }
+            let subtype: String
+            let message, previousMessage: Message?
+            let deletedTs: String?
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let previous = #"{"type":"message","user":"U3","ts":"1700000000.000001","text":"<@U0> original"}"#
+        let changed = """
+            {"type":"message","channel":"C1","channel_type":"channel","hidden":true,
+             "subtype":"message_changed","ts":"1700000001.000002","previous_message":\(previous),
+             "message":{"type":"message","user":"U3","ts":"1700000000.000001","text":"<@U0> edited",
+                        "edited":{"user":"U3","ts":"1700000001.000001"}}}
+            """
+        let deleted = """
+            {"type":"message","channel":"C1","channel_type":"channel","hidden":true,
+             "subtype":"message_deleted","ts":"1700000002.000002","previous_message":\(previous),
+             "deleted_ts":"1700000000.000001"}
+            """
+        for json in [changed, deleted] {
+            let mutation = try decoder.decode(Mutation.self, from: Data(json.utf8))
+            XCTAssertNotNil(mutation.previousMessage, mutation.subtype)
+            if mutation.subtype == "message_changed" {
+                XCTAssertNotNil(mutation.message)
+                XCTAssertEqual(mutation.message?.ts, mutation.previousMessage?.ts)
+            } else {
+                XCTAssertNotNil(mutation.deletedTs)
+                XCTAssertEqual(mutation.deletedTs, mutation.previousMessage?.ts)
+            }
+            let incoming = try event(json)
+            XCTAssertNil(incoming.user)
+            XCTAssertNil(incoming.text)
+            try await app.ingest(incoming)
+        }
+        XCTAssertTrue(try app.threads.store.threads().isEmpty)
+        let reactions = await transport.reactions
+        XCTAssertTrue(reactions.isEmpty)
     }
 
     func testMirrorOnlyFollowsLatestOwnerSlackInputAcrossListeners() async throws {
