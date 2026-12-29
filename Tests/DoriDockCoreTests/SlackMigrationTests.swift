@@ -88,6 +88,7 @@ final class SlackMigrationTests: XCTestCase {
                 INSERT INTO schema_migrations VALUES (5);
                 CREATE TABLE slack_threads(thread_id TEXT PRIMARY KEY, channel_id TEXT);
                 INSERT INTO slack_threads VALUES ('t','C1');
+                INSERT INTO slack_threads VALUES ('mixed','C2'),('unknown','C3'),('app','C4'),('owner','C5');
                 CREATE TABLE messages(id TEXT PRIMARY KEY,thread_id,role,text,raw_input,source,created_at,lane_key,evidence,
                     slack_user_id,slack_user_name,slack_via TEXT CHECK(slack_via IN ('app','owner','both')),slack_mention);
                 INSERT INTO messages VALUES
@@ -95,6 +96,14 @@ final class SlackMigrationTests: XCTestCase {
                     ('b','t','dori','Second',NULL,'slack',20,NULL,'[]',NULL,NULL,NULL,NULL),
                     ('slack:C1:978307230.5','t','requester','More',NULL,'slack',40,NULL,'[]','U1','Sam','both','here'),
                     ('c','t','dori','Local',NULL,'cli',50,NULL,'[]',NULL,NULL,NULL,NULL);
+                INSERT INTO messages(id,thread_id,role,text,source,created_at,evidence,slack_via) VALUES
+                    ('m1','mixed','requester','Ask','slack',1,'[]','app'),
+                    ('m2','mixed','requester','Ask','slack',2,'[]','owner'),
+                    ('u1','unknown','requester','Ask','slack',1,'[]',NULL),
+                    ('a1','app','requester','Ask','slack',1,'[]','app'),
+                    ('o1','owner','requester','Ask','slack',1,'[]','owner');
+                INSERT INTO messages(id,thread_id,role,text,source,created_at,evidence)
+                    SELECT channel_id,thread_id,'dori','Sent','slack',10,'[]' FROM slack_threads WHERE thread_id != 't';
                 """
             XCTAssertEqual(sqlite3_exec(db, fixture, nil, nil, nil), SQLITE_OK)
         }
@@ -103,10 +112,15 @@ final class SlackMigrationTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["First", "Second", "More", "Local"])
         XCTAssertEqual(messages[2].slackVia, .both)
         XCTAssertEqual(messages[2].slackMention, .here)
-        let times = try store.readRows("SELECT app_replied_at, last_activity_at FROM slack_threads", []) {
-            [$0.text(0), $0.text(1)]
+        let times = try store.readRows("""
+            SELECT thread_id, app_replied_at, last_activity_at FROM slack_threads ORDER BY channel_id
+            """, []) {
+            [$0.text(0), $0.text(1), $0.text(2)]
         }
-        XCTAssertEqual(times, [["978307210.0", "978307230.5"]])
+        XCTAssertEqual(times, [
+            ["t", "978307210.0", "978307230.5"], ["mixed", nil, "978307210.0"],
+            ["unknown", nil, "978307210.0"], ["app", nil, "978307210.0"], ["owner", "978307210.0", "978307210.0"],
+        ])
         XCTAssertTrue(try store.write("UPDATE messages SET slack_via = 'followUp' WHERE id = 'a'", []))
     }
 

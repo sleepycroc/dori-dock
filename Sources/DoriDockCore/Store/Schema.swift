@@ -91,7 +91,10 @@ extension SQLite {
                 ALTER TABLE slack_threads ADD COLUMN last_activity_at REAL;
                 -- Legacy replies have UUIDs, so convert their Foundation reference dates to Unix seconds.
                 UPDATE slack_threads SET (app_replied_at, last_activity_at) = (
-                    SELECT min(CASE WHEN role = 'dori' THEN created_at + 978307200 END),
+                    -- Only these routes always prohibited sending as the owner. Unknown routes are ambiguous.
+                    SELECT CASE WHEN min(CASE WHEN role = 'requester'
+                                              THEN coalesce(slack_via IN ('owner','both'), 0) END) = 1
+                                THEN min(CASE WHEN role = 'dori' THEN created_at + 978307200 END) END,
                            max(CASE WHEN id LIKE 'slack:' || slack_threads.channel_id || ':%'
                                     THEN CAST(substr(id, length(slack_threads.channel_id) + 8) AS REAL)
                                     ELSE created_at + 978307200 END)
