@@ -300,36 +300,32 @@ final class AppModel {
         return blocks.statuses.first { $0.id == id }?.name
     }
 
-    private func savedProfile(_ profileId: String) throws -> DoriProfile {
-        guard let profile = profiles.first(where: { $0.id == profileId }) else {
-            throw SettingsValidationError.unknownProfile(profileId)
-        }
-        return profile
-    }
-
-    /// Thread actions carry the profile they were built for, so a later profile switch cannot redirect them.
+    /// Thread actions carry the profile they were built for, so a later profile switch cannot redirect them,
+    /// and are checked against that profile's latest saved settings under the settings lock before writing.
     func setThreadCustomStatus(_ statusId: String?, threadId: String, profileId: String) {
         do {
-            let profile = try savedProfile(profileId)
-            if let statusId {
-                guard (profile.blocks ?? DockBlocks()).statuses.contains(where: { $0.id == statusId }) else {
-                    lastError = "Status was not found."
-                    return
+            try settingsStore.withLatest(id: profileId) { latest in
+                if let statusId {
+                    guard (latest.blocks ?? DockBlocks()).statuses.contains(where: { $0.id == statusId }) else {
+                        throw SidebarViewValidationError.missingStatus
+                    }
                 }
+                try service(for: latest).store.setCustomStatus(threadId: threadId, statusId: statusId)
             }
-            try service(for: profile).store.setCustomStatus(threadId: threadId, statusId: statusId)
             refresh()
         } catch {
-            lastError = String(describing: error)
+            lastError = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
         }
     }
 
     func setThreadPlacement(_ placement: ThreadPlacement, threadId: String, profileId: String) {
         do {
-            try service(for: savedProfile(profileId)).store.setPlacement(threadId: threadId, placement)
+            try settingsStore.withLatest(id: profileId) { latest in
+                try service(for: latest).store.setPlacement(threadId: threadId, placement)
+            }
             refresh()
         } catch {
-            lastError = String(describing: error)
+            lastError = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
         }
     }
 

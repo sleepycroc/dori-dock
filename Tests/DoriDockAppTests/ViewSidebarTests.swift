@@ -940,4 +940,31 @@ struct ViewSidebarTests {
         #expect(model.selectedProfile?.id == "personal")
         #expect(model.placement(for: "shared") == .main)
     }
+
+    @Test func threadMovesAreCheckedAgainstTheLatestSavedProfile() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+        let settingsStore = SettingsStore(paths: fixture.paths, locations: ProfileLocations())
+        let thread = try #require(model.threads.first { $0.id == "t-main-working" })
+        let menu = ThreadContextMenuModel(thread: thread, statuses: model.customStatuses, profileId: "work")
+        #expect(menu.statusOptions.map(\.statusId) == [nil, "review"])
+
+        // Another writer deletes the status before this model reloads; the stale menu must not assign it.
+        try settingsStore.update(id: "work") { latest in
+            var next = latest
+            next.blocks?.statuses = []
+            return next
+        }
+        menu.applyStatus("review", in: model)
+        #expect(try fixture.store.thread(id: "t-main-working")?.customStatus == nil)
+        #expect(model.lastError == "This status was removed.")
+
+        // A placement move for a Dori removed on disk is refused with an error instead of writing its store.
+        model.lastError = nil
+        try settingsStore.remove("work")
+        menu.applyPlacementMove(in: model)
+        #expect(try fixture.store.thread(id: "t-main-working")?.placement == .main)
+        #expect(model.lastError != nil)
+    }
 }

@@ -19,6 +19,7 @@ enum SidebarViewValidationError: LocalizedError, Equatable {
     case emptyName
     case invalidDays
     case missingView
+    case missingStatus
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +29,8 @@ enum SidebarViewValidationError: LocalizedError, Equatable {
             "Enter a positive number of days, or leave it blank."
         case .missingView:
             "This view was removed."
+        case .missingStatus:
+            "This status was removed."
         }
     }
 }

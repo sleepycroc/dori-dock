@@ -55,16 +55,19 @@ struct BlockCommand {
         if kind == "thread" {
             try only(["--set", "--thread"])
             let set = try require("--set")
-            let service = try ThreadService(profile: profile, paths: paths)
-            let id = try service.requireThread(require("--thread")).id
-            switch verb {
-            case "status":
-                guard set == "none" || blocks.statuses.contains(where: { $0.id == set }) else { throw Self.invalid }
-                try service.store.setCustomStatus(threadId: id, statusId: set == "none" ? nil : set)
-            case "placement":
-                guard let placement = ThreadPlacement(rawValue: set) else { throw Self.invalid }
-                try service.store.setPlacement(threadId: id, placement)
-            default: throw Self.invalid
+            try settings.withLatest(id: profileId) { latest in
+                let service = try ThreadService(profile: latest, paths: paths)
+                let id = try service.requireThread(require("--thread")).id
+                switch verb {
+                case "status":
+                    let statuses = latest.blocks?.statuses ?? []
+                    guard set == "none" || statuses.contains(where: { $0.id == set }) else { throw Self.invalid }
+                    try service.store.setCustomStatus(threadId: id, statusId: set == "none" ? nil : set)
+                case "placement":
+                    guard let placement = ThreadPlacement(rawValue: set) else { throw Self.invalid }
+                    try service.store.setPlacement(threadId: id, placement)
+                default: throw Self.invalid
+                }
             }
             return .success()
         }

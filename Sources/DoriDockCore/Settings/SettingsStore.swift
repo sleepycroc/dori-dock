@@ -124,6 +124,17 @@ public struct SettingsStore: Sendable {
         }
     }
 
+    /// Runs `body` with the latest saved profile while holding the data-root exclusive lock, so a check against
+    /// saved settings and the write that depends on it cannot interleave with a settings update.
+    public func withLatest<T>(id: String, _ body: (DoriProfile) throws -> T) throws -> T {
+        try withExclusiveLock {
+            guard let profile = try load().profiles.first(where: { $0.id == id }) else {
+                throw SettingsValidationError.unknownProfile(id)
+            }
+            return try body(profile)
+        }
+    }
+
     func withExclusiveLock<T>(_ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
         let fd = open(paths.root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
