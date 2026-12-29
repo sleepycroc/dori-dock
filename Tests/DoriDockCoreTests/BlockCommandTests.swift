@@ -10,7 +10,7 @@ extension SlackServiceTests {
         let key = try draft(["rule", "add", "--when", "github.pr.opened", "--origin", "o/a",
                              "--action", "watch"], in: id)
         let pending = try XCTUnwrap(settings.load().profiles.first?.blocks?.pending.first)
-        guard case .rule(_, let proposed?) = pending.change else { return XCTFail("Missing rule") }
+        guard case .rule(_, let proposed?, _) = pending.change else { return XCTFail("Missing rule") }
         XCTAssertNil(proposed.createdAt)
         try app.threads.send(text: "ok", source: .text, threadId: id)
         XCTAssertEqual(block(["rule", "confirm", "--draft", key], id).exitCode, 0)
