@@ -104,11 +104,24 @@ struct SlackService: Sendable {
                                requesterName: SlackContent.redacted(label),
                                permalink: SlackContent.redacted(permalink), createdAt: Date())
         try Task.checkCancellation()
-        let current = try account.currentSettings(identity)
+        let (current, blocks) = try account.currentPolicy(identity)
         guard current.ownerMention == live.ownerMention, current.whoCanAsk == live.whoCanAsk,
               current.capabilities.ownerCommands == live.capabilities.ownerCommands, current.readScope == live.readScope else { return }
+        let kind: DockEventKind = switch route.via {
+        case .app, .both: .appMention
+        case .owner: .ownerMention
+        case .followUp: .followUp
+        case .ownerCommand: .ownerCommand
+        }
+        if kind == .appMention && !blocks.enabled(.app) { return }
+        let source = SourceEvent(source: .slack, kind: kind, senderId: user, senderName: link.requesterName,
+                                 isOwner: route.command != nil, isBot: bot, container: channel, item: ts,
+                                 url: link.permalink, requester: route.command == nil ? .other(user) : .owner(link.threadId),
+                                 text: route.text)
+        let rules = blocks.resolve(source, via: route.via, settings: current)
         let request = SlackRequest(link: link, ts: ts, text: route.text, via: route.via, mention: route.mention,
-                                   ownerName: route.mention == nil ? nil : SlackContent.redacted(live.ownerName))
+                                   ownerName: route.mention == nil ? nil : SlackContent.redacted(live.ownerName),
+                                   rules: rules)
         let delivered: Bool
         if let command = route.command {
             delivered = try threads.store.recordSlackOwnerCommand(request, command: command) { message, lane, unnamed in
@@ -165,6 +178,7 @@ struct SlackService: Sendable {
             throw UsageError(message: "This thread has no Slack link in this workspace.")
         }
         let request = try threads.store.latestSlackRequest(threadId: id)
+        try request.rules?.checkReply(todo: reply.todo != nil, ownerResponded: request.ownerResponded)
         let resolution = live.capabilities.requests.resolve(requester: request.requester, channel: link.channelId,
                                                            workType: reply.workType)
         guard reply.todo == nil || resolution.action != .decline else {

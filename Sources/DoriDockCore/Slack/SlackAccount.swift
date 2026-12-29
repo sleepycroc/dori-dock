@@ -95,10 +95,14 @@ public struct SlackAccount: Sendable, Equatable {
 
     // A running listener must see edits made by a separate CLI process.
     func currentSettings(_ identity: Identity) throws -> SlackSettings {
+        try currentPolicy(identity).settings
+    }
+
+    func currentPolicy(_ identity: Identity) throws -> (settings: SlackSettings, blocks: DockBlocks) {
         let config = try SettingsStore(paths: paths, locations: .init()).load()
-        guard let saved = config.profiles.first(where: { $0.id == profile.id })?.slack,
+        guard let current = config.profiles.first(where: { $0.id == profile.id }), let saved = current.slack,
               matches(saved, identity) else { throw SlackError.identityMismatch }
-        return saved
+        return (saved, current.blocks ?? .init())
     }
 
     private func matches(_ saved: SlackSettings, _ identity: Identity) -> Bool {

@@ -14,6 +14,7 @@ struct SlackRequest {
     var via: SlackVia = .app
     var mention: SlackMention?
     var ownerName: String?
+    var rules: RuleResolution?
 }
 
 struct SlackRequestContext: Equatable {
@@ -22,6 +23,7 @@ struct SlackRequestContext: Equatable {
     let via: SlackVia
     let mention: SlackMention?
     let ownerResponded: Bool
+    var rules: RuleResolution?
 
     // Request IDs are slack:<channel>:<message ts>, not the thread root ts.
     var timestamp: Double? { id.split(separator: ":").last.flatMap { Double($0) } }
@@ -79,14 +81,15 @@ extension ThreadStore {
             SELECT m.id, m.slack_via, m.slack_mention, EXISTS(
                 SELECT 1 FROM messages o WHERE o.thread_id = m.thread_id AND o.role = 'owner'
                     AND o.created_at > m.created_at
-            ), coalesce(m.slack_user_id,s.requester_id)
+            ), coalesce(m.slack_user_id,s.requester_id), m.block_rules
             FROM messages m JOIN slack_threads s ON s.thread_id=m.thread_id WHERE m.thread_id = ? AND m.role = 'requester'
             ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
             """, [.text(threadId)]) { row in
             guard let id = row.text(0), let requester = row.text(4) else { throw ThreadStoreError.invalidRow }
             return SlackRequestContext(id: id, requester: requester, via: row.text(1).flatMap(SlackVia.init(rawValue:)) ?? .app,
                                        mention: row.text(2).flatMap(SlackMention.init(rawValue:)),
-                                       ownerResponded: row.text(3) == "1")
+                                       ownerResponded: row.text(3) == "1",
+                                       rules: try row.text(5).map { try JSONDecoder().decode(RuleResolution.self, from: Data($0.utf8)) })
         }
         guard let request = result.first else { throw UsageError(message: "No Slack request in this thread.") }
         return request
@@ -212,6 +215,22 @@ extension ThreadStore {
             message.slackVia = request.via
             message.slackMention = request.mention
             try db.saveSlackMessage(message, status: .working)
+            if let rules = request.rules {
+                _ = try db.change("UPDATE messages SET block_rules=? WHERE id=?",
+                                  [.text(try modeJSON(rules)), .text(message.id)])
+                if let conflict = rules.conflict {
+                    let notice = DockMessage(id: UUID().uuidString, threadId: message.threadId, role: .dori,
+                                             text: conflict, source: .slack, createdAt: message.createdAt)
+                    try db.saveSlackMessage(notice, status: .working)
+                }
+                // A restricted owner command cannot travel as an unrestricted owner line.
+                if origin == .owner && rules.action != .workNow {
+                    let notice = DockMessage(id: UUID().uuidString, threadId: message.threadId, role: .dori,
+                                             text: "Owner command held.\(rules.policy)", source: .slack, createdAt: message.createdAt)
+                    try db.saveSlackMessage(notice, status: .waiting)
+                    return true
+                }
+            }
             try deliver(message, db)
             delivered = true
             return true
