@@ -30,14 +30,18 @@ struct ConversationView: View {
         }
     }
 
+    private var defaultRequesterName: String? {
+        slackThread?.origin == .owner ? nil : slackThread?.requesterName
+    }
+
     private var history: some View {
         Group {
             if EagerHistory.fits(messages) {
                 EagerHistory(profile: profile, messages: messages, compact: compact,
-                             requesterName: slackThread?.requesterName, openURL: openURL)
+                             requesterName: defaultRequesterName, openURL: openURL)
             } else {
                 LazyHistory(profile: profile, messages: messages, compact: compact,
-                            requesterName: slackThread?.requesterName, openURL: openURL)
+                            requesterName: defaultRequesterName, openURL: openURL)
             }
         }
         // A lazy stack misplaces rows for a while after its whole content is swapped, so each thread gets its own view.
@@ -72,11 +76,19 @@ struct SlackThreadCard: View {
     @State private var answersContentHeight: CGFloat = 0
     @State private var todosContentHeight: CGFloat = 0
 
-    private var routedRequest: DockMessage? {
-        messages.last { $0.role == .requester && $0.slackVia != .followUp }
+    private var isOwnerOrigin: Bool {
+        slackThread.origin == .owner
     }
 
-    var latestSlackVia: SlackVia { routedRequest?.slackVia ?? .app }
+    private var routedRequest: DockMessage? {
+        guard !isOwnerOrigin else { return nil }
+        return messages.last { $0.role == .requester && $0.slackVia != .followUp }
+    }
+
+    var latestSlackVia: SlackVia {
+        if isOwnerOrigin { return .ownerCommand }
+        return routedRequest?.slackVia ?? .app
+    }
 
     var latestRequesterName: String {
         if let name = routedRequest?.slackAuthor?.userName
@@ -88,12 +100,20 @@ struct SlackThreadCard: View {
     }
 
     var showsOwnerMentionBadge: Bool {
-        latestSlackVia == .owner || latestSlackVia == .both
+        !isOwnerOrigin && (latestSlackVia == .owner || latestSlackVia == .both)
     }
 
     var headerText: String {
-        switch latestSlackVia {
-        case .ownerCommand: "Your message in \(slackThread.channelLabel)"
+        if isOwnerOrigin {
+            return slackThread.isDirectMessage
+                ? "From your Slack DM"
+                : "From your Slack in \(slackThread.channelLabel)"
+        }
+        return switch latestSlackVia {
+        case .ownerCommand:
+            slackThread.isDirectMessage
+                ? "From your Slack DM"
+                : "From your Slack in \(slackThread.channelLabel)"
         case .app, .followUp:
             "Asked by \(slackThread.requesterName) in \(slackThread.channelLabel)"
         case .owner:
@@ -113,11 +133,11 @@ struct SlackThreadCard: View {
     }
 
     var openTodos: [SlackTodo] {
-        todos.filter { $0.status == .open }
+        isOwnerOrigin ? [] : todos.filter { $0.status == .open }
     }
 
     var doneTodos: [SlackTodo] {
-        todos.filter { $0.status == .done }
+        isOwnerOrigin ? [] : todos.filter { $0.status == .done }
     }
 
     var openTodoCount: Int {
@@ -194,7 +214,7 @@ struct SlackThreadCard: View {
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            if !todos.isEmpty {
+            if !isOwnerOrigin && !todos.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Label("To-dos", systemImage: "checklist")
@@ -321,6 +341,17 @@ struct MessageRow: View, Equatable {
             .foregroundStyle(.tertiary)
     }
 
+    var ownerSourceCaption: String? {
+        switch message.source {
+        case .slack: "Slack"
+        default: nil
+        }
+    }
+
+    var showsAuthorHeader: Bool {
+        message.role == .requester || message.role == .dori
+    }
+
     private var ownerBubble: some View {
         HStack {
             Spacer(minLength: compact ? 36 : 80)
@@ -334,6 +365,8 @@ struct MessageRow: View, Equatable {
                 HStack(spacing: 4) {
                     if message.source == .voice {
                         Image(systemName: "mic.fill").accessibilityLabel("Dictated")
+                    } else if let ownerSourceCaption {
+                        Text(verbatim: ownerSourceCaption)
                     }
                     time
                 }

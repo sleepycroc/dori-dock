@@ -27,6 +27,10 @@ extension SlackThread {
         return channelName.hasPrefix("#") ? channelName : "#\(channelName)"
     }
 
+    var senderSubtitleLabel: String {
+        origin == .owner ? "You" : requesterName
+    }
+
     var permalinkURL: URL? {
         guard let url = URL(string: permalink),
               let scheme = url.scheme?.lowercased(),
@@ -52,7 +56,8 @@ extension DockThread {
         if matches(query) { return true }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty, let slack else { return false }
-        return slack.requesterName.localizedStandardContains(needle)
+        return slack.senderSubtitleLabel.localizedStandardContains(needle)
+            || slack.requesterName.localizedStandardContains(needle)
             || slack.channelLabel.localizedStandardContains(needle)
     }
 }
@@ -175,13 +180,17 @@ struct ThreadRow: View {
 
     var showsBadge: Bool { showsSlackBadge && slack != nil }
     var showsOwnerMentionMarker: Bool {
-        slack != nil && (slackVia == .owner || slackVia == .both)
+        guard let slack, slack.origin != .owner else { return false }
+        return slackVia == .owner || slackVia == .both
     }
     var ownerMentionMarkerText: String? {
         showsOwnerMentionMarker ? "@you" : nil
     }
-    var slackSubtitle: String? { slack.map { "\($0.requesterName) · \($0.channelLabel)" } }
-    var todoBadgeText: String? { SlackTodoCountBadge.text(for: openTodoCount) }
+    var slackSubtitle: String? { slack.map { "\($0.senderSubtitleLabel) · \($0.channelLabel)" } }
+    var todoBadgeText: String? {
+        guard slack?.origin != .owner else { return nil }
+        return SlackTodoCountBadge.text(for: openTodoCount)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -218,7 +227,7 @@ struct ThreadRow: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if openTodoCount > 0 {
+            if slack?.origin != .owner, openTodoCount > 0 {
                 SlackTodoCountBadge(count: openTodoCount)
             }
             if thread.hasUnseenFinish {

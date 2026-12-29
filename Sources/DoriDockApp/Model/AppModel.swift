@@ -179,7 +179,7 @@ final class AppModel {
             if routes != slackThreadRoutes { slackThreadRoutes = routes }
             var counts: [String: Int] = [:]
             var currentTodos: [SlackTodo] = []
-            for threadId in links.keys {
+            for (threadId, link) in links where link.origin != .owner {
                 let todos = try service.store.slackTodos(threadId: threadId)
                 let openCount = todos.reduce(into: 0) { count, todo in
                     if todo.status == .open { count += 1 }
