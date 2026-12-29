@@ -104,8 +104,8 @@ enum SlackModeCommand {
         func owner() throws -> OwnerConversation {
             try OwnerConversation(thread, in: ThreadService(profile: account.profile, paths: account.paths))
         }
-        func activation(_ mode: SlackMode, in conversation: OwnerConversation) {
-            settings.pendingModes.removeAll { $0.activation && $0.mode.id == mode.id }
+        func requireActivation(_ mode: SlackMode, in conversation: OwnerConversation) {
+            guard !settings.pendingModes.contains(where: { $0.activation && $0.mode.id == mode.id }) else { return }
             settings.pendingModes.append(.init(id: UUID().uuidString, thread: conversation.id, createdAt: Date(),
                                                mode: mode, original: nil, activation: true))
         }
@@ -121,7 +121,7 @@ enum SlackModeCommand {
             let conversation = try owner()
             let mode = try SlackMode.imported(from: Data(contentsOf: URL(fileURLWithPath: path)))
             settings.modes.append(mode)
-            activation(mode, in: conversation)
+            requireActivation(mode, in: conversation)
             output = try modeJSON(mode)
         case .draft(let flags):
             let conversation = try owner()
@@ -161,7 +161,8 @@ enum SlackModeCommand {
                 output = ""
             case .enable, .disable, .mention, nil:
                 if mode.imported, mode.enabled, draft.original?.enabled == false {
-                    guard let pending = settings.pendingModes.first(where: { $0.activation && $0.mode == draft.original }) else {
+                    // The proposal checks the current document; the import binds its stable ID to the original thread.
+                    guard let pending = settings.pendingModes.first(where: { $0.activation && $0.mode.id == mode.id }) else {
                         throw UsageError(message: "Review and confirm this imported mode in Settings first.")
                     }
                     try pending.authorize(in: conversation)
@@ -170,7 +171,9 @@ enum SlackModeCommand {
                 if let index = settings.modes.firstIndex(where: { $0.id == mode.id }) {
                     settings.modes[index] = mode
                 } else { settings.modes.append(mode) }
-                if mode.imported && !mode.enabled { activation(mode, in: conversation) }
+                if mode.imported, !mode.enabled, draft.original?.enabled == true {
+                    requireActivation(mode, in: conversation)
+                }
                 output = try draft.action == .mention ? modeJSON(MentionOutput(settings: settings)) : modeJSON(mode)
             }
         }
