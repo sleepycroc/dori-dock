@@ -68,10 +68,17 @@ public struct GitHubSource: Sendable {
                 let watch = GitHubWatch(repo: repo, rules: rules.filter { $0.canonicalOrigins?.contains(repo) == true })
                 let cursor = try watch.cursor(in: service.store)
                 let page = try await api.pulls(owner: parts[0], repo: parts[1], etag: cursor.etag)
-                guard case .items(let pulls, let etag) = page else { continue }
                 try Task.checkCancellation()
                 guard try profile() == current, try credentials.load() == token else { return }
-                try watch.apply(pulls, etag: etag, cursor: cursor, now: now, service: service, handle: handle)
+                switch page {
+                case .notModified: continue
+                case .items(let pulls, let etag):
+                    try watch.apply(pulls, etag: etag, cursor: cursor, now: now, service: service, handle: handle)
+                case .partial(let pulls, let skipped):
+                    // Retry without a validator so a 304 cannot hide skipped items.
+                    try watch.apply(pulls, etag: nil, cursor: cursor, now: now, service: service, handle: handle)
+                    throw GitHubError.malformedPulls(skipped)
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -151,8 +158,6 @@ private struct GitHubWatch {
             let key = "\(repo)#\(pull.number)"
             let state = PullState(pull)
             let encoded = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
-            let created = try Date.ISO8601FormatStyle(includingFractionalSeconds: pull.createdAt.contains("."))
-                .parse(pull.createdAt)
             try service.store.transaction { db in
                 // Another process may have committed a newer page during the HTTP request.
                 guard try db.githubCursor("watch:" + repo) == cursor.generation else { return false }
@@ -167,7 +172,7 @@ private struct GitHubWatch {
                 for kind in state.changes(from: previous) {
                     // First sight in the updated window is not necessarily a new opening.
                     let eligible = previous == nil || kind == .prOpened
-                        ? rules.filter { ($0.createdAt ?? cursor.startedAt ?? now) < created }
+                        ? rules.filter { ($0.createdAt ?? cursor.startedAt ?? now) < pull.creationDate }
                         : rules
                     guard !eligible.isEmpty, kind != .prOpened || eligible.contains(where: { $0.when == kind })
                     else { continue }
