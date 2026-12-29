@@ -5,6 +5,8 @@ struct SlackModesSection: View {
     @Binding var form: ProfileForm
     @Binding var state: SlackModesEditorState
     @Binding var ownerMentionState: SlackOwnerMentionEditorState
+    /// nil while the profile is not saved yet.
+    let store: SlackModesStore?
     let panelIO: SlackModesPanelIO
     let presentsModals: Bool
 
@@ -12,12 +14,14 @@ struct SlackModesSection: View {
         form: Binding<ProfileForm>,
         state: Binding<SlackModesEditorState>,
         ownerMentionState: Binding<SlackOwnerMentionEditorState>,
+        store: SlackModesStore?,
         panelIO: SlackModesPanelIO = .live,
         presentsModals: Bool = true
     ) {
         _form = form
         _state = state
         _ownerMentionState = ownerMentionState
+        self.store = store
         self.panelIO = panelIO
         self.presentsModals = presentsModals
     }
@@ -51,7 +55,7 @@ struct SlackModesSection: View {
                     mention: form.slack?.ownerMention ?? SlackOwnerMention(),
                     ownerMentionState: ownerMentionState,
                     onCancel: { state.cancelActiveDraft() },
-                    onDone: { _ = state.commitActiveDraft(into: &form) }
+                    onDone: { _ = state.commitActiveDraft(into: &form, store: store) }
                 )
             }
         }
@@ -64,7 +68,7 @@ struct SlackModesSection: View {
             presenting: state.pendingDeleteMode
         ) { target in
             Button("Delete", role: .destructive) {
-                _ = state.confirmDelete(from: &form)
+                _ = state.confirmDelete(from: &form, store: store)
             }
             Button("Cancel", role: .cancel) {
                 state.pendingDeleteMode = nil
@@ -128,7 +132,7 @@ struct SlackModesSection: View {
                 )
                 Spacer(minLength: 8)
                 Button {
-                    state.beginEditing(mode, in: form)
+                    state.beginEditing(mode)
                 } label: {
                     Label("Edit…", systemImage: "pencil")
                         .font(.caption.weight(.medium))
@@ -181,7 +185,7 @@ struct SlackModesSection: View {
             Menu("Add mode") {
                 ForEach(SlackMode.templates) { template in
                     Button(template.name) {
-                        _ = state.addFromTemplate(template, into: &form)
+                        _ = state.addFromTemplate(template, into: &form, store: store)
                     }
                 }
                 Divider()
@@ -190,7 +194,7 @@ struct SlackModesSection: View {
                 }
             }
             Button {
-                _ = state.importMode(using: panelIO, into: &form)
+                _ = state.importMode(using: panelIO, into: &form, store: store)
             } label: {
                 Label("Import…", systemImage: "square.and.arrow.down")
                     .font(.caption.weight(.medium))
@@ -206,7 +210,7 @@ struct SlackModesSection: View {
     private func enabledBinding(for id: String) -> Binding<Bool> {
         Binding(
             get: { form.slack?.modes.first(where: { $0.id == id })?.enabled ?? false },
-            set: { state.setModeEnabled($0, id: id, in: &form) }
+            set: { state.setModeEnabled($0, id: id, in: &form, store: store) }
         )
     }
 

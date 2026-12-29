@@ -69,9 +69,16 @@ struct SlackProfileSection: View {
                 form: $form,
                 state: $state.modes,
                 ownerMentionState: $state.ownerMention,
+                store: modesStore,
                 panelIO: modesPanelIO
             )
         }
+    }
+
+    /// Modes write straight to a profile whose Slack settings are saved; otherwise they save with the profile.
+    private var modesStore: SlackModesStore? {
+        guard let id = originalProfile?.id, liveSavedProfile?.slack != nil else { return nil }
+        return SlackModesStore(profileId: id, settingsStore: model.settingsStore)
     }
 
     private func syncExternalOwnerMention() {

@@ -123,6 +123,18 @@ extension SlackSettings {
         }
     }
 
+    /// The owner turning on a disabled import in Settings confirms it: the mode stops being imported and its own
+    /// pending activation records are consumed. Turning a mode off keeps every pending record.
+    public mutating func setMode(_ id: String, enabled: Bool) {
+        guard let index = modes.firstIndex(where: { $0.id == id }) else { return }
+        let mode = modes[index]
+        if enabled, !mode.enabled, mode.imported, !mode.builtIn {
+            modes[index].imported = false
+            pendingModes.removeAll { $0.activation && $0.mode.id == id }
+        }
+        modes[index].enabled = enabled
+    }
+
     func validateModes() throws {
         guard modes.contains(where: \.builtIn), Set(modes.map(\.id)).count == modes.count else {
             throw SettingsValidationError.invalidSlackMode

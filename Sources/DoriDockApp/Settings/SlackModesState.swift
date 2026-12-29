@@ -51,8 +51,6 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
     let isNew: Bool
     /// The mode as it was when the editor opened; Done applies only fields changed against it.
     let editorBaseline: SlackMode
-    /// The saved `enabled` state when the editor opened; if a refresh changes it, Done keeps the refreshed value.
-    let savedEnabledState: ProfileForm.SavedEnabledState?
     private let initialChannelsText: String
     private let initialChannelOverridesText: String
     var mode: SlackMode
@@ -62,12 +60,11 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
 
     var id: String { mode.id }
 
-    init(mode: SlackMode, isNew: Bool, savedEnabledState: ProfileForm.SavedEnabledState? = nil) {
+    init(mode: SlackMode, isNew: Bool) {
         let formattedChannels = mode.channels.joined(separator: ", ")
         let formattedOverrides = Self.formatChannelOverrides(mode.channelReplyModes)
         self.isNew = isNew
         self.editorBaseline = mode
-        self.savedEnabledState = savedEnabledState
         self.initialChannelsText = formattedChannels
         self.initialChannelOverridesText = formattedOverrides
         self.mode = mode
@@ -205,14 +202,46 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Writes a saved profile through `SettingsStore.update(id:transform:)`, which loads the latest settings,
+/// transforms, validates and persists them under the data-root lock.
+struct SlackModesStore {
+    let profileId: String
+    let updateProfile: (_ id: String, _ transform: (DoriProfile) throws -> DoriProfile) throws -> DoriProfile
+
+    init(
+        profileId: String,
+        updateProfile: @escaping (_ id: String, _ transform: (DoriProfile) throws -> DoriProfile) throws -> DoriProfile
+    ) {
+        self.profileId = profileId
+        self.updateProfile = updateProfile
+    }
+
+    init(profileId: String, settingsStore: SettingsStore) {
+        self.init(profileId: profileId) { id, transform in
+            try settingsStore.update(id: id, transform: transform)
+        }
+    }
+}
+
+/// Each action on a saved profile's modes writes at once onto the latest saved modes; the form only shows them.
+/// A profile not saved yet has nothing on disk, so its actions edit the form and Save writes them with the profile.
 struct SlackModesEditorState: Equatable, Sendable {
     static let importedConfirmationNote = "Imported mode stays off until you review it and turn it on."
     static let removedModeBannerMessage = "This mode was removed. Your changes were not saved."
+    static let slackNotSavedMessage = "Save the profile with its Slack app first."
 
     var activeDraft: SlackModeEditorDraft?
     var pendingDeleteMode: SlackMode?
     var bannerMessage = ""
     var bannerIsError = false
+
+    private struct ModeRemoved: Error {
+        let latest: SlackSettings
+    }
+
+    private struct SlackNotSaved: LocalizedError {
+        var errorDescription: String? { SlackModesEditorState.slackNotSavedMessage }
+    }
 
     static func situationLabel(_ situation: SlackMode.Situation) -> String {
         switch situation {
@@ -236,21 +265,71 @@ struct SlackModesEditorState: Equatable, Sendable {
         bannerIsError = false
     }
 
-    /// Toggles a mode on or off in Settings as a single-field mutation onto the current mode.
-    /// Turning on a disabled imported mode in Settings is the owner's confirmation; Save consumes its activation.
-    mutating func setModeEnabled(_ enabled: Bool, id: String, in form: inout ProfileForm) {
-        guard let index = form.slack?.modes.firstIndex(where: { $0.id == id }) else { return }
-        form.slack?.modes[index].enabled = enabled
-        form.settleImportedFlag(forMode: id)
-        clearBanner()
+    /// Applies `change` to the latest saved Slack settings and shows the saved modes, or to the form for a new
+    /// profile. A thrown error writes nothing.
+    private static func write(
+        _ change: (inout SlackSettings) throws -> Void,
+        form: inout ProfileForm,
+        store: SlackModesStore?
+    ) throws {
+        guard let store else {
+            guard var slack = form.slack else { return }
+            try change(&slack)
+            for mode in slack.modes { try mode.validate() }
+            form.slack = slack
+            return
+        }
+        let saved = try store.updateProfile(store.profileId) { latest in
+            guard var slack = latest.slack else { throw SlackNotSaved() }
+            try change(&slack)
+            var updated = latest
+            updated.slack = slack
+            return updated
+        }
+        if let slack = saved.slack { form.adoptSavedModes(from: slack) }
     }
 
-    mutating func beginEditing(_ mode: SlackMode, in form: ProfileForm) {
-        activeDraft = SlackModeEditorDraft(
-            mode: mode,
-            isNew: false,
-            savedEnabledState: form.savedEnabledState(forMode: mode.id)
-        )
+    private static func errorMessage(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    private mutating func perform(
+        _ change: (inout SlackSettings) throws -> Void,
+        form: inout ProfileForm,
+        store: SlackModesStore?
+    ) -> Bool {
+        do {
+            try Self.write(change, form: &form, store: store)
+            clearBanner()
+            return true
+        } catch let removed as ModeRemoved {
+            form.adoptSavedModes(from: removed.latest)
+            bannerMessage = Self.removedModeBannerMessage
+            bannerIsError = true
+        } catch {
+            bannerMessage = Self.errorMessage(error)
+            bannerIsError = true
+        }
+        return false
+    }
+
+    private static func requireMode(_ id: String, in slack: SlackSettings) throws -> Int {
+        guard let index = slack.modes.firstIndex(where: { $0.id == id }) else { throw ModeRemoved(latest: slack) }
+        return index
+    }
+
+    @discardableResult
+    mutating func setModeEnabled(
+        _ enabled: Bool, id: String, in form: inout ProfileForm, store: SlackModesStore?
+    ) -> Bool {
+        perform({ slack in
+            _ = try Self.requireMode(id, in: slack)
+            slack.setMode(id, enabled: enabled)
+        }, form: &form, store: store)
+    }
+
+    mutating func beginEditing(_ mode: SlackMode) {
+        activeDraft = SlackModeEditorDraft(mode: mode, isNew: false)
         clearBanner()
     }
 
@@ -264,79 +343,78 @@ struct SlackModesEditorState: Equatable, Sendable {
         clearBanner()
     }
 
-    /// Adds a mode from a core template immediately into the form with a fresh unique ID.
+    /// Adds a mode from a core template with a fresh unique ID.
     @discardableResult
-    mutating func addFromTemplate(_ template: SlackMode, into form: inout ProfileForm) -> SlackMode? {
-        guard form.slack != nil else { return nil }
+    mutating func addFromTemplate(
+        _ template: SlackMode, into form: inout ProfileForm, store: SlackModesStore?
+    ) -> SlackMode? {
         var copy = template
         copy.id = UUID().uuidString.lowercased()
         copy.builtIn = false
         copy.imported = false
         copy.enabled = true
-        form.slack?.modes.append(copy)
-        clearBanner()
-        return copy
+        return perform({ $0.modes.append(copy) }, form: &form, store: store) ? copy : nil
     }
 
+    /// Applies onto the latest mode only the fields edited since the editor opened. Done without edits writes nothing.
     @discardableResult
-    mutating func commitActiveDraft(into form: inout ProfileForm) -> Bool {
+    mutating func commitActiveDraft(into form: inout ProfileForm, store: SlackModesStore?) -> Bool {
         guard var draft = activeDraft else { return false }
         do {
             let validated = try draft.validatedMode()
             if draft.isNew {
-                if let existing = form.slack?.modes,
-                   existing.contains(where: { $0.id == validated.id }) {
-                    throw SettingsValidationError.invalidSlackMode
-                }
-                form.slack?.modes.append(validated)
-                activeDraft = nil
-                clearBanner()
-                return true
+                try Self.write({ slack in
+                    guard !slack.modes.contains(where: { $0.id == validated.id }) else {
+                        throw SettingsValidationError.invalidSlackMode
+                    }
+                    slack.modes.append(validated)
+                }, form: &form, store: store)
+            } else if validated != draft.editorBaseline {
+                let baseline = draft.editorBaseline
+                try Self.write({ slack in
+                    let index = try Self.requireMode(baseline.id, in: slack)
+                    slack.modes[index] = Self.applyEdits(from: validated, since: baseline, onto: slack.modes[index])
+                    if validated.enabled != baseline.enabled { slack.setMode(baseline.id, enabled: validated.enabled) }
+                }, form: &form, store: store)
             }
-
-            if validated.builtIn {
-                guard let current = form.slack?.ownerMode else { return false }
-                let updated = ProfileForm.applyEditableFieldDiffs(
-                    from: validated,
-                    against: draft.editorBaseline,
-                    onto: current
-                )
-                try updated.validate()
-                form.slack?.ownerMode = updated
-                activeDraft = nil
-                clearBanner()
-                return true
-            }
-
-            guard let index = form.slack?.modes.firstIndex(where: { $0.id == draft.editorBaseline.id && !$0.builtIn }),
-                  let current = form.slack?.modes[index] else {
-                activeDraft = nil
-                bannerMessage = Self.removedModeBannerMessage
-                bannerIsError = true
-                return false
-            }
-
-            // A field a refresh changed while the editor was open keeps the refreshed value.
-            var updated = ProfileForm.applyEditableFieldDiffs(
-                from: validated,
-                against: draft.editorBaseline,
-                onto: current,
-                targetWins: true
-            )
-            if form.savedEnabledState(forMode: current.id) != draft.savedEnabledState {
-                updated.enabled = current.enabled
-            }
-            try updated.validate()
-            form.slack?.modes[index] = updated
-            form.settleImportedFlag(forMode: updated.id)
             activeDraft = nil
             clearBanner()
             return true
+        } catch let removed as ModeRemoved {
+            form.adoptSavedModes(from: removed.latest)
+            activeDraft = nil
+            bannerMessage = Self.removedModeBannerMessage
+            bannerIsError = true
+            return false
         } catch {
-            draft.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            draft.errorMessage = Self.errorMessage(error)
             activeDraft = draft
             return false
         }
+    }
+
+    /// Copies every editable field except `enabled`, which `SlackSettings.setMode` applies, that differs between
+    /// `edited` and `baseline` onto `target`.
+    private static func applyEdits(from edited: SlackMode, since baseline: SlackMode, onto target: SlackMode) -> SlackMode {
+        var result = target
+        func apply<Value: Equatable>(_ keyPath: WritableKeyPath<SlackMode, Value>) {
+            if edited[keyPath: keyPath] != baseline[keyPath: keyPath] {
+                result[keyPath: keyPath] = edited[keyPath: keyPath]
+            }
+        }
+        apply(\.name)
+        apply(\.situation)
+        apply(\.when)
+        apply(\.does)
+        apply(\.channels)
+        apply(\.channelReplyModes)
+        apply(\.replyMode)
+        apply(\.lookup)
+        apply(\.handoff)
+        apply(\.draftNeedsOwnerOK)
+        apply(\.stayOutWhenOwnerReplied)
+        apply(\.answerOnceWhenBothMentioned)
+        return result
     }
 
     mutating func cancelActiveDraft() {
@@ -349,44 +427,35 @@ struct SlackModesEditorState: Equatable, Sendable {
     }
 
     @discardableResult
-    mutating func confirmDelete(from form: inout ProfileForm) -> Bool {
+    mutating func confirmDelete(from form: inout ProfileForm, store: SlackModesStore?) -> Bool {
         guard let target = pendingDeleteMode, !target.builtIn else {
             pendingDeleteMode = nil
             return false
         }
-        form.slack?.modes.removeAll { $0.id == target.id && !$0.builtIn }
         pendingDeleteMode = nil
-        clearBanner()
-        return true
-    }
-
-    @discardableResult
-    mutating func deleteMode(id: String, from form: inout ProfileForm) -> Bool {
-        guard let mode = form.slack?.modes.first(where: { $0.id == id }), !mode.builtIn else {
-            return false
-        }
-        form.slack?.modes.removeAll { $0.id == id && !$0.builtIn }
-        if pendingDeleteMode?.id == id { pendingDeleteMode = nil }
-        clearBanner()
-        return true
+        return perform({ slack in
+            _ = try Self.requireMode(target.id, in: slack)
+            slack.modes.removeAll { $0.id == target.id && !$0.builtIn }
+        }, form: &form, store: store)
     }
 
     @MainActor
     @discardableResult
-    mutating func importMode(using io: SlackModesPanelIO, into form: inout ProfileForm) -> SlackMode? {
-        guard form.slack != nil else { return nil }
+    mutating func importMode(
+        using io: SlackModesPanelIO, into form: inout ProfileForm, store: SlackModesStore?
+    ) -> SlackMode? {
+        let imported: SlackMode
         do {
             guard let data = try io.chooseImportData() else { return nil }
-            let imported = try SlackMode.imported(from: data)
-            form.slack?.modes.append(imported)
-            bannerMessage = "Imported \"\(imported.name)\". Review it and turn it on when ready."
-            bannerIsError = false
-            return imported
+            imported = try SlackMode.imported(from: data)
         } catch {
-            bannerMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            bannerMessage = Self.errorMessage(error)
             bannerIsError = true
             return nil
         }
+        guard perform({ $0.modes.append(imported) }, form: &form, store: store) else { return nil }
+        bannerMessage = "Imported \"\(imported.name)\". Review it and turn it on when ready."
+        return imported
     }
 
     @MainActor
@@ -401,7 +470,7 @@ struct SlackModesEditorState: Equatable, Sendable {
             }
             return saved
         } catch {
-            bannerMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            bannerMessage = Self.errorMessage(error)
             bannerIsError = true
             return false
         }

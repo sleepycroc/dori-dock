@@ -104,8 +104,10 @@ public struct SettingsStore: Sendable {
         try update(id: profile.id) { _ in profile }
     }
 
-    /// Loads, transforms, validates and persists a single profile atomically under the data-root exclusive lock.
-    public func update(id: String, transform: (DoriProfile) throws -> DoriProfile) throws {
+    /// Loads, transforms, validates and persists a single profile atomically under the data-root exclusive lock,
+    /// and returns the saved profile.
+    @discardableResult
+    public func update(id: String, transform: (DoriProfile) throws -> DoriProfile) throws -> DoriProfile {
         try withExclusiveLock {
             var settings = try load()
             guard let index = settings.profiles.firstIndex(where: { $0.id == id }) else {
@@ -117,6 +119,7 @@ public struct SettingsStore: Sendable {
             }
             settings.profiles[index] = updated
             try persist(settings, checkStateDirectories: true)
+            return updated
         }
     }
 
