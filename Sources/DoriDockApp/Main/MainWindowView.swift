@@ -154,12 +154,14 @@ struct ThreadContextMenuModel: Equatable {
     }
 
     let threadId: String
+    let profileId: String
     let statusOptions: [StatusOption]
     let placementActionTitle: String
     let targetPlacement: ThreadPlacement
 
-    init(thread: DockThread, statuses: [CustomStatus]) {
+    init(thread: DockThread, statuses: [CustomStatus], profileId: String) {
         threadId = thread.id
+        self.profileId = profileId
         let activeCustomId = statuses.first { $0.id == thread.customStatus }?.id
         var options = [
             StatusOption(statusId: nil, title: "Automatic", isSelected: activeCustomId == nil),
@@ -185,12 +187,12 @@ struct ThreadContextMenuModel: Equatable {
 
     @MainActor
     func applyStatus(_ statusId: String?, in model: AppModel) {
-        model.setThreadCustomStatus(statusId, threadId: threadId)
+        model.setThreadCustomStatus(statusId, threadId: threadId, profileId: profileId)
     }
 
     @MainActor
     func applyPlacementMove(in model: AppModel) {
-        model.setThreadPlacement(targetPlacement, threadId: threadId)
+        model.setThreadPlacement(targetPlacement, threadId: threadId, profileId: profileId)
     }
 }
 
@@ -238,6 +240,7 @@ struct ThreadSidebar: View {
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .onChange(of: profile.id) { _, _ in
             selectedViewId = SidebarSections.defaultViewId
+            viewsState.wrappedValue.cancelDrafts()
         }
         .onChange(of: sections.selectedView?.id, initial: true) { _, resolvedId in
             if selectedViewId != resolvedId {
@@ -276,9 +279,9 @@ struct ThreadSidebar: View {
     }
 
     private var addDraftBinding: Binding<AddViewDraft>? {
-        guard viewsState.wrappedValue.addDraft != nil else { return nil }
+        guard let current = viewsState.wrappedValue.addDraft else { return nil }
         return Binding(
-            get: { viewsState.wrappedValue.addDraft ?? AddViewDraft() },
+            get: { viewsState.wrappedValue.addDraft ?? current },
             set: { viewsState.wrappedValue.addDraft = $0 }
         )
     }
@@ -300,7 +303,7 @@ struct ThreadSidebar: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
-                    viewsState.wrappedValue.beginAdding()
+                    viewsState.wrappedValue.beginAdding(profileId: profile.id)
                 } label: {
                     Label("Add View", systemImage: "plus")
                         .font(.caption.weight(.medium))
@@ -331,7 +334,7 @@ struct ThreadSidebar: View {
                     )
                     .contextMenu {
                         Button("Rename…") {
-                            viewsState.wrappedValue.beginRenaming(entry.view)
+                            viewsState.wrappedValue.beginRenaming(entry.view, profileId: profile.id)
                         }
                         Menu("Group by label") {
                             ForEach(menu.groupOptions) { option in
@@ -339,6 +342,7 @@ struct ThreadSidebar: View {
                                     _ = viewsState.wrappedValue.setGroupBy(
                                         id: entry.view.id,
                                         prefix: option.prefix,
+                                        profileId: profile.id,
                                         in: model
                                     )
                                 } label: {
@@ -352,7 +356,7 @@ struct ThreadSidebar: View {
                         }
                         Divider()
                         Button("Delete", role: .destructive) {
-                            _ = viewsState.wrappedValue.deleteView(id: entry.view.id, in: model)
+                            _ = viewsState.wrappedValue.deleteView(id: entry.view.id, profileId: profile.id, in: model)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -410,7 +414,7 @@ struct ThreadSidebar: View {
     }
 
     private func threadRow(_ thread: DockThread, showsSlackBadge: Bool) -> some View {
-        let menu = ThreadContextMenuModel(thread: thread, statuses: model.customStatuses)
+        let menu = ThreadContextMenuModel(thread: thread, statuses: model.customStatuses, profileId: profile.id)
         return ThreadRow(
             thread: thread,
             slack: model.slackThreads[thread.id],

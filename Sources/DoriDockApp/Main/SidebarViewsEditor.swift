@@ -71,6 +71,7 @@ struct ViewContextMenuModel: Equatable {
 
 struct RenameViewDraft: Equatable, Identifiable, Sendable {
     let viewId: String
+    let profileId: String
     var name: String
     var errorMessage = ""
 
@@ -92,6 +93,7 @@ struct RenameViewDraft: Equatable, Identifiable, Sendable {
 }
 
 struct AddViewDraft: Equatable, Sendable {
+    let profileId: String
     var name = ""
     var placements: Set<ThreadPlacement> = []
     var statuses: Set<String> = []
@@ -151,19 +153,24 @@ struct SidebarViewsEditorState: Equatable, Sendable {
     var addDraft: AddViewDraft?
     var renameDraft: RenameViewDraft?
 
-    mutating func beginAdding() {
-        addDraft = AddViewDraft()
+    mutating func beginAdding(profileId: String) {
+        addDraft = AddViewDraft(profileId: profileId)
     }
 
     mutating func cancelAdding() {
         addDraft = nil
     }
 
-    mutating func beginRenaming(_ view: DockView) {
-        renameDraft = RenameViewDraft(viewId: view.id, name: view.name)
+    mutating func beginRenaming(_ view: DockView, profileId: String) {
+        renameDraft = RenameViewDraft(viewId: view.id, profileId: profileId, name: view.name)
     }
 
     mutating func cancelRenaming() {
+        renameDraft = nil
+    }
+
+    mutating func cancelDrafts() {
+        addDraft = nil
         renameDraft = nil
     }
 
@@ -176,8 +183,7 @@ struct SidebarViewsEditorState: Equatable, Sendable {
     mutating func commitAdd(in model: AppModel) -> DockView? {
         guard var draft = addDraft else { return nil }
         do {
-            let created = try draft.validatedView(customStatuses: model.customStatuses)
-            try model.addView(created)
+            let created = try model.addView(draft)
             addDraft = nil
             return created
         } catch {
@@ -193,7 +199,7 @@ struct SidebarViewsEditorState: Equatable, Sendable {
         guard var draft = renameDraft else { return false }
         do {
             let cleaned = try draft.validatedName()
-            try model.renameView(id: draft.viewId, name: cleaned)
+            try model.renameView(id: draft.viewId, name: cleaned, profileId: draft.profileId)
             renameDraft = nil
             return true
         } catch SidebarViewValidationError.missingView {
@@ -209,9 +215,9 @@ struct SidebarViewsEditorState: Equatable, Sendable {
 
     @MainActor
     @discardableResult
-    func deleteView(id: String, in model: AppModel) -> Bool {
+    func deleteView(id: String, profileId: String, in model: AppModel) -> Bool {
         do {
-            try model.deleteView(id: id)
+            try model.deleteView(id: id, profileId: profileId)
             return true
         } catch {
             model.lastError = Self.errorText(error)
@@ -221,9 +227,9 @@ struct SidebarViewsEditorState: Equatable, Sendable {
 
     @MainActor
     @discardableResult
-    func setGroupBy(id: String, prefix: String?, in model: AppModel) -> Bool {
+    func setGroupBy(id: String, prefix: String?, profileId: String, in model: AppModel) -> Bool {
         do {
-            try model.setViewGroupBy(id: id, prefix: prefix)
+            try model.setViewGroupBy(id: id, prefix: prefix, profileId: profileId)
             return true
         } catch {
             model.lastError = Self.errorText(error)

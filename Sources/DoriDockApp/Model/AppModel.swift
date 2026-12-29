@@ -300,11 +300,19 @@ final class AppModel {
         return blocks.statuses.first { $0.id == id }?.name
     }
 
-    func setThreadCustomStatus(_ statusId: String?, threadId: String) {
-        guard let profile = selectedProfile else { return }
+    private func savedProfile(_ profileId: String) throws -> DoriProfile {
+        guard let profile = profiles.first(where: { $0.id == profileId }) else {
+            throw SettingsValidationError.unknownProfile(profileId)
+        }
+        return profile
+    }
+
+    /// Thread actions carry the profile they were built for, so a later profile switch cannot redirect them.
+    func setThreadCustomStatus(_ statusId: String?, threadId: String, profileId: String) {
         do {
+            let profile = try savedProfile(profileId)
             if let statusId {
-                guard blocks.statuses.contains(where: { $0.id == statusId }) else {
+                guard (profile.blocks ?? DockBlocks()).statuses.contains(where: { $0.id == statusId }) else {
                     lastError = "Status was not found."
                     return
                 }
@@ -316,10 +324,9 @@ final class AppModel {
         }
     }
 
-    func setThreadPlacement(_ placement: ThreadPlacement, threadId: String) {
-        guard let profile = selectedProfile else { return }
+    func setThreadPlacement(_ placement: ThreadPlacement, threadId: String, profileId: String) {
         do {
-            try service(for: profile).store.setPlacement(threadId: threadId, placement)
+            try service(for: savedProfile(profileId)).store.setPlacement(threadId: threadId, placement)
             refresh()
         } catch {
             lastError = String(describing: error)
@@ -328,8 +335,9 @@ final class AppModel {
 
     @discardableResult
     func updateBlocks(_ transform: (inout DockBlocks) throws -> Void) -> Bool {
+        guard let profileId = selectedProfile?.id else { return false }
         do {
-            try modifyBlocks(transform)
+            try modifyBlocks(profileId: profileId, transform)
             return true
         } catch {
             lastError = String(describing: error)
@@ -337,8 +345,8 @@ final class AppModel {
         }
     }
 
-    func modifyBlocks(_ transform: (inout DockBlocks) throws -> Void) throws {
-        guard let profileId = selectedProfile?.id else { return }
+    /// Edits the blocks of the profile the edit was started for, on its latest saved state.
+    func modifyBlocks(profileId: String, _ transform: (inout DockBlocks) throws -> Void) throws {
         try settingsStore.update(id: profileId) { latest in
             var updated = latest
             var currentBlocks = latest.blocks ?? DockBlocks()
@@ -350,16 +358,19 @@ final class AppModel {
         refresh()
     }
 
-    func addView(_ view: DockView) throws {
-        try modifyBlocks { blocks in
-            var views = blocks.effectiveViews
-            views.append(view)
-            blocks.views = views
+    /// Validates the draft against the statuses saved for its profile when the view is written.
+    func addView(_ draft: AddViewDraft) throws -> DockView {
+        var created: DockView?
+        try modifyBlocks(profileId: draft.profileId) { blocks in
+            let view = try draft.validatedView(customStatuses: blocks.statuses)
+            blocks.views = blocks.effectiveViews + [view]
+            created = view
         }
+        return created!
     }
 
-    func renameView(id: String, name: String) throws {
-        try modifyBlocks { blocks in
+    func renameView(id: String, name: String, profileId: String) throws {
+        try modifyBlocks(profileId: profileId) { blocks in
             var views = blocks.effectiveViews
             guard let index = views.firstIndex(where: { $0.id == id }) else {
                 throw SidebarViewValidationError.missingView
@@ -369,8 +380,8 @@ final class AppModel {
         }
     }
 
-    func deleteView(id: String) throws {
-        try modifyBlocks { blocks in
+    func deleteView(id: String, profileId: String) throws {
+        try modifyBlocks(profileId: profileId) { blocks in
             var views = blocks.effectiveViews
             guard views.contains(where: { $0.id == id }) else {
                 throw SidebarViewValidationError.missingView
@@ -380,7 +391,7 @@ final class AppModel {
         }
     }
 
-    func setViewGroupBy(id: String, prefix: String?) throws {
+    func setViewGroupBy(id: String, prefix: String?, profileId: String) throws {
         if let prefix {
             guard !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !prefix.contains(where: \.isNewline),
@@ -388,7 +399,7 @@ final class AppModel {
                 throw SettingsValidationError.slackTokenInRules
             }
         }
-        try modifyBlocks { blocks in
+        try modifyBlocks(profileId: profileId) { blocks in
             var views = blocks.effectiveViews
             guard let index = views.firstIndex(where: { $0.id == id }) else {
                 throw SidebarViewValidationError.missingView

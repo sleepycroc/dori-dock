@@ -29,10 +29,10 @@ private struct HostedAddViewEditor: View {
     var onCreated: ((DockView) -> Void)? = nil
 
     var body: some View {
-        if harness.viewsState.addDraft != nil {
+        if let current = harness.viewsState.addDraft {
             AddViewSheet(
                 draft: Binding(
-                    get: { harness.viewsState.addDraft ?? AddViewDraft() },
+                    get: { harness.viewsState.addDraft ?? current },
                     set: { harness.viewsState.addDraft = $0 }
                 ),
                 customStatuses: model.customStatuses,
@@ -61,6 +61,17 @@ private struct HostedRenameViewEditor: View {
                 onCancel: { harness.viewsState.cancelRenaming() },
                 onSave: { _ = harness.viewsState.commitRename(in: model) }
             )
+        }
+    }
+}
+
+private struct HostedSelectedProfileSidebar: View {
+    @Environment(AppModel.self) private var model
+    @ObservedObject var harness: HostedSidebarViewsHarness
+
+    var body: some View {
+        if let profile = model.selectedProfile {
+            ThreadSidebar(profile: profile, viewsState: $harness.viewsState, presentsModals: false)
         }
     }
 }
@@ -270,15 +281,15 @@ struct ViewSidebarTests {
         #expect(model.isSlackLinked("slack-1"))
         #expect(!model.isSlackLinked("main-plain"))
 
-        model.setThreadCustomStatus("review", threadId: "main-plain")
+        model.setThreadCustomStatus("review", threadId: "main-plain", profileId: profile.id)
         #expect(model.customStatus(for: "main-plain") == "review")
         #expect(try store.thread(id: "main-plain")?.customStatus == "review")
 
-        model.setThreadPlacement(.slackDori, threadId: "main-plain")
+        model.setThreadPlacement(.slackDori, threadId: "main-plain", profileId: profile.id)
         #expect(model.placement(for: "main-plain") == .slackDori)
         #expect(try store.thread(id: "main-plain")?.placement == .slackDori)
 
-        model.setThreadCustomStatus(nil, threadId: "main-plain")
+        model.setThreadCustomStatus(nil, threadId: "main-plain", profileId: profile.id)
         #expect(model.customStatus(for: "main-plain") == nil)
 
         // Updating settings externally and reloading refreshes blocks in AppModel.
@@ -604,7 +615,7 @@ struct ViewSidebarTests {
         #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working"])
 
         let workingThread = try #require(model.threads.first { $0.id == "t-main-working" })
-        let initialMenu = ThreadContextMenuModel(thread: workingThread, statuses: model.customStatuses)
+        let initialMenu = ThreadContextMenuModel(thread: workingThread, statuses: model.customStatuses, profileId: profile.id)
         #expect(initialMenu.statusOptions == [
             .init(statusId: nil, title: "Automatic", isSelected: true),
             .init(statusId: "review", title: "Review waiting", isSelected: false),
@@ -628,7 +639,8 @@ struct ViewSidebarTests {
         // Clear back to Automatic, verify it returns to In progress, then move back to custom:review to test deleted status fallback.
         let reviewMenu = ThreadContextMenuModel(
             thread: try #require(model.threads.first { $0.id == "t-main-working" }),
-            statuses: model.customStatuses
+            statuses: model.customStatuses,
+            profileId: profile.id
         )
         #expect(reviewMenu.statusOptions == [
             .init(statusId: nil, title: "Automatic", isSelected: false),
@@ -657,7 +669,7 @@ struct ViewSidebarTests {
         #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-custom"])
 
         let movedThread = try #require(model.threads.first { $0.id == "t-main-working" })
-        let slackDoriMenu = ThreadContextMenuModel(thread: movedThread, statuses: model.customStatuses)
+        let slackDoriMenu = ThreadContextMenuModel(thread: movedThread, statuses: model.customStatuses, profileId: profile.id)
         #expect(slackDoriMenu.placementActionTitle == "Move to main list")
         #expect(slackDoriMenu.targetPlacement == .main)
         slackDoriMenu.applyPlacementMove(in: model)
@@ -687,7 +699,7 @@ struct ViewSidebarTests {
 
         // 1. Delete a default view ("Waiting", id: "waiting") -> first edit persists the full remaining list (4 views),
         //    and deleting a default keeps it deleted across store and AppModel reloads.
-        #expect(harness.viewsState.deleteView(id: "waiting", in: model))
+        #expect(harness.viewsState.deleteView(id: "waiting", profileId: profile.id, in: model))
         settleLayout(hostedSidebar.view)
 
         let persistedAfterDelete = try #require(try settingsStore.load().profiles.first?.blocks?.views)
@@ -699,7 +711,7 @@ struct ViewSidebarTests {
 
         // 2. Rename "My conversations" via RenameViewSheet -> blank rejected inline, valid name persists to disk.
         let mainView = try #require(model.effectiveViews.first { $0.id == "main" })
-        harness.viewsState.beginRenaming(mainView)
+        harness.viewsState.beginRenaming(mainView, profileId: profile.id)
         do {
             let hostedRename = render(HostedRenameViewEditor(harness: harness, model: model), width: 380, height: 200)
             defer { close(hostedRename) }
@@ -729,7 +741,7 @@ struct ViewSidebarTests {
             .init(prefix: "repo:", title: "repo:", isSelected: false),
             .init(prefix: "source:", title: "source:", isSelected: false),
         ])
-        #expect(harness.viewsState.setGroupBy(id: "main", prefix: "repo:", in: model))
+        #expect(harness.viewsState.setGroupBy(id: "main", prefix: "repo:", profileId: profile.id, in: model))
         settleLayout(hostedSidebar.view)
         #expect(try settingsStore.load().profiles.first?.blocks?.views?.first?.groupByLabelPrefix == "repo:")
         #expect(try renderedOutlineStructure(in: hostedSidebar.view, model: model).groupRows == [0, 3, 5])
@@ -739,7 +751,7 @@ struct ViewSidebarTests {
             availablePrefixes: model.availableLabelPrefixes
         )
         #expect(groupedMenu.groupOptions.first { $0.prefix == "repo:" }?.isSelected == true)
-        #expect(harness.viewsState.setGroupBy(id: "main", prefix: nil, in: model))
+        #expect(harness.viewsState.setGroupBy(id: "main", prefix: nil, profileId: profile.id, in: model))
         settleLayout(hostedSidebar.view)
         #expect(try settingsStore.load().profiles.first?.blocks?.views?.first?.groupByLabelPrefix == nil)
 
@@ -828,5 +840,104 @@ struct ViewSidebarTests {
             "Direct threads", "Slack Dori", "In progress", "Done", "Alpha GitHub Reviews",
         ])
         #expect(reloadedModel.blocks.rules == [concurrentRule])
+    }
+
+    private func makeTwoProfileFixture() throws -> (paths: DockPaths, model: AppModel, stores: [String: ThreadStore]) {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var blocks = DockBlocks()
+        blocks.statuses = [CustomStatus(id: "review", name: "Review waiting")]
+        let profiles = [("work", "Work"), ("personal", "Personal")].map { id, name in
+            DoriProfile(
+                id: id,
+                name: name,
+                workingDirectory: paths.root.path,
+                configPath: paths.root.appendingPathComponent("config-\(id).json").path,
+                stateDirOverride: paths.root.appendingPathComponent("state-\(id)").path,
+                slack: SlackSettings(appName: "Godori", ownerName: "Geonhee"),
+                blocks: blocks
+            )
+        }
+        try SettingsStore(paths: paths, locations: ProfileLocations())
+            .save(DockSettings(profiles: profiles, selectedProfileId: "work"))
+        var stores: [String: ThreadStore] = [:]
+        let now = Date()
+        for profile in profiles {
+            let store = try ThreadStore(profileId: profile.id, paths: paths)
+            // Both stores hold the same bare thread ID, like the shared default view IDs.
+            try store.createThread(
+                DockThread(id: "shared", title: "\(profile.name) thread", status: .working,
+                           createdAt: now, updatedAt: now, placement: .main, source: .dock)
+            )
+            stores[profile.id] = store
+        }
+        return (paths, AppModel(paths: paths, runsPeriodicSync: false), stores)
+    }
+
+    @Test func pendingViewEditsAndThreadMenusNeverWriteIntoAProfileSelectedLater() throws {
+        let fixture = try makeTwoProfileFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+        let settingsStore = SettingsStore(paths: fixture.paths, locations: ProfileLocations())
+        func savedViewNames(_ id: String) throws -> [String] {
+            let profile = try #require(try settingsStore.load().profiles.first { $0.id == id })
+            return (profile.blocks ?? DockBlocks()).effectiveViews.map(\.name)
+        }
+        let defaultNames = DockBlocks.defaultViews.map(\.name)
+        let mainView = try #require(model.effectiveViews.first { $0.id == "main" })
+
+        let harness = HostedSidebarViewsHarness()
+        let hosted = render(HostedSelectedProfileSidebar(harness: harness).environment(model), height: 860)
+        defer { close(hosted) }
+
+        // A rename draft opened in work is dismissed when personal becomes active.
+        harness.viewsState.beginRenaming(mainView, profileId: "work")
+        harness.viewsState.renameDraft?.name = "Work renamed"
+        model.select("personal")
+        settleLayout(hosted.view)
+        #expect(harness.viewsState.renameDraft == nil)
+        #expect(harness.viewsState.commitRename(in: model) == false)
+
+        // An Add View draft opened from the work sidebar button is dismissed the same way.
+        model.select("work")
+        settleLayout(hosted.view)
+        try #require(sidebarAddViewButton(in: hosted.view)).performClick(nil)
+        harness.viewsState.addDraft?.name = "Work added"
+        model.select("personal")
+        settleLayout(hosted.view)
+        #expect(harness.viewsState.addDraft == nil)
+        #expect(harness.viewsState.commitAdd(in: model) == nil)
+        #expect(try savedViewNames("work") == defaultNames)
+        #expect(try savedViewNames("personal") == defaultNames)
+
+        // Drafts that outlive the switch keep writing to the profile they were opened for.
+        model.select("work")
+        var detached = SidebarViewsEditorState()
+        detached.beginRenaming(mainView, profileId: "work")
+        detached.beginAdding(profileId: "work")
+        model.select("personal")
+        detached.renameDraft?.name = "Work renamed"
+        detached.addDraft?.name = "Work added"
+        let renamed = detached.commitRename(in: model)
+        let added = detached.commitAdd(in: model)
+        #expect(renamed)
+        #expect(added != nil)
+        #expect(try savedViewNames("work") == ["Work renamed"] + defaultNames.dropFirst() + ["Work added"])
+        #expect(try savedViewNames("personal") == defaultNames)
+
+        // A thread menu built in work moves the work thread, never personal's thread with the same ID.
+        model.select("work")
+        let workThread = try #require(model.threads.first { $0.id == "shared" })
+        let menu = ThreadContextMenuModel(thread: workThread, statuses: model.customStatuses, profileId: "work")
+        model.select("personal")
+        menu.applyPlacementMove(in: model)
+        menu.applyStatus("review", in: model)
+        let work = try #require(try fixture.stores["work"]?.thread(id: "shared"))
+        let personal = try #require(try fixture.stores["personal"]?.thread(id: "shared"))
+        #expect(work.placement == .slackDori)
+        #expect(work.customStatus == "review")
+        #expect(personal.placement == .main)
+        #expect(personal.customStatus == nil)
+        #expect(model.selectedProfile?.id == "personal")
+        #expect(model.placement(for: "shared") == .main)
     }
 }
