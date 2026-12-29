@@ -63,7 +63,11 @@ final class GitHubConnectionModel {
         errorMessage = ""
         defer { isConnecting = false }
         do {
-            let saved = try await account.connect(token: secret, expectedLogin: expectedLogin, transport: transport)
+            let saved = try await account.connect(
+                token: secret,
+                expectedLogin: expectedLogin.trimmingCharacters(in: .whitespacesAndNewlines),
+                transport: transport
+            )
             login = saved.github?.login
             isChanging = false
             onSaved(saved)

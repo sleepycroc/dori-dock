@@ -61,6 +61,19 @@ final class GitHubCommandTests: XCTestCase {
         XCTAssertEqual(invalid.exitCode, 64)
     }
 
+    func testExpectedLoginIsComparedLiterally() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try prepare()
+        let before = try Data(contentsOf: paths.settingsFile)
+        for login in [" SleepyCroc ", "sleepy croc!"] {
+            let result = await execute(["connect", "--dori", "qa", "--login", login])
+            XCTAssertEqual(result.exitCode, 1)
+            XCTAssertTrue(result.stderr.hasSuffix(GitHubError.identityMismatch.localizedDescription), result.stderr)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            XCTAssertTrue(try Data(contentsOf: paths.settingsFile) == before)
+        }
+    }
+
     func testDuplicateLoginRejectedAndPreviousCredentialsPreserved() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         try prepare()

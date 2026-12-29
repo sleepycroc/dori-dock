@@ -131,7 +131,7 @@ extension BlockCommand {
                 views[index].filter.lastDays = valid
             }
             if let group = value("--group-by") {
-                views[index].groupByLabelPrefix = try BlockValidation.cleanGroupByPrefix(group)
+                views[index].groupByLabelPrefix = BlockValidation.groupByPrefix(group)
             }
             let fields = options.compactMap { key in flags[key].map { "\(key.dropFirst(2))=\($0.joined(separator: ","))" } }
             return "\(op) view \(name) " + fields.joined(separator: " ")

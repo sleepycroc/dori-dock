@@ -45,8 +45,6 @@ public struct DockCLI: Sendable {
                 return .failure(error.localizedDescription)
             } catch SettingsValidationError.sharedGitHubLogin {
                 return .failure(SettingsValidationError.sharedGitHubLogin.description)
-            } catch SettingsValidationError.invalidGitHubLogin {
-                return .failure(SettingsValidationError.invalidGitHubLogin.description)
             } catch {
                 return .failure("GitHub operation failed.")
             }

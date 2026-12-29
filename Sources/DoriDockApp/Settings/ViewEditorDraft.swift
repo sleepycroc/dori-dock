@@ -58,7 +58,10 @@ struct ViewEditorDraft: Identifiable, Equatable, Sendable {
             }
             candidate.filter.lastDays = try BlockValidation.validatedLastDays(parsed)
         }
-        candidate.groupByLabelPrefix = try BlockValidation.cleanGroupByPrefix(groupByText)
+        let trimmedGroup = groupByText.trimmingCharacters(in: .whitespaces)
+        candidate.groupByLabelPrefix = trimmedGroup.isEmpty
+            ? nil
+            : BlockValidation.groupByPrefix(try BlockValidation.cleanTokenFreeField(trimmedGroup, field: "group-by prefix"))
         return candidate
     }
 }

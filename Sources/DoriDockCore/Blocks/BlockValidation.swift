@@ -34,14 +34,14 @@ public enum BlockValidation {
         return result.isEmpty ? nil : result
     }
 
+    /// Accepts exact status keys only, keeping their order and repeats; callers trim user input first.
     public static func validatedStatuses(_ statuses: [String], custom: [CustomStatus]) throws -> [String]? {
-        let cleaned = try cleanTokens(statuses, field: "status")
-        guard let cleaned else { return nil }
+        guard !statuses.isEmpty else { return nil }
         let allowed = Set(ThreadStatus.allCases.map(\.rawValue) + custom.map { "custom:" + $0.id })
-        guard cleaned.allSatisfy(allowed.contains) else {
+        guard statuses.allSatisfy(allowed.contains) else {
             throw BlockValidationError("Unknown status filter.")
         }
-        return cleaned
+        return statuses
     }
 
     public static func validatedLastDays(_ days: Int?) throws -> Int? {
@@ -52,10 +52,8 @@ public enum BlockValidation {
         return days
     }
 
-    public static func cleanGroupByPrefix(_ raw: String?) throws -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty || trimmed == "none" { return nil }
-        return try cleanTokenFreeField(trimmed, field: "group-by prefix")
+    /// Exactly `none` clears grouping; any other value is kept literally.
+    public static func groupByPrefix(_ raw: String) -> String? {
+        raw == "none" ? nil : raw
     }
 }

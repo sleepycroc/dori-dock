@@ -31,13 +31,8 @@ public struct GitHubAccount: Sendable {
         expectedLogin: String,
         transport: (any GitHubTransport)? = nil
     ) async throws -> DoriProfile {
-        let trimmedExpected = expectedLogin.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmedExpected.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil,
-              !SlackContent.containsToken(trimmedExpected) else {
-            throw SettingsValidationError.invalidGitHubLogin
-        }
         try credentials.validate(token)
-        let verifiedLogin = try await verify(token: token, expectedLogin: trimmedExpected, transport: transport)
+        let verifiedLogin = try await verify(token: token, expectedLogin: expectedLogin, transport: transport)
         var savedProfile: DoriProfile?
         try credentials.replace(token) {
             savedProfile = try settingsStore.update(id: profileId) { current in
