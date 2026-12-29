@@ -16,8 +16,6 @@ struct SlackOwnerMentionSection: View {
         form.slack?.ownerMention ?? SlackOwnerMention()
     }
 
-    private var mode: SlackMode { form.slack?.ownerMode ?? .ownerDefault }
-
     private var isLinked: Bool {
         state.isLinked(mention)
     }
@@ -48,8 +46,6 @@ struct SlackOwnerMentionSection: View {
             enableGroup
             channelsGroup
             mentionsGroup
-            behaviorGroup
-            rulesGroup
         }
         .onDisappear {
             memberLookupTask?.cancel()
@@ -144,7 +140,7 @@ struct SlackOwnerMentionSection: View {
                     .foregroundStyle(state.channelsIsError ? .red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            let rows = state.channelRows(for: mention, mode: mode)
+            let rows = state.channelRows(for: mention)
             if !rows.isEmpty {
                 let isSelectedMode = SlackOwnerMentionEditorState.channelFilterChoice(for: mention.channels) == .selected
                 VStack(alignment: .leading, spacing: 6) {
@@ -159,13 +155,6 @@ struct SlackOwnerMentionSection: View {
                                 Text(verbatim: row.label)
                             }
                             Spacer(minLength: 8)
-                            Picker("Reply", selection: channelOverrideBinding(for: row.id)) {
-                                Text("Default").tag(SlackChannelReplyOverride.default)
-                                Text("Notify only").tag(SlackChannelReplyOverride.notifyOnly)
-                                Text("Answer and notify").tag(SlackChannelReplyOverride.answerAndNotify)
-                            }
-                            .labelsHidden()
-                            .frame(width: 170)
                         }
                     }
                 }
@@ -210,63 +199,6 @@ struct SlackOwnerMentionSection: View {
         .padding(.vertical, 2)
     }
 
-    @ViewBuilder
-    private var behaviorGroup: some View {
-        Picker("When someone asks you", selection: modeBinding(\.replyMode, default: .notifyOnly)) {
-            Text("Notify me only").tag(SlackOwnerReplyMode.notifyOnly)
-            Text("Answer and notify me").tag(SlackOwnerReplyMode.answerAndNotify)
-        }
-
-        Picker("Before answering", selection: modeBinding(\.lookup, default: .lookUp)) {
-            Text("Use what Dori already knows").tag(SlackLookupDepth.knownContext)
-            Text("Look it up first").tag(SlackLookupDepth.lookUp)
-        }
-
-        Picker("Before passing to you", selection: modeBinding(\.handoff, default: .firstAnalysis)) {
-            Text("Pass as is").tag(SlackHandoff.passAsIs)
-            Text("Add a first analysis").tag(SlackHandoff.firstAnalysis)
-            Text("Prepare a first draft").tag(SlackHandoff.firstDraft)
-        }
-        if mode.handoff == .firstDraft {
-            Toggle(
-                "Start drafts only after my OK",
-                isOn: modeBinding(\.draftNeedsOwnerOK, default: true)
-            )
-        }
-
-        Toggle(
-            "Stay out of threads I already answered",
-            isOn: modeBinding(\.stayOutWhenOwnerReplied, default: true)
-        )
-        Toggle(
-            "Answer once when the app and I are both mentioned",
-            isOn: modeBinding(\.answerOnceWhenBothMentioned, default: true)
-        )
-    }
-
-    @ViewBuilder
-    private var rulesGroup: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("My rules")
-                Spacer()
-                Text("\(mode.does.count)/\(SlackOwnerMentionEditorState.maxRulesLength)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            TextField(
-                "My rules",
-                text: rulesBinding,
-                prompt: Text("Optional custom rules for how Dori handles mentions of you"),
-                axis: .vertical
-            )
-            .labelsHidden()
-            .lineLimit(3...6)
-            caption("Your rules change how Dori answers but can never override its safety rules.")
-        }
-        .padding(.vertical, 2)
-    }
-
     private var memberIDBinding: Binding<String> {
         Binding(
             get: { state.memberIDInput },
@@ -295,29 +227,11 @@ struct SlackOwnerMentionSection: View {
         )
     }
 
-    private func channelOverrideBinding(for channelId: String) -> Binding<SlackChannelReplyOverride> {
-        Binding(
-            get: { state.channelReplyOverride(for: channelId, in: mode) },
-            set: { state.setChannelReplyOverride($0, channelId: channelId, into: &form) }
-        )
-    }
-
     private func groupSelectionBinding(for groupId: String) -> Binding<Bool> {
         Binding(
             get: { state.isGroupSelected(groupId, in: mention) },
             set: { state.setGroupSelected($0, groupId: groupId, into: &form) }
         )
-    }
-
-    private var rulesBinding: Binding<String> {
-        Binding(
-            get: { mode.does },
-            set: { form.slack?.ownerMode.does = SlackOwnerMentionEditorState.clampRules($0) }
-        )
-    }
-
-    private func modeBinding<Value>(_ key: WritableKeyPath<SlackMode, Value?>, default fallback: Value) -> Binding<Value> {
-        Binding(get: { mode[keyPath: key] ?? fallback }, set: { form.slack?.ownerMode[keyPath: key] = $0 })
     }
 
     private func mentionBinding<Value>(

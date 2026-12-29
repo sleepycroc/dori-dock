@@ -21,27 +21,25 @@ public struct ProfileForm: Sendable, Equatable {
     /// KEY=value pairs separated by whitespace.
     public var omoEnvironment: String
     public var slack: SlackSettings?
-    public private(set) var baselineOwnerMode: SlackMode
 
-    public mutating func reconcileModes(with latest: SlackSettings) {
-        guard var current = slack else { return }
-        let edited = current.ownerMode
-        current.modes = latest.modes
-        current.pendingModes = latest.pendingModes
-        if edited != baselineOwnerMode { current.ownerMode = edited }
-        baselineOwnerMode = latest.ownerMode
-        slack = current
+    /// A saved profile's modes and pending mode records change only through their own atomic writes; the form
+    /// shows the saved values, and saving the profile keeps them. Without saved Slack settings there are none to
+    /// keep, so Slack starts from the built-in mode alone.
+    public mutating func adoptSavedModes(from saved: SlackSettings?) {
+        slack?.modes = saved?.modes ?? [.ownerDefault]
+        slack?.pendingModes = saved?.pendingModes ?? []
     }
 
     public mutating func attachSlack() {
-        if slack == nil { slack = SlackSettings(appName: name, ownerName: name) }
+        if slack == nil {
+            slack = SlackSettings(appName: name, ownerName: name)
+        }
     }
 
     public init(_ profile: DoriProfile? = nil) {
         id = profile?.id ?? ""
         name = profile?.name ?? ""
         slack = profile?.slack
-        baselineOwnerMode = profile?.slack?.ownerMode ?? .ownerDefault
         workingDirectory = profile?.workingDirectory ?? ""
         configPath = profile?.configPath ?? DoriProfile.defaultConfigPath
         stateDirOverride = profile?.stateDirOverride ?? ""

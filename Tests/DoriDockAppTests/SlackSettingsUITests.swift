@@ -819,10 +819,9 @@ struct SlackSettingsUITests {
         #expect(afterLockedSave.slack?.ownerMode.does == "CLI edit right before locked save")
         #expect(afterLockedSave.slack?.ownerMode.lookup == .knownContext)
         #expect(reconciledForm.slack?.ownerMode.does == "CLI edit right before locked save")
-        #expect(reconciledForm.baselineOwnerMode.does == "CLI edit right before locked save")
         #expect(reconciledBaseline == afterLockedSave.slack?.ownerMention)
 
-        // When the form DID edit ownerMention, form edits still win over external ownerMention changes.
+        // Modes are not the form's to save: a stale built-in mode in the form never overwrites the saved one.
         var editedForm = ProfileForm(afterLockedSave)
         var editedBaseline = afterLockedSave.slack!.ownerMention
         editedForm.name = "Work Form Wins"
@@ -840,10 +839,9 @@ struct SlackSettingsUITests {
         )
         let afterFormWins = try store.load().profiles.first!
         #expect(afterFormWins.name == "Work Form Wins")
-        #expect(afterFormWins.slack?.ownerMode.does == "Form explicit rule")
+        #expect(afterFormWins.slack?.ownerMode.does == "Background CLI rule")
 
-        // Also verify live reconciliation updates the form while open when untouched,
-        // but keeps explicit form edits to ownerMention when the user did edit ownerMention.
+        // Live reconciliation updates an untouched ownerMention while open, and the form always shows saved modes.
         var secondForm = ProfileForm(saved)
         var secondState = SlackOwnerMentionEditorState(ownerMention: saved.slack!.ownerMention)
         #expect(secondState.reconcileExternalOwnerMention(saved: cliUpdated, into: &secondForm) == true)
@@ -854,6 +852,6 @@ struct SlackSettingsUITests {
         var secondCliUpdate = cliUpdated
         secondCliUpdate.slack?.ownerMode.lookup = .knownContext
         #expect(secondState.reconcileExternalOwnerMention(saved: secondCliUpdate, into: &secondForm) == false)
-        #expect(secondForm.slack?.ownerMode.does == "Edited in UI")
+        #expect(secondForm.slack?.ownerMode == secondCliUpdate.slack?.ownerMode)
     }
 }

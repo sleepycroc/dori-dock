@@ -7,6 +7,7 @@ struct SlackProfileSection: View {
     @Binding var baselineOwnerMention: SlackOwnerMention
     let originalProfile: DoriProfile?
     let paths: DockPaths
+    let modesPanelIO: SlackModesPanelIO
     @State private var state: SlackProfileEditorState
     @State private var checkTask: Task<Void, Never>?
 
@@ -14,12 +15,14 @@ struct SlackProfileSection: View {
         form: Binding<ProfileForm>,
         baselineOwnerMention: Binding<SlackOwnerMention>,
         originalProfile: DoriProfile?,
-        paths: DockPaths = DockPaths()
+        paths: DockPaths = DockPaths(),
+        modesPanelIO: SlackModesPanelIO = .live
     ) {
         _form = form
         _baselineOwnerMention = baselineOwnerMention
         self.originalProfile = originalProfile
         self.paths = paths
+        self.modesPanelIO = modesPanelIO
         _state = State(initialValue: SlackProfileEditorState(
             slack: form.wrappedValue.slack,
             savedProfileId: originalProfile?.id
@@ -62,7 +65,21 @@ struct SlackProfileSection: View {
                 savedProfile: liveSavedProfile,
                 paths: paths
             )
+            SlackModesSection(
+                form: $form,
+                state: $state.modes,
+                ownerMentionState: $state.ownerMention,
+                store: modesStore,
+                requiresProfileSave: editing && liveSavedProfile?.slack == nil,
+                panelIO: modesPanelIO
+            )
         }
+    }
+
+    /// Modes write straight to a profile whose Slack settings are saved; otherwise they save with the profile.
+    private var modesStore: SlackModesStore? {
+        guard let id = originalProfile?.id, liveSavedProfile?.slack != nil else { return nil }
+        return SlackModesStore(profileId: id, settingsStore: model.settingsStore)
     }
 
     private func syncExternalOwnerMention() {

@@ -360,7 +360,7 @@ struct SlackOwnerMentionEditorState: Equatable {
     /// while the user has not edited `ownerMention` in the form.
     @discardableResult
     mutating func reconcileExternalOwnerMention(saved: DoriProfile?, into form: inout ProfileForm) -> Bool {
-        if let slack = saved?.slack { form.reconcileModes(with: slack) }
+        if let slack = saved?.slack { form.adoptSavedModes(from: slack) }
         guard let latest = saved?.slack?.ownerMention,
               let current = form.slack?.ownerMention else { return false }
         guard latest != baselineOwnerMention else { return false }
@@ -550,6 +550,7 @@ struct SlackProfileEditorState: Equatable {
     var manifestStatus = ""
     var manifestIsError = false
     var ownerMention: SlackOwnerMentionEditorState
+    var modes = SlackModesEditorState()
     private var checkGeneration = 0
 
     init(slack: SlackSettings?, savedProfileId: String? = nil) {
@@ -561,7 +562,9 @@ struct SlackProfileEditorState: Equatable {
     }
 
     /// Saves an edited or added profile while serializing against concurrent `dori-dock slack mention`
-    /// writes under the data-root exclusive lock so untouched `ownerMention` settings are preserved.
+    /// writes under the data-root exclusive lock so untouched `ownerMention` settings are preserved. An edited
+    /// profile keeps its latest saved modes and pending mode records, which only their own actions write, and never
+    /// writes the form's copy.
     static func saveProfile(
         form: inout ProfileForm,
         baselineOwnerMention: inout SlackOwnerMention,
@@ -573,7 +576,7 @@ struct SlackProfileEditorState: Equatable {
             var nextBaseline = baselineOwnerMention
             try store.update(id: form.id) { latestSaved in
                 var workingForm = nextForm
-                if let slack = latestSaved.slack { workingForm.reconcileModes(with: slack) }
+                workingForm.adoptSavedModes(from: latestSaved.slack)
                 var workingBaseline = nextBaseline
                 if workingForm.slack != nil,
                    let savedMention = latestSaved.slack?.ownerMention,
