@@ -48,35 +48,37 @@ struct ProfileEditor: View {
                     originalProfile: originalProfile,
                     paths: model.paths
                 )
-                RulesSection(
-                    form: $form,
-                    baselineOwnerMention: $baselineOwnerMention,
-                    state: $rulesState,
-                    savedProfile: liveSavedProfile,
-                    store: blocksStore
-                )
-                ViewsSection(
-                    form: $form,
-                    baselineOwnerMention: $baselineOwnerMention,
-                    state: $viewsState,
-                    savedProfile: liveSavedProfile,
-                    store: blocksStore
-                )
-                StatusesSection(
-                    form: $form,
-                    baselineOwnerMention: $baselineOwnerMention,
-                    state: $statusesState,
-                    savedProfile: liveSavedProfile,
-                    store: blocksStore
-                )
-                if let githubConnection {
-                    GitHubSection(connection: githubConnection)
+                if let blocksStore {
+                    RulesSection(
+                        form: $form,
+                        baselineOwnerMention: $baselineOwnerMention,
+                        state: $rulesState,
+                        savedProfile: liveSavedProfile,
+                        store: blocksStore
+                    )
+                    ViewsSection(
+                        form: $form,
+                        baselineOwnerMention: $baselineOwnerMention,
+                        state: $viewsState,
+                        savedProfile: liveSavedProfile,
+                        store: blocksStore
+                    )
+                    StatusesSection(
+                        form: $form,
+                        baselineOwnerMention: $baselineOwnerMention,
+                        state: $statusesState,
+                        savedProfile: liveSavedProfile,
+                        store: blocksStore
+                    )
+                    if let githubConnection {
+                        GitHubSection(connection: githubConnection)
+                    }
+                    PendingDraftsSection(drafts: (liveSavedProfile?.blocks ?? form.blocks)?.pending ?? [])
                 } else {
-                    Section("GitHub") {
-                        deliveryCaption("Save this profile to connect GitHub.")
+                    Section("Rules, views, statuses, and GitHub") {
+                        deliveryCaption(BlocksProfileStore.saveProfileFirstMessage)
                     }
                 }
-                PendingDraftsSection(drafts: (liveSavedProfile?.blocks ?? form.blocks)?.pending ?? [])
             }
             .formStyle(.grouped)
             .onAppear { makeGitHubConnection() }

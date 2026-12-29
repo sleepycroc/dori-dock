@@ -2,6 +2,8 @@ import DoriDockCore
 import Foundation
 
 struct BlocksProfileStore {
+    static let saveProfileFirstMessage = "Save the profile first to edit rules, views, statuses, and GitHub."
+
     let profileId: String
     let updateProfile: (_ id: String, _ transform: (DoriProfile) throws -> DoriProfile) throws -> DoriProfile
 
@@ -25,12 +27,7 @@ struct BlocksProfileStore {
         baselineOwnerMention: inout SlackOwnerMention,
         store: BlocksProfileStore?
     ) throws {
-        guard let store else {
-            var draft = form.profile
-            try change(&draft)
-            form.adoptSavedBlocksProfile(draft, baselineOwnerMention: &baselineOwnerMention)
-            return
-        }
+        guard let store else { throw BlockValidationError(saveProfileFirstMessage) }
         let saved = try store.updateProfile(store.profileId) { latest in
             var updated = latest
             try change(&updated)

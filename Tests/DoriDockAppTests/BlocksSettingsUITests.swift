@@ -521,4 +521,20 @@ struct BlocksSettingsUITests {
         #expect(saved.enabled == false)
         #expect(saved.groups.here == true)
     }
+
+    @Test func unsavedProfileRefusesInMemoryBlockEdits() {
+        var form = ProfileForm(nil)
+        var baseline = SlackOwnerMention()
+        var statuses = StatusesEditorState()
+        statuses.newStatusName = "Review"
+        #expect(statuses.addStatus(in: &form, baselineOwnerMention: &baseline, store: nil) == nil)
+        #expect(statuses.bannerMessage == BlocksProfileStore.saveProfileFirstMessage)
+        var views = ViewsEditorState()
+        #expect(!views.deleteView(id: "main", in: &form, baselineOwnerMention: &baseline, store: nil))
+        var rules = RulesEditorState()
+        rules.beginAdding()
+        rules.activeDraft?.rule.name = "Unsaved"
+        #expect(!rules.commitActiveDraft(into: &form, baselineOwnerMention: &baseline, store: nil))
+        #expect(form.blocks == nil)
+    }
 }
