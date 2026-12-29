@@ -152,13 +152,11 @@ struct SlackService: Sendable {
         let thread, text: String
         let todo: String?
         let asOwner: Bool
+        var workType: SlackWorkType?
     }
 
     func reply(_ reply: Reply) async throws {
         let live = try account.currentSettings(identity)
-        guard reply.todo == nil || live.allowWorkRequests else {
-            throw UsageError(message: "Slack work requests are disabled.")
-        }
         guard !reply.asOwner || live.sendAsOwner else {
             throw UsageError(message: "Sending as owner is disabled.")
         }
@@ -167,6 +165,11 @@ struct SlackService: Sendable {
             throw UsageError(message: "This thread has no Slack link in this workspace.")
         }
         let request = try threads.store.latestSlackRequest(threadId: id)
+        let resolution = live.capabilities.requests.resolve(requester: request.requester, channel: link.channelId,
+                                                           workType: reply.workType)
+        guard reply.todo == nil || resolution.action != .decline else {
+            throw UsageError(message: "Slack work requests from this requester are declined by settings.")
+        }
         guard !reply.asOwner || request.via == .app else {
             throw UsageError(message: "Answer this request as the Slack app, never --as-owner.")
         }
@@ -203,22 +206,23 @@ struct SlackService: Sendable {
         let denied = UsageError(message: "Slack conversation outside the bot's allowed memberships.")
         let channel: SlackChannel
         if target.hasPrefix("#") {
-            let channels = try await api.channels(scope: settings.readScope, token: token)
-            guard let match = channels.first(where: { $0.name == String(target.dropFirst()) }) else { throw denied }
-            channel = match
+            channel = try await namedChannel(target, includePublic: settings.readScope == .publicChannels)
         } else {
             guard target.wholeMatch(of: /[CDG][A-Z0-9]+/) != nil else { throw denied }
             do { channel = try await api.channel(target, token: token) }
             catch SlackError.api("channel_not_found"), SlackError.api("not_in_channel") { throw denied }
             guard channel.id == target else { throw denied }
         }
-        guard channel.isMpim != true, channel.isMember != false else { throw denied }
-        if channel.direct {
-            guard settings.readScope == .invitedChannelsAndDirectMessages else { throw denied }
-        }
-        if !target.hasPrefix("#"), channel.isMember == nil {
+        guard channel.isMpim != true, !channel.direct || settings.readScope != .invitedChannelsOnly else { throw denied }
+        var member = channel.isMember ?? target.hasPrefix("#")
+        if !member, channel.isMember == nil {
             let joined = try await api.channels(scope: settings.readScope, token: token)
-            guard joined.contains(where: { $0.id == channel.id }) else { throw denied }
+            member = joined.contains(where: { $0.id == channel.id })
+        }
+        if !member {
+            guard settings.readScope == .publicChannels, channel.id.hasPrefix("C"), channel.isPrivate == false,
+                  !channel.direct else { throw denied }
+            try await api.join(channel: channel.id, token: token)
         }
         var lines: [String] = []
         var names: [String: String] = [:]

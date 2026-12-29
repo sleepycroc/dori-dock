@@ -18,6 +18,7 @@ struct SlackRequest {
 
 struct SlackRequestContext: Equatable {
     let id: String
+    let requester: String
     let via: SlackVia
     let mention: SlackMention?
     let ownerResponded: Bool
@@ -59,7 +60,7 @@ extension ThreadStore {
 
     func hasOwnerMessage(in thread: String, after date: Date) throws -> Bool {
         try !readRows("""
-            SELECT 1 FROM messages WHERE thread_id = ? AND role = 'owner' AND source != 'slack'
+            SELECT 1 FROM messages WHERE thread_id = ? AND role = 'owner'
             AND created_at > ? LIMIT 1
             """, [.text(thread), .date(date)]) { _ in true }.isEmpty
     }
@@ -69,11 +70,12 @@ extension ThreadStore {
             SELECT m.id, m.slack_via, m.slack_mention, EXISTS(
                 SELECT 1 FROM messages o WHERE o.thread_id = m.thread_id AND o.role = 'owner'
                     AND o.created_at > m.created_at
-            ) FROM messages m WHERE m.thread_id = ? AND m.role = 'requester'
+            ), coalesce(m.slack_user_id,s.requester_id)
+            FROM messages m JOIN slack_threads s ON s.thread_id=m.thread_id WHERE m.thread_id = ? AND m.role = 'requester'
             ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
             """, [.text(threadId)]) { row in
-            guard let id = row.text(0) else { throw ThreadStoreError.invalidRow }
-            return SlackRequestContext(id: id, via: row.text(1).flatMap(SlackVia.init(rawValue:)) ?? .app,
+            guard let id = row.text(0), let requester = row.text(4) else { throw ThreadStoreError.invalidRow }
+            return SlackRequestContext(id: id, requester: requester, via: row.text(1).flatMap(SlackVia.init(rawValue:)) ?? .app,
                                        mention: row.text(2).flatMap(SlackMention.init(rawValue:)),
                                        ownerResponded: row.text(3) == "1")
         }

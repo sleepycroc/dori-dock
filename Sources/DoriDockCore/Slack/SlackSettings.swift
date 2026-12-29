@@ -44,6 +44,7 @@ public struct SlackSettings: Codable, Hashable, Sendable {
     public var ownerMention = SlackOwnerMention()
     public var modes: [SlackMode] = [.ownerDefault]
     var pendingModes: [PendingMode] = []
+    var pendingSettings: [PendingSettings] = []
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +76,7 @@ public struct SlackSettings: Codable, Hashable, Sendable {
             modes = [legacy.mode]
         }
         pendingModes = ((try? c.decode([PendingMode].self, forKey: .pendingModes)) ?? []).filter(\.valid)
+        pendingSettings = ((try? c.decode([PendingSettings].self, forKey: .pendingSettings)) ?? []).filter(\.valid)
     }
 
     public init(appName: String, ownerName: String) {

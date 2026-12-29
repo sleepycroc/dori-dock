@@ -25,6 +25,12 @@ extension SlackAccount {
         }
         do {
             try updated.ownerMention.validate()
+            if owner.fromSlack {
+                let draft = PendingMode(id: UUID().uuidString.lowercased(), thread: owner.id, createdAt: Date(),
+                                        mode: proposed, original: settings.ownerMode, activation: false, action: .mention,
+                                        originalMention: settings.ownerMention, proposedMention: updated.ownerMention)
+                return try draft.stage(in: settings, account: self)
+            }
             if flags.keys.contains(where: { !["--enabled", "--groups", "--channels"].contains($0) }) {
                 let draft = PendingMode(id: UUID().uuidString.lowercased(), thread: owner.id, createdAt: Date(),
                                         mode: proposed, original: settings.ownerMode, activation: false, action: .mention)

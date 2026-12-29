@@ -220,12 +220,12 @@ public struct SlackAPI: Sendable {
         }
     }
 
-    func channels(scope: SlackReadScope, token: String) async throws -> [SlackChannel] {
-        let types = "public_channel,private_channel" + (scope == .invitedChannelsOnly ? "" : ",im")
+    func channels(scope: SlackReadScope, token: String, publicOnly: Bool = false) async throws -> [SlackChannel] {
+        let types = publicOnly ? "public_channel" : "public_channel,private_channel" + (scope == .invitedChannelsOnly ? "" : ",im")
         var fields = ["types": types, "limit": "200", "exclude_archived": "true"]
         var result: [SlackChannel] = []
         repeat {
-            let page: Page<SlackChannel> = try await call("users.conversations", token, fields)
+            let page: Page<SlackChannel> = try await call(publicOnly ? "conversations.list" : "users.conversations", token, fields)
             guard let channels = page.channels else { throw SlackError.invalidResponse }
             result += channels
             fields["cursor"] = page.responseMetadata?.nextCursor

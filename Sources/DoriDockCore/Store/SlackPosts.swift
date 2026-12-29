@@ -11,6 +11,57 @@ extension SQLite {
 }
 
 extension ThreadStore {
+    struct Posted {
+        let id, channel, ts, text: String
+        let date: Date
+    }
+
+    enum PostKey {
+        case id(String), location(String, String)
+    }
+
+    func appPosts(thread: String? = nil, key: PostKey? = nil, limit: Int) throws -> [Posted] {
+        var filter = "as_owner=0 AND ts IS NOT NULL"
+        var args: [Binding] = []
+        if let thread { filter += " AND thread_id=?"; args.append(.text(thread)) }
+        switch key {
+        case .id(let id): filter += " AND id=?"; args.append(.text(id))
+        case .location(let channel, let ts):
+            filter += " AND channel_id=? AND ts=?"
+            args += [.text(channel), .text(ts)]
+        case nil: break
+        }
+        return try readRows("""
+            SELECT id,channel_id,ts,text,created_at FROM slack_posts WHERE \(filter)
+            ORDER BY created_at DESC,rowid DESC LIMIT ?
+            """, args + [.text(String(limit))]) { row in
+            guard let id = row.text(0), let channel = row.text(1), let ts = row.text(2), let text = row.text(3)
+            else { throw ThreadStoreError.invalidRow }
+            return Posted(id: id, channel: channel, ts: ts, text: text, date: row.date(4))
+        }
+    }
+
+    struct Destination {
+        let target, channel: String
+    }
+
+    func recordPublication(_ message: DockMessage, destination: Destination, post: SlackPost) throws {
+        let target = SlackContent.redacted(destination.target)
+        try transaction { db in
+            _ = try db.change("""
+                INSERT INTO messages(id,thread_id,role,text,source,created_at,evidence) VALUES (?,?,'dori',?,'slack',?,'[]')
+                """, [.text(message.id), .text(message.threadId), .text("Posted to \(target): \(message.text)"),
+                      .date(message.createdAt)])
+            try db.insertPost(message, channel: destination.channel, post: post)
+            return true
+        }
+    }
+
+    func recordEdit(id: String, text: String) throws {
+        try write("UPDATE slack_posts SET text=?,edited_at=? WHERE id=? AND as_owner=0",
+                  [.text(text), .date(Date()), .text(id)])
+    }
+
     func hasSlackPost(channel: String, ts: String) throws -> Bool {
         try !readRows("SELECT 1 FROM slack_posts WHERE channel_id=? AND ts=?", [.text(channel), .text(ts)]) { _ in true }.isEmpty
     }

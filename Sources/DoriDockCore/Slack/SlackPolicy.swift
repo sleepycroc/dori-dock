@@ -119,6 +119,8 @@ extension SlackSettings {
         Via: \(request.via.rawValue)
         Mention: \(request.mention?.rawValue ?? "none")
         \(behavior.instructions(owner: ownerName, via: request.via))
+
+        \(capabilities.requests.instructions(requester: request.requester, channel: link.channelId))
         """
     }
 }

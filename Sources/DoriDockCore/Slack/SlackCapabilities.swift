@@ -63,6 +63,34 @@ public struct SlackRequestPolicy: Codable, Hashable, Sendable {
     public static func isRequesterID(_ id: String) -> Bool { id.wholeMatch(of: /[UWB][A-Z0-9]+/) != nil }
     public static func isConversationID(_ id: String) -> Bool { id.wholeMatch(of: /[CGD][A-Z0-9]+/) != nil }
 
+    public func resolve(requester: String, channel: String, workType: SlackWorkType?) -> (action: Action, conflict: [String]) {
+        var matches: [(String, Action)] = []
+        if let action = people[requester] { matches.append((requester, action)) }
+        if let action = channels[channel] { matches.append((channel, action)) }
+        if let key = workType?.rawValue, let action = workTypes[key] { matches.append((key, action)) }
+        guard let first = matches.first else { return (defaultAction, []) }
+        guard matches.contains(where: { $0.1 != first.1 }) else { return (first.1, []) }
+        let action: Action = matches.contains { $0.1 == .decline } ? .decline : .todo
+        return (action, matches.map { "\($0)=\($1.rawValue)" })
+    }
+
+    func instructions(requester: String, channel: String) -> String {
+        func decision(_ type: SlackWorkType?) -> String {
+            let result = resolve(requester: requester, channel: channel, workType: type)
+            return result.action.rawValue + (result.conflict.isEmpty ? "" : " (conflict: \(result.conflict.joined(separator: ", ")))")
+        }
+        let table = SlackWorkType.allCases.map { "\($0.rawValue): \(decision($0))" }.joined(separator: "\n")
+        return """
+        Work requests
+        Default: \(defaultAction.rawValue). Explicit rules override the default. Conflicts: decline > todo > now.
+        Requester \(requester): \(people[requester]?.rawValue ?? "unset")
+        Channel \(channel): \(channels[channel]?.rawValue ?? "unset")
+        Without work type: \(decision(nil))
+        Effective actions by work type:
+        \(table)
+        """
+    }
+
     public func validate() throws {
         guard people.keys.allSatisfy(Self.isRequesterID),
               channels.keys.allSatisfy(Self.isConversationID),

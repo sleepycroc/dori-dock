@@ -17,12 +17,16 @@ struct PendingMode: Codable, Hashable, Sendable {
     let activation: Bool
     // Ordinary document drafts, including those saved before toggle drafts, have no action.
     var action: Action?
+    var originalMention: SlackOwnerMention?
+    var proposedMention: SlackOwnerMention?
 
     var valid: Bool {
         guard UUID(uuidString: id) != nil, !SlackContent.containsToken(thread) else { return false }
         do {
             try mode.validate()
             try original?.validate()
+            try proposedMention?.validate()
+            guard originalMention?.ownerUserId == proposedMention?.ownerUserId else { return false }
             return true
         } catch { return false }
     }
@@ -49,14 +53,19 @@ struct PendingMode: Codable, Hashable, Sendable {
 struct OwnerConversation {
     let id: String
     let store: ThreadStore
+    let fromSlack: Bool
 
-    init(_ reference: String?, in threads: ThreadService) throws {
-        let denied = UsageError(message: "Changes require --thread of an existing non-Slack owner conversation.")
+    init(_ reference: String?, in threads: ThreadService, settings: SlackSettings) throws {
+        let denied = UsageError(message: "Use --thread of a non-Slack owner conversation or an enabled owner command.")
         guard let reference else { throw denied }
         do { id = try threads.requireThread(reference).id }
         catch ThreadServiceError.invalidThread, ThreadStoreError.missingThread { throw denied }
         store = threads.store
-        guard try store.slackThread(threadId: id) == nil, !SlackContent.containsToken(id) else { throw denied }
+        guard !SlackContent.containsToken(id) else { throw denied }
+        if let link = try store.slackThread(threadId: id) {
+            guard settings.capabilities.settingsFromSlack, try store.ownerInput(link, settings: settings) else { throw denied }
+            fromSlack = true
+        } else { fromSlack = false }
     }
 }
 
@@ -102,7 +111,7 @@ enum SlackModeCommand {
             return mode
         }
         func owner() throws -> OwnerConversation {
-            try OwnerConversation(thread, in: ThreadService(profile: account.profile, paths: account.paths))
+            try OwnerConversation(thread, in: ThreadService(profile: account.profile, paths: account.paths), settings: settings)
         }
         func requireActivation(_ mode: SlackMode, in conversation: OwnerConversation) {
             guard !settings.pendingModes.contains(where: { $0.activation && $0.mode.id == mode.id }) else { return }
@@ -120,6 +129,11 @@ enum SlackModeCommand {
         case .load(let path):
             let conversation = try owner()
             let mode = try SlackMode.imported(from: Data(contentsOf: URL(fileURLWithPath: path)))
+            if conversation.fromSlack {
+                let draft = PendingMode(id: UUID().uuidString, thread: conversation.id, createdAt: Date(),
+                                        mode: mode, original: nil, activation: false)
+                return try draft.stage(in: settings, account: account)
+            }
             settings.modes.append(mode)
             requireActivation(mode, in: conversation)
             output = try modeJSON(mode)
@@ -151,6 +165,10 @@ enum SlackModeCommand {
                 throw UsageError(message: "Missing or stale draft. Draft the change again.")
             }
             try draft.authorize(in: conversation)
+            if let mention = draft.proposedMention {
+                guard settings.ownerMention == draft.originalMention else { throw UsageError(message: "Stale mention draft.") }
+                settings.ownerMention = mention
+            }
             settings.pendingModes.removeAll { $0.id == id }
             let mode = draft.mode
             switch draft.action {
@@ -171,7 +189,7 @@ enum SlackModeCommand {
                 if let index = settings.modes.firstIndex(where: { $0.id == mode.id }) {
                     settings.modes[index] = mode
                 } else { settings.modes.append(mode) }
-                if mode.imported, !mode.enabled, draft.original?.enabled == true {
+                if mode.imported, !mode.enabled, draft.original?.enabled != false {
                     requireActivation(mode, in: conversation)
                 }
                 output = try draft.action == .mention ? modeJSON(MentionOutput(settings: settings)) : modeJSON(mode)

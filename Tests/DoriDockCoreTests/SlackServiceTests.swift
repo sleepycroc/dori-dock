@@ -4,6 +4,8 @@ import XCTest
 actor SlackFixture: SlackTransport {
     private(set) var posts: [[String: String]] = []
     private(set) var reactions: [[String: String]] = []
+    private(set) var updates: [[String: String]] = []
+    private(set) var joins: [String] = []
     private var errors: [String: String] = [:]
     func fail(_ method: String, code: String?) { errors[method] = code }
     private(set) var historyReads = 0
@@ -84,10 +86,27 @@ actor SlackFixture: SlackTransport {
                                      {"id":"S2","handle":"ops","name":"Ops","users":["U1"]}]}
             """
         case "users.conversations":
-            body = #"{"ok":true,"channels":[{"id":"C1","name":"dev","is_member":true}]}"#
+            body = #"{"ok":true,"channels":[{"id":"C1","name":"dev","is_private":false}]}"#
+        case "conversations.list":
+            XCTAssertEqual(value("types"), "public_channel")
+            body = #"{"ok":true,"channels":[{"id":"C9","name":"news","is_member":false,"is_private":false}]}"#
+        case "conversations.open", "conversations.join", "chat.update":
+            let fields = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+            XCTAssertEqual(request.httpMethod, "POST")
+            switch url.lastPathComponent {
+            case "conversations.open":
+                XCTAssertEqual(fields, ["users": "U1"])
+                body = #"{"ok":true,"channel":{"id":"D7"}}"#
+            case "conversations.join":
+                joins.append(try XCTUnwrap(fields["channel"]))
+                body = #"{"ok":true,"channel":{"id":"C9","name":"news","is_member":true,"is_private":false}}"#
+            default:
+                updates.append(fields)
+                body = #"{"ok":true,"channel":"C1","ts":"11.000001","message":{"type":"message","text":"edited"}}"#
+            }
         case "conversations.info":
             let id = try XCTUnwrap(value("channel"))
-            body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_member":\#(id != "C9")}}"#
+            body = #"{"ok":true,"channel":{"id":"\#(id)","name":"dev","is_private":false,"is_member":\#(id != "C9")}}"#
         case "conversations.replies":
             let ts = try XCTUnwrap(value("ts"))
             let root = #"{"type":"message","user":"\#(rootUser)","ts":"\#(ts)","thread_ts":"\#(ts)","text":"Status?"}"#
