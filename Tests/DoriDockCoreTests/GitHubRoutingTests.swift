@@ -1,0 +1,95 @@
+import XCTest
+@testable import DoriDockCore
+
+extension GitHubSourceTests {
+    private func lines() throws -> [Substring] {
+        try String(contentsOf: paths.inboundFile("qa"), encoding: .utf8).split(separator: "\n")
+    }
+
+    func testTwoListenersDeliverOneLabeledConversation() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let work = rule()
+        let store = try prepare([work])
+        try await source.pollOnce(now: now)
+        await fixture.page("[\(pull())]", etag: "v2")
+        let first = source, second = source, stamp = now
+        async let a: Void = first.pollOnce(now: stamp)
+        async let b: Void = second.pollOnce(now: stamp)
+        _ = try await (a, b)
+        try await source.pollOnce(now: now)
+        let threads = try store.threads()
+        XCTAssertEqual(threads.count, 1)
+        let thread = try XCTUnwrap(threads.first)
+        XCTAssertEqual(thread.title, "o/a#7")
+        XCTAssertEqual(thread.source, .github)
+        XCTAssertEqual(thread.placement, .main)
+        XCTAssertEqual(thread.labels, ["repo:o/a", "source:github"])
+        let messages = try store.messages(threadId: thread.id)
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages.first?.source, .github)
+        XCTAssertEqual(messages.first?.role, .dori)
+        XCTAssertNil(messages.first?.requesterThread)
+        XCTAssertEqual(messages.first?.text, "github.pr.opened o/a#7 by author: https://github.com/o/a/pull/7")
+        XCTAssertEqual(try seen(store).count, 1)
+        let inbound = try lines()
+        XCTAssertEqual(inbound.count, 1)
+        let line = try XCTUnwrap(inbound.first)
+        XCTAssertTrue(line.hasSuffix(" source=github rule=\(work.id) origin=o/a#7 from=author"))
+        let json = line.split(separator: " ", maxSplits: 6)[6].components(separatedBy: " source=")[0]
+        let payload = try JSONDecoder().decode(String.self, from: Data(json.utf8))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        let facts = try XCTUnwrap(object["facts"] as? [String: Any])
+        XCTAssertEqual(facts["headSha"] as? String, "abc")
+        XCTAssertEqual(facts["author"] as? String, "author")
+        XCTAssertEqual(facts["url"] as? String, "https://github.com/o/a/pull/7")
+        XCTAssertEqual(facts["repo"] as? String, "o/a")
+        XCTAssertEqual(facts["number"] as? Int, 7)
+        XCTAssertEqual(facts["kind"] as? String, "github.pr.opened")
+    }
+
+    func testCautiousConflictAndVisiblePlacement() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = try prepare([rule(), rule(.prOpened, .notifyOnly, .slackDori)])
+        await fixture.page("[\(pull())]")
+        try await source.pollOnce(now: now)
+        let thread = try XCTUnwrap(store.threads().first)
+        XCTAssertEqual(thread.placement, .main)
+        let messages = try store.messages(threadId: thread.id)
+        XCTAssertEqual(messages.map(\.role), [.dori, .system])
+        XCTAssertTrue(messages.last?.text.contains("used notifyOnly/newConversation") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.inboundFile("qa").path))
+    }
+
+    func testTodoPromotesLinkedThreadWithoutDelivery() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = try prepare([rule(.prOpened, .notifyOnly, .slackDori), rule(.prUpdated, .todo, .original)])
+        await fixture.page("[\(pull())]")
+        try await source.pollOnce(now: now)
+        let thread = try XCTUnwrap(store.threads().first)
+        XCTAssertEqual(thread.placement, .slackDori)
+        await fixture.page("[\(pull(sha: "def"))]")
+        try await source.pollOnce(now: now)
+        XCTAssertEqual(try store.threads().map(\.id), [thread.id])
+        XCTAssertEqual(try store.thread(id: thread.id)?.placement, .main)
+        let todos = try store.readRows("SELECT thread_id FROM block_todos WHERE status='open'", []) { $0.text(0) }
+        XCTAssertEqual(todos, [thread.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.inboundFile("qa").path))
+    }
+
+    func testWatchContinuesOnlyForMatchingAuthorAndPR() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var watch = rule(.prOpened, .watch)
+        watch.conditions.senders = ["author"]
+        let store = try prepare([watch])
+        let other = pull(8).replacingOccurrences(of: "author", with: "other")
+        await fixture.page("[\(pull()),\(other)]")
+        try await source.pollOnce(now: now)
+        await fixture.page("[\(pull(sha: "next", review: true))]")
+        try await source.pollOnce(now: now)
+        let threads = try store.threads()
+        XCTAssertEqual(threads.map(\.title), ["o/a#7"])
+        let id = try XCTUnwrap(threads.first?.id)
+        XCTAssertEqual(try store.messages(threadId: id).count, 3)
+        XCTAssertEqual(try lines().filter { $0.hasPrefix("INBOUND dock qa \(id) ") }.count, 3)
+    }
+}
