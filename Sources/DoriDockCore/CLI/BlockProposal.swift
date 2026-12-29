@@ -1,7 +1,7 @@
 import Foundation
 
 extension DockRule {
-    var summary: String {
+    public var summary: String {
         var parts = [name, when.rawValue]
         if let ids = conditions.senders { parts.append("from " + ids.joined(separator: ",")) }
         if let origins = conditions.origins { parts.append("in " + origins.joined(separator: ",")) }
@@ -121,16 +121,18 @@ extension BlockCommand {
             if let values = flags["--placement"] { views[index].filter.placements = try values.map(parse) }
             if let values = flags["--source"] { views[index].filter.sources = try values.map(parse) }
             if let values = flags["--status"] {
-                let allowed = ThreadStatus.allCases.map(\.rawValue) + statuses.map { "custom:" + $0.id }
-                guard values.allSatisfy(allowed.contains) else { throw Self.invalid }
-                views[index].filter.statuses = values
+                views[index].filter.statuses = try BlockValidation.validatedStatuses(values, custom: statuses)
             }
             if let values = flags["--label"] { views[index].filter.labels = values }
             if let raw = value("--days") {
-                guard let days = Int(raw), days > 0 else { throw Self.invalid }
-                views[index].filter.lastDays = days
+                guard let days = Int(raw), let valid = try BlockValidation.validatedLastDays(days) else {
+                    throw Self.invalid
+                }
+                views[index].filter.lastDays = valid
             }
-            if let group = value("--group-by") { views[index].groupByLabelPrefix = group == "none" ? nil : group }
+            if let group = value("--group-by") {
+                views[index].groupByLabelPrefix = try BlockValidation.cleanGroupByPrefix(group)
+            }
             let fields = options.compactMap { key in flags[key].map { "\(key.dropFirst(2))=\($0.joined(separator: ","))" } }
             return "\(op) view \(name) " + fields.joined(separator: " ")
         default: throw Self.invalid

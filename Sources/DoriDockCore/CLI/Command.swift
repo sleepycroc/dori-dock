@@ -1,7 +1,8 @@
 import Foundation
 
-struct UsageError: Error {
-    let message: String
+public struct UsageError: LocalizedError, Equatable, Sendable {
+    public let message: String
+    public var errorDescription: String? { message }
 }
 
 enum Command {

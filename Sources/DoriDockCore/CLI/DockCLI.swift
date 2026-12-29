@@ -45,6 +45,8 @@ public struct DockCLI: Sendable {
                 return .failure(error.localizedDescription)
             } catch SettingsValidationError.sharedGitHubLogin {
                 return .failure(SettingsValidationError.sharedGitHubLogin.description)
+            } catch SettingsValidationError.invalidGitHubLogin {
+                return .failure(SettingsValidationError.invalidGitHubLogin.description)
             } catch {
                 return .failure("GitHub operation failed.")
             }
@@ -138,6 +140,8 @@ public struct DockCLI: Sendable {
             return .success()
         } catch let error as UsageError {
             return .failure(error.message, code: 64)
+        } catch is BlockValidationError {
+            return .failure(BlockCommand.invalid.message, code: 64)
         } catch ThreadServiceError.invalidThread(let reference) {
             return .failure("Invalid thread reference '\(reference)'", code: 64)
         } catch ThreadServiceError.emptyText {

@@ -1,10 +1,10 @@
 import Foundation
 
-struct GitHubCredentialStore: Sendable {
-    enum Failure: LocalizedError {
+public struct GitHubCredentialStore: Sendable {
+    public enum Failure: LocalizedError, Equatable, Sendable {
         case invalidToken, unavailable
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .invalidToken: "Invalid GitHub token."
             case .unavailable: "Cannot access private GitHub credentials."

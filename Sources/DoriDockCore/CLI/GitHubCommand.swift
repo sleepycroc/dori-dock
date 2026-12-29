@@ -41,28 +41,11 @@ struct GitHubCommand {
         guard let profile = config.profiles.first(where: { $0.id == id }) else {
             throw UsageError(message: "Expected a registered profile.")
         }
-        let credentials = GitHubCredentialStore(paths: paths, profileId: id)
-
-        func save(_ token: String?, account: GitHubSettings?) throws {
-            // Keep the credential lock through validation and restore the old token if persistence fails.
-            try credentials.replace(token) {
-                try settings.update(id: id) { current in
-                    var updated = current
-                    updated.github = account
-                    return updated
-                }
-            }
-        }
-
-        func verify(_ token: String, expected: String) async throws -> String {
-            let user = try await GitHubAPI(token: token, transport: transport).user()
-            guard user.login.lowercased() == expected.lowercased() else { throw GitHubError.identityMismatch }
-            return user.login
-        }
+        let account = GitHubAccount(paths: paths, profileId: id)
 
         switch action {
         case .poll, .listen:
-            guard profile.github != nil, try credentials.load() != nil else {
+            guard profile.github != nil, try account.loadToken() != nil else {
                 throw UsageError(message: "Connect GitHub for this profile first.")
             }
             let source = GitHubSource(profileId: id, paths: paths, transport: transport, omo: omo)
@@ -71,20 +54,18 @@ struct GitHubCommand {
             return .success()
         case .connect(let expected):
             guard let token = stdin() else { throw UsageError(message: "Expected a token on stdin.") }
-            try credentials.validate(token)
-            let login = try await verify(token, expected: expected)
-            try save(token, account: GitHubSettings(login: login))
-            return .success("connected as \(login)")
+            let saved = try await account.connect(token: token, expectedLogin: expected, transport: transport)
+            return .success("connected as \(saved.github?.login ?? expected)")
         case .disconnect:
-            try save(nil, account: nil)
+            _ = try account.disconnect()
             return .success("not connected")
         case .status:
-            guard let login = profile.github?.login, let token = try credentials.load() else {
+            guard let login = profile.github?.login, let token = try account.loadToken() else {
                 return .success("not connected")
             }
             let summary = "connected as \(login)"
             do {
-                _ = try await verify(token, expected: login)
+                _ = try await account.verify(token: token, expectedLogin: login, transport: transport)
                 return .success("\(summary)\nGET /user: OK")
             } catch let error as GitHubError {
                 return .failure("\(summary); GET /user: \(error.localizedDescription)")

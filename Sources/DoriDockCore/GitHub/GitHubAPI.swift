@@ -14,11 +14,11 @@ private struct GitHubWebTransport: GitHubTransport {
     }
 }
 
-enum GitHubError: LocalizedError, Equatable {
+public enum GitHubError: LocalizedError, Equatable, Sendable {
     case connection, unauthorized, forbidden(reset: Int?), rateLimited(reset: Int?)
     case notFound, http(Int), decoding, identityMismatch
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .connection: "GitHub connection failed."
         case .unauthorized: "GitHub rejected the token."
