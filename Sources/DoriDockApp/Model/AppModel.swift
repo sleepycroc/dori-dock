@@ -274,6 +274,11 @@ final class AppModel {
         slackLinkedThreadIds.contains(threadId)
     }
 
+    func customStatusName(for thread: DockThread) -> String? {
+        guard let id = thread.customStatus else { return nil }
+        return blocks.statuses.first { $0.id == id }?.name
+    }
+
     func setThreadCustomStatus(_ statusId: String?, threadId: String) {
         guard let profile = selectedProfile else { return }
         do {

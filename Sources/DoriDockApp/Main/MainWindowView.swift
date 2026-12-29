@@ -45,60 +45,208 @@ struct MainWindowView: View {
     }
 }
 
+struct SidebarViewEntry: Equatable, Identifiable {
+    let view: DockView
+    let count: Int
+    var id: String { view.id }
+}
+
+struct SidebarThreadGroup: Equatable, Identifiable {
+    let title: String?
+    let threads: [DockThread]
+    var id: String { title ?? "__ungrouped__" }
+}
+
 struct SidebarSections {
+    static let defaultViewId = "main"
+
     let isSearching: Bool
     let matches: [DockThread]
-    let slack: [DockThread]
-    let active: [DockThread]
-    let done: [DockThread]
+    let views: [SidebarViewEntry]
+    let selectedView: DockView?
+    let groups: [SidebarThreadGroup]
+    let visibleThreads: [DockThread]
 
-    init(threads: [DockThread], slackThreads: [String: SlackThread], query: String) {
+    init(
+        threads: [DockThread],
+        slackThreads: [String: SlackThread],
+        blocks: DockBlocks = DockBlocks(),
+        selectedViewId: String? = nil,
+        query: String,
+        now: Date = Date()
+    ) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         isSearching = !trimmed.isEmpty
-        matches = threads.filter { $0.matches(trimmed, slack: slackThreads[$0.id]) }
-        slack = matches.filter { slackThreads[$0.id] != nil }
-        let nonSlack = matches.filter { slackThreads[$0.id] == nil }
-        active = nonSlack.filter { $0.status != .done }
-        done = nonSlack.filter { $0.status == .done }
+        let effectiveViews = blocks.effectiveViews
+        views = effectiveViews.map { view in
+            let total = blocks.threads(in: view, threads: threads, now: now)
+                .reduce(0) { $0 + $1.threads.count }
+            return SidebarViewEntry(view: view, count: total)
+        }
+        let resolvedView = effectiveViews.first { $0.id == selectedViewId }
+            ?? effectiveViews.first { $0.id == Self.defaultViewId }
+            ?? effectiveViews.first
+        selectedView = resolvedView
+
+        if isSearching {
+            matches = threads.filter { $0.matches(trimmed, slack: slackThreads[$0.id]) }
+            groups = matches.isEmpty ? [] : [SidebarThreadGroup(title: nil, threads: matches)]
+            visibleThreads = matches
+        } else {
+            matches = threads
+            if let resolvedView {
+                let rawGroups = blocks.threads(in: resolvedView, threads: threads, now: now)
+                    .filter { !$0.threads.isEmpty }
+                groups = rawGroups.map { SidebarThreadGroup(title: $0.group, threads: $0.threads) }
+                visibleThreads = rawGroups.flatMap(\.threads)
+            } else {
+                groups = []
+                visibleThreads = []
+            }
+        }
     }
 }
 
-private struct ThreadSidebar: View {
+struct SidebarViewRow: View {
+    let entry: SidebarViewEntry
+    let isSelected: Bool
+    let action: () -> Void
+
+    var titleText: String { entry.view.name }
+    var countText: String { "\(entry.count)" }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(titleText, action: action)
+                .buttonStyle(.borderless)
+                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                .lineLimit(1)
+                .help("\(titleText) (\(countText))")
+            Spacer(minLength: 4)
+            Text(verbatim: countText)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(
+                    (isSelected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.12)),
+                    in: Capsule()
+                )
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+    }
+}
+
+struct ThreadSidebar: View {
     let profile: DoriProfile
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    @State private var selectedViewId: String? = SidebarSections.defaultViewId
 
-    var body: some View {
-        list
-            .searchable(text: $query, placement: .sidebar, prompt: "Search threads")
-            .safeAreaInset(edge: .top, spacing: 0) { header }
+    init(profile: DoriProfile, initialViewId: String? = SidebarSections.defaultViewId, initialQuery: String = "") {
+        self.profile = profile
+        _selectedViewId = State(initialValue: initialViewId)
+        _query = State(initialValue: initialQuery)
     }
 
-    private var list: some View {
+    var body: some View {
+        let sections = SidebarSections(
+            threads: model.threads,
+            slackThreads: model.slackThreads,
+            blocks: model.blocks,
+            selectedViewId: selectedViewId,
+            query: query
+        )
+        VStack(spacing: 0) {
+            viewsSection(sections)
+            Divider()
+            conversationsList(sections)
+        }
+        .searchable(text: $query, placement: .sidebar, prompt: "Search threads")
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .onChange(of: profile.id) { _, _ in
+            selectedViewId = SidebarSections.defaultViewId
+        }
+        .onChange(of: sections.selectedView?.id, initial: true) { _, resolvedId in
+            if selectedViewId != resolvedId {
+                selectedViewId = resolvedId
+            }
+        }
+    }
+
+    private func viewsSection(_ sections: SidebarSections) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Views")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
+
+            if sections.views.isEmpty {
+                Text("No saved views")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(sections.views) { entry in
+                    SidebarViewRow(
+                        entry: entry,
+                        isSelected: !sections.isSearching && sections.selectedView?.id == entry.view.id,
+                        action: {
+                            selectedViewId = entry.view.id
+                            if sections.isSearching { query = "" }
+                        }
+                    )
+                    .padding(.horizontal, 6)
+                }
+            }
+        }
+        .padding(.bottom, 6)
+    }
+
+    private func conversationsList(_ sections: SidebarSections) -> some View {
         @Bindable var model = model
-        let sections = SidebarSections(threads: model.threads, slackThreads: model.slackThreads, query: query)
         return List(selection: $model.selectedThreadId) {
-            if !sections.slack.isEmpty {
-                Section("Slack") {
-                    ForEach(sections.slack) { thread in
-                        ThreadRow(
-                            thread: thread,
-                            slack: model.slackThreads[thread.id],
-                            slackVia: model.slackThreadRoutes[thread.id],
-                            openTodoCount: model.slackOpenTodoCounts[thread.id, default: 0],
-                            showsSlackBadge: sections.isSearching
-                        )
+            if sections.isSearching {
+                if !sections.matches.isEmpty {
+                    Section("Search results") {
+                        ForEach(sections.matches) { thread in
+                            threadRow(thread, showsSlackBadge: true)
+                        }
                     }
                 }
-            }
-            if !sections.active.isEmpty {
-                Section("In progress") {
-                    ForEach(sections.active) { ThreadRow(thread: $0) }
-                }
-            }
-            if !sections.done.isEmpty {
-                Section("Done") {
-                    ForEach(sections.done) { ThreadRow(thread: $0) }
+            } else {
+                ForEach(sections.groups) { group in
+                    if let title = group.title {
+                        Section(title) {
+                            ForEach(group.threads) { thread in
+                                threadRow(thread, showsSlackBadge: false)
+                            }
+                        }
+                    } else if let selectedName = sections.selectedView?.name {
+                        Section(selectedName) {
+                            ForEach(group.threads) { thread in
+                                threadRow(thread, showsSlackBadge: false)
+                            }
+                        }
+                    } else {
+                        ForEach(group.threads) { thread in
+                            threadRow(thread, showsSlackBadge: false)
+                        }
+                    }
                 }
             }
         }
@@ -106,10 +254,26 @@ private struct ThreadSidebar: View {
         .overlay {
             if model.threads.isEmpty {
                 Text("No threads yet").foregroundStyle(.secondary)
-            } else if sections.matches.isEmpty {
+            } else if sections.isSearching && sections.matches.isEmpty {
                 ContentUnavailableView.search(text: query)
+            } else if !sections.isSearching && sections.visibleThreads.isEmpty {
+                Text("No conversations in this view")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func threadRow(_ thread: DockThread, showsSlackBadge: Bool) -> some View {
+        ThreadRow(
+            thread: thread,
+            slack: model.slackThreads[thread.id],
+            slackVia: model.slackThreadRoutes[thread.id],
+            openTodoCount: model.slackOpenTodoCounts[thread.id, default: 0],
+            showsSlackBadge: showsSlackBadge,
+            isSlackLinked: model.isSlackLinked(thread.id),
+            customStatusName: model.customStatusName(for: thread)
+        )
     }
 
     private var header: some View {
@@ -213,7 +377,9 @@ private struct ThreadDetail: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if let thread = model.selectedThread {
-            ToolbarItem(placement: .principal) { StatusBadge(status: thread.status) }
+            ToolbarItem(placement: .principal) {
+                StatusBadge(status: thread.status, customStatusName: model.customStatusName(for: thread))
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             laneErrors

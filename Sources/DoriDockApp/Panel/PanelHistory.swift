@@ -28,7 +28,9 @@ struct PanelHistory: View {
                                 slack: model.slackThreads[thread.id],
                                 slackVia: model.slackThreadRoutes[thread.id],
                                 openTodoCount: model.slackOpenTodoCounts[thread.id, default: 0],
-                                showsSlackBadge: true
+                                showsSlackBadge: true,
+                                isSlackLinked: model.isSlackLinked(thread.id),
+                                customStatusName: model.customStatusName(for: thread)
                             )
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)

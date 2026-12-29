@@ -52,6 +52,14 @@ struct ViewSidebarTests {
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(mode: .default, before: Date())
             view.layoutSubtreeIfNeeded()
+            for tableView in descendants(of: view).compactMap({ $0 as? NSTableView }) where tableView.numberOfRows > 0 {
+                for row in 0..<min(tableView.numberOfRows, 50) {
+                    if tableView.numberOfColumns > 0 {
+                        _ = tableView.view(atColumn: 0, row: row, makeIfNecessary: true)
+                    }
+                }
+            }
+            view.layoutSubtreeIfNeeded()
         }
     }
 
@@ -59,17 +67,47 @@ struct ViewSidebarTests {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
 
-    func renderedStrings(in view: NSView) -> [String] {
-        var values: [String] = []
-        for subview in descendants(of: view) where !subview.isHiddenOrHasHiddenAncestor {
-            if let field = subview as? NSTextField, !field.stringValue.isEmpty {
-                values.append(field.stringValue)
-            }
-            if let button = subview as? NSButton, !button.title.isEmpty {
-                values.append(button.title)
+    func buttons(in view: NSView) -> [NSButton] {
+        descendants(of: view).compactMap { candidate in
+            guard let button = candidate as? NSButton, !button.isHiddenOrHasHiddenAncestor else { return nil }
+            return button
+        }
+    }
+
+    func outlineView(in view: NSView) -> NSOutlineView? {
+        descendants(of: view).compactMap { $0 as? NSOutlineView }.first
+    }
+
+    /// Selects every non-group row in the hosted outline view in top-to-bottom order and returns the thread IDs
+    /// bound to those rows, plus the row indices of section group headers.
+    func renderedOutlineStructure(in view: NSView, model: AppModel) throws -> (groupRows: [Int], threadIds: [String]) {
+        let outline = try #require(outlineView(in: view))
+        var groupRows: [Int] = []
+        var threadIds: [String] = []
+        let previousSelection = model.selectedThreadId
+        for row in 0..<outline.numberOfRows {
+            let item = outline.item(atRow: row)
+            let isGroup = outline.rowView(atRow: row, makeIfNecessary: true)?.isGroupRowStyle == true
+                || (item.flatMap { outline.delegate?.outlineView?(outline, isGroupItem: $0) } == true)
+            if isGroup {
+                groupRows.append(row)
+            } else {
+                outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                settleLayout(view, passes: 3)
+                if let id = model.selectedThreadId {
+                    threadIds.append(id)
+                }
             }
         }
-        return values
+        model.selectThread(previousSelection)
+        settleLayout(view, passes: 2)
+        return (groupRows, threadIds)
+    }
+
+    func sidebarViewButtons(in view: NSView) -> [NSButton] {
+        buttons(in: view)
+            .filter { $0.convert($0.bounds, to: view).minX < 120 }
+            .sorted { $0.convert($0.bounds, to: view).minY < $1.convert($1.bounds, to: view).minY }
     }
 
     @Test func appModelExposesBlocksLabelsPlacementCustomStatusAndSlackLinked() throws {
@@ -175,5 +213,277 @@ struct ViewSidebarTests {
         }
         model.reloadSettings()
         #expect(model.customStatuses.map(\.id) == ["review", "blocked"])
+    }
+
+    private func makeFixture() throws -> (paths: DockPaths, profile: DoriProfile, store: ThreadStore, model: AppModel) {
+        let paths = DockPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var blocks = DockBlocks()
+        blocks.statuses = [CustomStatus(id: "review", name: "Review waiting")]
+        let profile = DoriProfile(
+            id: "work",
+            name: "Work",
+            workingDirectory: paths.root.path,
+            configPath: paths.root.appendingPathComponent("config.json").path,
+            stateDirOverride: paths.root.appendingPathComponent("state").path,
+            slack: SlackSettings(appName: "Godori", ownerName: "Geonhee"),
+            blocks: blocks
+        )
+        try SettingsStore(paths: paths, locations: ProfileLocations())
+            .save(DockSettings(profiles: [profile], selectedProfileId: profile.id))
+
+        let store = try ThreadStore(profileId: profile.id, paths: paths)
+        let now = Date()
+        // 1. Main working thread with recent Slack post (Slack linked) + repo:alpha
+        try store.createThread(
+            DockThread(
+                id: "t-main-working",
+                title: "Alpha feature",
+                status: .working,
+                createdAt: now,
+                updatedAt: now,
+                placement: .main,
+                source: .dock,
+                labels: ["repo:alpha"]
+            )
+        )
+        try store.recordPublication(
+            DockMessage(id: "pub-alpha", threadId: "t-main-working", role: .dori,
+                        text: "Asked #dev", source: .slack, createdAt: now),
+            destination: .init(target: "#dev", channel: "C1"),
+            post: .init(timestamp: "10.1", asOwner: false)
+        )
+        // 2. Main waiting thread + repo:beta (not Slack linked)
+        try store.createThread(
+            DockThread(
+                id: "t-main-waiting",
+                title: "Beta question",
+                status: .waiting,
+                createdAt: now,
+                updatedAt: now.addingTimeInterval(-10),
+                placement: .main,
+                source: .github,
+                labels: ["repo:beta"]
+            )
+        )
+        // 3. Main done thread without repo label (unlabeled for repo:)
+        try store.createThread(
+            DockThread(
+                id: "t-main-done",
+                title: "Shipped release",
+                status: .done,
+                createdAt: now,
+                updatedAt: now.addingTimeInterval(-20),
+                finishedAt: now.addingTimeInterval(-20),
+                placement: .main,
+                source: .dock
+            )
+        )
+        // 4. Main thread in custom status "review" (underlying status .working) + repo:alpha
+        try store.createThread(
+            DockThread(
+                id: "t-main-custom",
+                title: "PR review check",
+                status: .working,
+                createdAt: now,
+                updatedAt: now.addingTimeInterval(-30),
+                placement: .main,
+                source: .github,
+                customStatus: "review",
+                labels: ["repo:alpha"]
+            )
+        )
+        // 5. Slack Dori thread (Slack linked via slack_threads)
+        let slackLink = SlackThread(
+            threadId: "t-slack-dori",
+            teamId: "T1",
+            channelId: "C1",
+            channelName: "ops",
+            threadTs: "20.1",
+            requesterId: "U1",
+            requesterName: "Mina",
+            permalink: "https://example.slack.com/archives/C1/p20",
+            createdAt: now.addingTimeInterval(-40)
+        )
+        try store.recordSlackRequest(.init(link: slackLink, ts: "20.1", text: "Deploy status?")) { _ in }
+        try store.updateTitle(id: "t-slack-dori", title: "Ops deploy inquiry", at: now.addingTimeInterval(-40))
+        try store.setPlacement(threadId: "t-slack-dori", .slackDori)
+
+        let model = AppModel(paths: paths, runsPeriodicSync: false)
+        return (paths, profile, store, model)
+    }
+
+    @Test func defaultFiveViewsRenderWithCountsDefaultToMainAndSelectSlackDori() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+        let profile = try #require(model.selectedProfile)
+
+        let hosted = render(
+            ThreadSidebar(profile: profile)
+                .environment(model),
+            width: 320,
+            height: 780
+        )
+        defer { close(hosted) }
+
+        let sections = SidebarSections(
+            threads: model.threads,
+            slackThreads: model.slackThreads,
+            blocks: model.blocks,
+            query: ""
+        )
+        #expect(sections.views.map(\.view.name) == [
+            "My conversations", "Slack Dori", "In progress", "Waiting", "Done",
+        ])
+        #expect(sections.views.map(\.count) == [4, 1, 1, 1, 1])
+        #expect(sections.selectedView?.id == "main")
+
+        let viewRows = sections.views.map { entry in
+            SidebarViewRow(entry: entry, isSelected: entry.view.id == sections.selectedView?.id, action: {})
+        }
+        #expect(viewRows.map { "\($0.titleText): \($0.countText)" } == [
+            "My conversations: 4",
+            "Slack Dori: 1",
+            "In progress: 1",
+            "Waiting: 1",
+            "Done: 1",
+        ])
+
+        let viewButtons = sidebarViewButtons(in: hosted.view)
+        #expect(viewButtons.count == 5)
+
+        // Default selection "My conversations" renders 1 section header + the 4 main threads (and NOT Slack Dori).
+        let initialOutline = try renderedOutlineStructure(in: hosted.view, model: model)
+        #expect(initialOutline.groupRows == [0])
+        #expect(initialOutline.threadIds == ["t-main-working", "t-main-waiting", "t-main-done", "t-main-custom"])
+
+        // Click the "Slack Dori" view button (index 1) in the hosted sidebar and verify only slackDori threads appear.
+        viewButtons[1].performClick(nil)
+        settleLayout(hosted.view)
+
+        let slackOutline = try renderedOutlineStructure(in: hosted.view, model: model)
+        #expect(slackOutline.groupRows == [0])
+        #expect(slackOutline.threadIds == ["t-slack-dori"])
+
+        // Verify clicking In progress (index 2), Waiting (index 3), and Done (index 4) filters accordingly.
+        viewButtons[2].performClick(nil)
+        settleLayout(hosted.view)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-working"])
+
+        viewButtons[3].performClick(nil)
+        settleLayout(hosted.view)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-waiting"])
+
+        viewButtons[4].performClick(nil)
+        settleLayout(hosted.view)
+        #expect(try renderedOutlineStructure(in: hosted.view, model: model).threadIds == ["t-main-done"])
+    }
+
+    @Test func groupByRepoPrefixRendersOneSectionPerRepoAndOtherForUnlabeled() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+
+        #expect(model.updateBlocks { blocks in
+            var views = blocks.effectiveViews
+            views[0].groupByLabelPrefix = "repo:"
+            blocks.views = views
+        })
+        let profile = try #require(model.selectedProfile)
+
+        let sections = SidebarSections(
+            threads: model.threads,
+            slackThreads: model.slackThreads,
+            blocks: model.blocks,
+            selectedViewId: "main",
+            query: ""
+        )
+        #expect(sections.groups.map(\.title) == ["alpha", "beta", "Other"])
+        #expect(sections.groups[0].threads.map(\.id) == ["t-main-working", "t-main-custom"])
+        #expect(sections.groups[1].threads.map(\.id) == ["t-main-waiting"])
+        #expect(sections.groups[2].threads.map(\.id) == ["t-main-done"])
+
+        let hosted = render(
+            ThreadSidebar(profile: profile, initialViewId: "main")
+                .environment(model),
+            width: 320,
+            height: 820
+        )
+        defer { close(hosted) }
+
+        // Group rows at 0 ("alpha" -> 2 threads), 3 ("beta" -> 1 thread), 5 ("Other" -> 1 thread).
+        let outline = try renderedOutlineStructure(in: hosted.view, model: model)
+        #expect(outline.groupRows == [0, 3, 5])
+        #expect(outline.threadIds == ["t-main-working", "t-main-custom", "t-main-waiting", "t-main-done"])
+    }
+
+    @Test func slackLinkedMarkerRendersTextAndSymbolOnlyForLinkedThreads() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+
+        let linkedThread = try #require(model.threads.first { $0.id == "t-main-working" })
+        let unlinkedThread = try #require(model.threads.first { $0.id == "t-main-waiting" })
+        let slackDoriThread = try #require(model.threads.first { $0.id == "t-slack-dori" })
+
+        #expect(model.isSlackLinked(linkedThread.id))
+        #expect(!model.isSlackLinked(unlinkedThread.id))
+        #expect(model.isSlackLinked(slackDoriThread.id))
+
+        let linkedView = ThreadRow(thread: linkedThread, isSlackLinked: model.isSlackLinked(linkedThread.id))
+        let sameThreadUnlinkedView = ThreadRow(thread: linkedThread, isSlackLinked: false)
+        let unlinkedView = ThreadRow(thread: unlinkedThread, isSlackLinked: model.isSlackLinked(unlinkedThread.id))
+
+        #expect(linkedView.showsSlackLinkedMarker)
+        #expect(!sameThreadUnlinkedView.showsSlackLinkedMarker)
+        #expect(!unlinkedView.showsSlackLinkedMarker)
+        #expect(SlackLinkedMarker.title == "Slack linked")
+        #expect(SlackLinkedMarker.symbolName == "link")
+        #expect(NSImage(systemSymbolName: SlackLinkedMarker.symbolName, accessibilityDescription: nil) != nil)
+
+        let linkedHost = NSHostingView(rootView: linkedView.fixedSize())
+        let unlinkedSameHost = NSHostingView(rootView: sameThreadUnlinkedView.fixedSize())
+        linkedHost.layoutSubtreeIfNeeded()
+        unlinkedSameHost.layoutSubtreeIfNeeded()
+        // Rendering the "Slack linked" label + link SF Symbol widens the row's intrinsic status line.
+        #expect(linkedHost.fittingSize.width > unlinkedSameHost.fittingSize.width + 40)
+
+        let hostedLinked = render(linkedView, width: 320, height: 70)
+        defer { close(hostedLinked) }
+        let hostedUnlinked = render(unlinkedView, width: 320, height: 70)
+        defer { close(hostedUnlinked) }
+        #expect(hostedLinked.view.bounds.height > 0)
+        #expect(hostedUnlinked.view.bounds.height > 0)
+    }
+
+    @Test func searchFindsThreadOutsideSelectedView() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.paths.root) }
+        let model = fixture.model
+        let profile = try #require(model.selectedProfile)
+
+        // Selected view is "Done" (which only contains "Shipped release"), but query searches for a Slack Dori thread.
+        let hosted = render(
+            ThreadSidebar(profile: profile, initialViewId: "done", initialQuery: "Ops deploy")
+                .environment(model),
+            width: 320,
+            height: 760
+        )
+        defer { close(hosted) }
+
+        let searchOutline = try renderedOutlineStructure(in: hosted.view, model: model)
+        #expect(searchOutline.groupRows == [0])
+        #expect(searchOutline.threadIds == ["t-slack-dori"])
+
+        // Also search by Slack requester name while on "My conversations".
+        let byRequesterHosted = render(
+            ThreadSidebar(profile: profile, initialViewId: "main", initialQuery: "Mina")
+                .environment(model),
+            width: 320,
+            height: 760
+        )
+        defer { close(byRequesterHosted) }
+        let requesterOutline = try renderedOutlineStructure(in: byRequesterHosted.view, model: model)
+        #expect(requesterOutline.threadIds == ["t-slack-dori"])
     }
 }
