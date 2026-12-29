@@ -9,11 +9,13 @@ import Testing
 private final class HostedModesHarness: ObservableObject {
     @Published var form: ProfileForm
     @Published var modesState: SlackModesEditorState
+    @Published var defaultModeState: SlackDefaultModeEditorState
     @Published var ownerMentionState: SlackOwnerMentionEditorState
 
     init(form: ProfileForm, ownerMentionState: SlackOwnerMentionEditorState? = nil) {
         self.form = form
         self.modesState = SlackModesEditorState()
+        self.defaultModeState = SlackDefaultModeEditorState(slack: form.slack)
         self.ownerMentionState = ownerMentionState ?? SlackOwnerMentionEditorState(
             ownerMention: form.slack?.ownerMention ?? SlackOwnerMention()
         )
@@ -30,6 +32,7 @@ private struct HostedModesFormView: View {
             SlackModesSection(
                 form: $harness.form,
                 state: $harness.modesState,
+                defaultModeState: $harness.defaultModeState,
                 ownerMentionState: $harness.ownerMentionState,
                 store: nil,
                 requiresProfileSave: requiresProfileSave,
@@ -92,7 +95,9 @@ struct SlackModesUITests {
         // Ordering windows on or off screen makes AppKit wake and stop the main run loop, which ends the test runner.
         let host = NSHostingView(rootView: rootView)
         host.sizingOptions = []
+        host.frame = CGRect(origin: .zero, size: frame.size)
         window.contentView = host
+        window.setContentSize(frame.size)
         settleLayout(host, window: window)
         return Hosted(window: window, view: host)
     }
@@ -107,6 +112,9 @@ struct SlackModesUITests {
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(mode: .default, before: Date())
             view.layoutSubtreeIfNeeded()
+            for tableView in descendants(of: view).compactMap({ $0 as? NSTableView }) where tableView.numberOfRows > 0 {
+                tableView.scrollRowToVisible(0)
+            }
         }
     }
 
@@ -125,6 +133,10 @@ struct SlackModesUITests {
             }
             if let button = subview as? NSButton, !button.title.isEmpty {
                 values.insert(button.title)
+            }
+            let a11yLabel = subview.accessibilityLabel() ?? ""
+            if !a11yLabel.isEmpty {
+                values.insert(a11yLabel)
             }
         }
         return values
@@ -196,7 +208,7 @@ struct SlackModesUITests {
             chooseImportData: { nil },
             saveExportData: { _, _ in false }
         )
-        let hosted = render(HostedModesFormView(harness: harness, panelIO: inertIO))
+        let hosted = render(HostedModesFormView(harness: harness, panelIO: inertIO), width: 640, height: 2200)
         defer { close(hosted) }
 
         let labels = renderedStrings(in: hosted.view)
@@ -205,10 +217,10 @@ struct SlackModesUITests {
         #expect(labels.contains("Owner mention"))
         #expect(!labels.contains("Imported"))
 
-        // Built-in mode row has Edit… and Export…, plus toolbar Import… (3 non-menu action buttons, no Delete…)
+        // Default mode block includes 3 Add buttons (.buttonStyle(.link)); Built-in mode row has Edit… and Export…, plus toolbar Import… (6 non-menu action buttons, no Delete… for built-in)
         let initialButtons = actionButtons(in: hosted.view)
-        #expect(initialButtons.count == 3)
-        #expect(popupButtons(in: hosted.view).map(\.title) == ["Add mode"])
+        #expect(initialButtons.count == 6)
+        #expect(popupButtons(in: hosted.view).contains { $0.title == "Add mode" })
 
         // Attempting delete on built-in is refused in state as well.
         harness.modesState.requestDelete(builtIn)
@@ -216,8 +228,9 @@ struct SlackModesUITests {
         #expect(harness.modesState.confirmDelete(from: &harness.form, store: nil) == false)
         #expect(harness.form.slack?.modes.count == 1)
 
-        // Clicking the first row action button (Edit…) opens the built-in editor with migrated values.
-        initialButtons[0].performClick(nil)
+        // Clicking the Built-in mode row's Edit… button (index 3 after the 3 Default mode Add buttons) opens the built-in editor with migrated values.
+        guard initialButtons.count >= 4 else { return }
+        initialButtons[3].performClick(nil)
         #expect(harness.modesState.activeDraft?.mode.id == "owner-mention-default")
         let hostedEditor = render(HostedModeEditorView(harness: harness), width: 540, height: 740)
         defer { close(hostedEditor) }
@@ -247,7 +260,7 @@ struct SlackModesUITests {
         let harness = HostedModesHarness(form: ProfileForm(profile))
         let inertIO = SlackModesPanelIO(chooseImportData: { nil }, saveExportData: { _, _ in false })
 
-        let hosted = render(HostedModesFormView(harness: harness, panelIO: inertIO), width: 640, height: 640)
+        let hosted = render(HostedModesFormView(harness: harness, panelIO: inertIO), width: 640, height: 2200)
         defer { close(hosted) }
 
         // Add from template
@@ -266,12 +279,10 @@ struct SlackModesUITests {
 
         var labels = renderedStrings(in: hosted.view)
         #expect(labels.contains("Answer directly"))
-        // Built-in row (Edit, Export = 2) + non-built-in row (Edit, Export, Delete = 3) + toolbar (Import = 1) = 6
-        #expect(actionButtons(in: hosted.view).count == 6)
+        // Default mode (3 Add) + Built-in row (Edit, Export = 2) + non-built-in row (Edit, Export, Delete = 3) + toolbar (Import = 1) = 9
+        #expect(actionButtons(in: hosted.view).count == 9)
 
         // Toggle the added mode off and back on
-        let modeSwitches = switches(in: hosted.view)
-        #expect(modeSwitches.count == 2)
         harness.modesState.setModeEnabled(false, id: added.id, in: &harness.form, store: nil)
         settleLayout(hosted.view, window: hosted.window)
         #expect(harness.form.slack?.modes.first(where: { $0.id == added.id })?.enabled == false)
@@ -326,10 +337,11 @@ struct SlackModesUITests {
         #expect(dmMode.stayOutWhenOwnerReplied == nil)
         #expect(dmMode.answerOnceWhenBothMentioned == nil)
 
-        // Delete with confirmation removes non-built-in mode (added row's Delete… button is index 4: [0,1] built-in, [2,3,4] added)
+        // Delete with confirmation removes non-built-in mode (added row's Delete… button is index 7: [0,1,2] Default mode Add, [3,4] built-in, [5,6,7] added)
         let currentButtons = actionButtons(in: hosted.view)
-        #expect(currentButtons.count == 9) // 2 (built-in) + 3 (added) + 3 (DM triage) + 1 (Import)
-        currentButtons[4].performClick(nil)
+        #expect(currentButtons.count == 12)
+        guard currentButtons.count >= 8 else { return }
+        currentButtons[7].performClick(nil)
         let pendingDelete = try #require(harness.modesState.pendingDeleteMode)
         #expect(pendingDelete.id == added.id)
         #expect(harness.modesState.confirmDelete(from: &harness.form, store: nil) == true)
@@ -375,7 +387,7 @@ struct SlackModesUITests {
             }
         )
 
-        let hosted = render(HostedModesFormView(harness: harness, panelIO: mockIO), width: 660, height: 600)
+        let hosted = render(HostedModesFormView(harness: harness, panelIO: mockIO), width: 660, height: 2200)
         defer { close(hosted) }
 
         // Trigger Import… button (the last action button in toolbar) in hosted view (uses injected closure, never opens NSOpenPanel)

@@ -68,6 +68,7 @@ struct SlackProfileSection: View {
             SlackModesSection(
                 form: $form,
                 state: $state.modes,
+                defaultModeState: $state.defaultMode,
                 ownerMentionState: $state.ownerMention,
                 store: modesStore,
                 requiresProfileSave: editing && liveSavedProfile?.slack == nil,
@@ -85,6 +86,10 @@ struct SlackProfileSection: View {
     private func syncExternalOwnerMention() {
         guard editing, let id = originalProfile?.id else { return }
         let latest = (try? model.settingsStore.load().profiles.first(where: { $0.id == id })) ?? liveSavedProfile
+        if let savedSlack = latest?.slack {
+            form.adoptSavedBehavior(from: savedSlack)
+            state.defaultMode.syncFromSaved(savedSlack)
+        }
         if state.ownerMention.reconcileExternalOwnerMention(saved: latest, into: &form) {
             baselineOwnerMention = state.ownerMention.baselineOwnerMention
         }
@@ -259,73 +264,10 @@ struct SlackProfileSection: View {
 
     @ViewBuilder
     private var optionsGroup: some View {
-        Picker("Who can ask", selection: audienceChoiceBinding) {
-            Text("Workspace members, guests excluded").tag(SlackAudienceChoice.members)
-            Text("Members and guests").tag(SlackAudienceChoice.membersAndGuests)
-            Text("Selected people").tag(SlackAudienceChoice.selectedPeople)
-        }
-        if case .selectedPeople = form.slack?.whoCanAsk {
-            TextField(
-                "Member IDs",
-                text: selectedMembersBinding,
-                prompt: Text("U012ABCDEF, W034GHIJKL")
-            )
-            caption("Comma- or space-separated Slack member IDs starting with U or W.")
-        }
-
-        Picker("Work requests from others", selection: slackBinding(\.allowWorkRequests, default: true)) {
-            Text("Allowed: passed to you as to-dos").tag(true)
-            Text("Not allowed").tag(false)
-        }
-
-        VStack(alignment: .leading, spacing: 6) {
-            Text("What others can see")
-            Toggle("Work in progress", isOn: slackBinding(\.sharing.workInProgress, default: true))
-            Toggle("Pull requests", isOn: slackBinding(\.sharing.pullRequests, default: true))
-            Toggle("Deploy status", isOn: slackBinding(\.sharing.deployStatus, default: true))
-            Toggle("Next steps", isOn: slackBinding(\.sharing.nextSteps, default: true))
-            Toggle("Conversation text", isOn: slackBinding(\.sharing.conversationText, default: false))
-            Toggle("Customer data", isOn: slackBinding(\.sharing.customerData, default: false))
-            caption("Secrets are never shared.")
-        }
-        .padding(.vertical, 2)
-
-        Picker("What Dori can read", selection: slackBinding(\.readScope, default: .invitedChannelsAndDirectMessages)) {
-            Text("Channels it was invited to and its DMs").tag(SlackReadScope.invitedChannelsAndDirectMessages)
-            Text("Invited channels only").tag(SlackReadScope.invitedChannelsOnly)
-        }
-
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Send as the owner", isOn: slackBinding(\.sendAsOwner, default: false))
-            caption("Used only when you say so in dori-dock. Requires an optional user token (xoxp-) and reinstalling the app if user scopes change.")
-        }
-
         Picker("Questions while the Mac is off", selection: slackBinding(\.catchUpWhenOffline, default: true)) {
             Text("Answer them when back").tag(true)
             Text("Ignore").tag(false)
         }
-    }
-
-    private var audienceChoiceBinding: Binding<SlackAudienceChoice> {
-        Binding(
-            get: {
-                guard let slack = form.slack else { return .members }
-                return SlackProfileEditorState.audienceChoice(for: slack.whoCanAsk)
-            },
-            set: { choice in
-                form.slack?.whoCanAsk = state.audience(for: choice)
-            }
-        )
-    }
-
-    private var selectedMembersBinding: Binding<String> {
-        Binding(
-            get: { state.selectedMemberIDsText },
-            set: { text in
-                state.selectedMemberIDsText = text
-                form.slack?.whoCanAsk = .selectedPeople(SlackProfileEditorState.parseMemberIDs(text))
-            }
-        )
     }
 
     private func slackBinding<Value>(_ keyPath: WritableKeyPath<SlackSettings, Value>, default fallback: Value) -> Binding<Value> {

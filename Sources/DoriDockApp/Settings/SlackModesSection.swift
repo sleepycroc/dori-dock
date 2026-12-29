@@ -4,6 +4,7 @@ import SwiftUI
 struct SlackModesSection: View {
     @Binding var form: ProfileForm
     @Binding var state: SlackModesEditorState
+    @Binding var defaultModeState: SlackDefaultModeEditorState
     @Binding var ownerMentionState: SlackOwnerMentionEditorState
     /// nil while the profile is not saved yet.
     let store: SlackModesStore?
@@ -15,6 +16,7 @@ struct SlackModesSection: View {
     init(
         form: Binding<ProfileForm>,
         state: Binding<SlackModesEditorState>,
+        defaultModeState: Binding<SlackDefaultModeEditorState> = .constant(SlackDefaultModeEditorState()),
         ownerMentionState: Binding<SlackOwnerMentionEditorState>,
         store: SlackModesStore?,
         requiresProfileSave: Bool = false,
@@ -23,6 +25,7 @@ struct SlackModesSection: View {
     ) {
         _form = form
         _state = state
+        _defaultModeState = defaultModeState
         _ownerMentionState = ownerMentionState
         self.store = store
         self.requiresProfileSave = requiresProfileSave
@@ -41,6 +44,13 @@ struct SlackModesSection: View {
                     .textSelection(.enabled)
             }
         } else {
+            Section("Default mode") {
+                SlackDefaultModeBlock(
+                    form: $form,
+                    state: $defaultModeState,
+                    store: store
+                )
+            }
             modesSection
         }
     }

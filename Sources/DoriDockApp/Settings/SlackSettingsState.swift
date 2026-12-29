@@ -361,7 +361,10 @@ struct SlackOwnerMentionEditorState: Equatable {
     /// while the user has not edited `ownerMention` in the form.
     @discardableResult
     mutating func reconcileExternalOwnerMention(saved: DoriProfile?, into form: inout ProfileForm) -> Bool {
-        if let slack = saved?.slack { form.adoptSavedModes(from: slack) }
+        if let slack = saved?.slack {
+            form.adoptSavedModes(from: slack)
+            form.adoptSavedBehavior(from: slack)
+        }
         guard let latest = saved?.slack?.ownerMention,
               let current = form.slack?.ownerMention else { return false }
         guard latest != baselineOwnerMention else { return false }
@@ -552,11 +555,13 @@ struct SlackProfileEditorState: Equatable {
     var manifestIsError = false
     var ownerMention: SlackOwnerMentionEditorState
     var modes = SlackModesEditorState()
+    var defaultMode: SlackDefaultModeEditorState
     private var checkGeneration = 0
 
     init(slack: SlackSettings?, savedProfileId: String? = nil) {
         self.savedProfileId = savedProfileId
         self.ownerMention = SlackOwnerMentionEditorState(ownerMention: slack?.ownerMention ?? SlackOwnerMention())
+        self.defaultMode = SlackDefaultModeEditorState(slack: slack)
         if case .selectedPeople(let ids) = slack?.whoCanAsk {
             selectedMemberIDsText = ids.joined(separator: ", ")
         }
@@ -564,8 +569,9 @@ struct SlackProfileEditorState: Equatable {
 
     /// Saves an edited or added profile while serializing against concurrent `dori-dock slack mention`
     /// writes under the data-root exclusive lock so untouched `ownerMention` settings are preserved. An edited
-    /// profile keeps its latest saved modes and pending mode records, which only their own actions write, and never
-    /// writes the form's copy.
+    /// profile keeps its latest saved modes, pending mode records, and Default mode behavior fields (capabilities,
+    /// whoCanAsk, readScope, sendAsOwner, sharing), which only their own actions write, and never writes the form's
+    /// stale copy.
     static func saveProfile(
         form: inout ProfileForm,
         baselineOwnerMention: inout SlackOwnerMention,
@@ -578,6 +584,9 @@ struct SlackProfileEditorState: Equatable {
             try store.update(id: form.id) { latestSaved in
                 var workingForm = nextForm
                 workingForm.adoptSavedModes(from: latestSaved.slack)
+                if let savedSlack = latestSaved.slack {
+                    workingForm.adoptSavedBehavior(from: savedSlack)
+                }
                 var workingBaseline = nextBaseline
                 if workingForm.slack != nil,
                    let savedMention = latestSaved.slack?.ownerMention,

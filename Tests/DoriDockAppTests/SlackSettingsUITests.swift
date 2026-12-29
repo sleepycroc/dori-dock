@@ -196,7 +196,7 @@ struct SlackSettingsUITests {
         var form = ProfileForm(DoriProfile(id: "work", name: "Geonhee", workingDirectory: "~"))
         form.attachSlack()
         var state = SlackProfileEditorState(slack: form.slack)
-        #expect(SlackProfileEditorState.audienceChoice(for: form.slack!.whoCanAsk) == .members)
+        #expect(SlackProfileEditorState.audienceChoice(for: form.slack!.whoCanAsk) == .everyone)
 
         state.selectedMemberIDsText = " U01ABC, W02DEF \n U03GHI "
         form.slack?.whoCanAsk = state.audience(for: .selectedPeople)
