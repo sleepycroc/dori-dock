@@ -64,6 +64,7 @@ extension SlackSettings {
 
     private var safety: String {
         let audience = switch whoCanAsk {
+        case .everyone: "everyone, including guests, Slack Connect users and other bots; never this app's own messages"
         case .members: "workspace members excluding guests"
         case .membersAndGuests: "workspace members and guests"
         case .selectedPeople(let ids): "only these members: " + ids.joined(separator: ", ")

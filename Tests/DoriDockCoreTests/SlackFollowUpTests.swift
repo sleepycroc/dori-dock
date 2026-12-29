@@ -112,6 +112,7 @@ extension SlackServiceTests {
     }
 
     func testIgnoredChatterKeepsThreeDayBoundaryWithoutMovingBackwards() async throws {
+        profile.slack?.whoCanAsk = .members
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let (app, id) = try await answeredThread()
         try await app.ingest(question("Guest", ts: "200000.0", user: "U2"))
@@ -121,6 +122,7 @@ extension SlackServiceTests {
     }
 
     func testFollowUpsSkipOwnerBotsDeletedUsersGuestsAndEmojiOnly() async throws {
+        profile.slack?.whoCanAsk = .members
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let (app, id) = try await answeredThread()
         for (i, user) in ["U3", "UBOT", "UOLD", "U2", "U0"].enumerated() {

@@ -162,7 +162,8 @@ final class SlackServiceTests: XCTestCase {
         XCTAssertEqual(messages.map(\.role), [.requester, .requester])
     }
 
-    func testGuestsRequireOptInAndDirectMessagesUseOmo() async throws {
+    func testMembersExcludeGuestsAndDirectMessagesUseOmo() async throws {
+        profile.slack?.whoCanAsk = .members
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let guest = try event("""
             {"type":"message","channel_type":"im","channel":"D1","ts":"3","user":"U2","text":"hi"}

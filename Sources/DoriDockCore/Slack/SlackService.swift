@@ -20,6 +20,7 @@ struct SlackService: Sendable {
     private func permits(_ user: SlackUser, id: String) -> Bool {
         guard user.deleted != true, user.isBot != true else { return false }
         switch settings.whoCanAsk {
+        case .everyone: return true
         case .members:
             return user.isRestricted != true && user.isUltraRestricted != true && user.isStranger != true
                 && (user.teamId == nil || user.teamId == identity.team)

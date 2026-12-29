@@ -3,6 +3,7 @@ import DoriDockCore
 import Foundation
 
 enum SlackAudienceChoice: String, CaseIterable, Sendable {
+    case everyone
     case members
     case membersAndGuests
     case selectedPeople
@@ -603,6 +604,7 @@ struct SlackProfileEditorState: Equatable {
 
     static func audienceChoice(for audience: SlackAudience) -> SlackAudienceChoice {
         switch audience {
+        case .everyone: .everyone
         case .members: .members
         case .membersAndGuests: .membersAndGuests
         case .selectedPeople: .selectedPeople
@@ -611,6 +613,7 @@ struct SlackProfileEditorState: Equatable {
 
     func audience(for choice: SlackAudienceChoice) -> SlackAudience {
         switch choice {
+        case .everyone: .everyone
         case .members: .members
         case .membersAndGuests: .membersAndGuests
         case .selectedPeople: .selectedPeople(Self.parseMemberIDs(selectedMemberIDsText))
