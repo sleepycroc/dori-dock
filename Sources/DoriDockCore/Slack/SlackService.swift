@@ -142,7 +142,8 @@ struct SlackService: Sendable {
                 throw UsageError(message: "Cannot verify whether the owner already replied.")
             }
             let query = SlackAPI.History(channel: link.channelId, thread: link.threadTs)
-            if try await ownerReplied(owner, scope: .after(ts), in: query) {
+            let scope: OwnerReplyScope = request.via == .followUp ? .nonRoot : .after(ts)
+            if try await ownerReplied(owner, scope: scope, in: query) {
                 throw UsageError(message: "The owner already replied in this Slack thread.")
             }
         }

@@ -111,6 +111,26 @@ extension SlackServiceTests {
         XCTAssertEqual(try app.threads.store.messages(threadId: id).map(\.text), ["status?", "Ready", "1"])
     }
 
+    func testFollowUpReplyCannotBypassOwnerTakeoverWithStayOutOff() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        var mode = SlackMode()
+        mode.name = "Answer follow-ups"
+        mode.when = "A member follows up"
+        mode.situation = .threadFollowUp
+        mode.replyMode = .answerAndNotify
+        mode.stayOutWhenOwnerReplied = false
+        profile.slack?.modes.append(mode)
+        let (app, id) = try await answeredThread()
+        try await app.ingest(question("When?", ts: "12.0"))
+        XCTAssertEqual(try app.threads.store.latestSlackRequest(threadId: id).via, .followUp)
+        await transport.setReplies([#"{"type":"message","user":"U3","ts":"13.0","thread_ts":"10.1","text":"Done"}"#])
+        let result = await command(["reply", "--thread", id, "--text", "Tomorrow"])
+        XCTAssertEqual(result.exitCode, 64)
+        XCTAssertTrue(result.stderr.contains("already replied"))
+        let posts = await transport.posts
+        XCTAssertEqual(posts.compactMap { $0["text"] }, ["Ready"])
+    }
+
     func testOwnerReplyAfterFirstAppResponseStopsFollowUps() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let (app, id) = try await answeredThread()

@@ -48,7 +48,7 @@ struct SlackModeResolution {
         lookup = choose("lookup", [.knownContext, .lookUp], \.lookup) ?? defaults?.lookup
         handoff = choose("handoff", [.passAsIs, .firstAnalysis, .firstDraft], \.handoff) ?? defaults?.handoff
         draftNeedsOwnerOK = choose("draftNeedsOwnerOK", [true, false], \.draftNeedsOwnerOK) ?? defaults?.draftNeedsOwnerOK
-        stayOut = choose("stayOutWhenOwnerReplied", [true, false], \.stayOutWhenOwnerReplied)
+        stayOut = via == .followUp ? true : choose("stayOutWhenOwnerReplied", [true, false], \.stayOutWhenOwnerReplied)
             ?? defaults?.stayOutWhenOwnerReplied
         answerOnceWhenBothMentioned = choose("answerOnceWhenBothMentioned", [true, false],
                                              \.answerOnceWhenBothMentioned) ?? defaults?.answerOnceWhenBothMentioned

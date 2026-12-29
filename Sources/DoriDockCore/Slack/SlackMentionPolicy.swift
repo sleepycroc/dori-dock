@@ -87,7 +87,9 @@ extension SlackModeResolution {
         if let answerOnceWhenBothMentioned {
             lines.append("answerOnceWhenBothMentioned=\(answerOnceWhenBothMentioned).")
         }
-        if let stayOut {
+        if via == .followUp {
+            lines.append("stayOutWhenOwnerReplied=true. Any owner reply in this thread blocks an answer, even before this request.")
+        } else if let stayOut {
             let instruction = stayOut ? "Stay out if the owner replied in Slack after this request."
                 : "An earlier owner reply does not block an answer."
             lines.append("stayOutWhenOwnerReplied=\(stayOut). \(instruction)")
