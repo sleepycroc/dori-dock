@@ -5,6 +5,7 @@ extension SlackServiceTests {
     func testBlockConflictClampsBothGatesAndRecordsPolicy() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         profile.slack?.capabilities.requests.defaultAction = .now
+        profile.slack?.capabilities.requests.workTypes["lane"] = .decline
         profile.blocks = .init()
         profile.blocks?.rules = [
             .init(name: "Start", when: .appMention, action: .workNow, placement: .newConversation),
@@ -23,6 +24,9 @@ extension SlackServiceTests {
         XCTAssertEqual(try store.messages(threadId: id).map(\.text), ["status?", note])
         let policy = await command(["policy", "--thread", id])
         XCTAssertTrue(policy.stdout.contains(note))
+        XCTAssertTrue(policy.stdout.contains("Without work type: notifyOnly"))
+        XCTAssertTrue(policy.stdout.contains("code: notifyOnly"))
+        XCTAssertTrue(policy.stdout.contains("lane: decline"))
         let reply = await command(["reply", "--thread", id, "--text", "Ready"])
         let post = await command(["post", "--thread", id, "--channel", "C1", "--text", "Ready"])
         XCTAssertEqual([reply.exitCode, post.exitCode], [64, 64])

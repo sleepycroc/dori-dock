@@ -45,6 +45,13 @@ struct RuleResolution: Codable, Equatable {
         return "\n" + lines.joined(separator: "\n")
     }
 
+    func workInstruction(_ current: SlackRequestPolicy.Action) -> String {
+        guard ceiling != nil, current != .decline else { return current.rawValue }
+        if action == .notifyOnly { return action.rawValue }
+        if current == .todo || action == .todo { return "todo" }
+        return action == .workNow ? current.rawValue : action.rawValue
+    }
+
     func checkReply(todo: Bool, ownerResponded: Bool) throws {
         guard let ceiling, !ownerResponded else { return }
         switch ceiling {
