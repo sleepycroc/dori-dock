@@ -1098,4 +1098,248 @@ struct SlackModesUITests {
         #expect(surviving.id == recordB.id)
         #expect(surviving.thread == threadB)
     }
+
+    enum ImportActivationCase: CaseIterable { case probeQRow, probeQEditor, probePRow, probePEditor }
+
+    /// Q: on, unrelated CLI draft + refresh, off, on, Save. P: on, off, CLI enable staged + refresh, on, Save.
+    /// Either way the owner's last action enables the import and consumes only its activation record.
+    @Test(arguments: ImportActivationCase.allCases)
+    func ownerEnableAfterRefreshConsumesCurrentActivationAndKeepsDrafts(_ testCase: ImportActivationCase) async throws {
+        let fixture = try ModesCLIFixture()
+        defer { fixture.remove() }
+        let threadA = try fixture.newThread()
+        let modeID = try await fixture.importTemplate(thread: threadA)
+        let session = try fixture.openSession()
+        let viaEditor = testCase == .probeQEditor || testCase == .probePEditor
+
+        session.setEnabled(true, id: modeID, viaEditor: viaEditor)
+        let draftID: String
+        switch testCase {
+        case .probeQRow, .probeQEditor:
+            let unrelated = await fixture.run(
+                ["draft", "--mode-id", SlackMode.ownerDefault.id, "--does", "Unrelated"], thread: try fixture.newThread()
+            )
+            #expect(unrelated.exitCode == 0)
+            draftID = try #require(fixture.jsonID(unrelated))
+            try session.refresh()
+            session.setEnabled(false, id: modeID, viaEditor: viaEditor)
+        case .probePRow, .probePEditor:
+            session.setEnabled(false, id: modeID, viaEditor: viaEditor)
+            let staged = await fixture.run(["enable", modeID], thread: threadA)
+            #expect(staged.exitCode == 64)
+            draftID = try #require(fixture.jsonID(staged))
+            try session.refresh()
+        }
+        session.setEnabled(true, id: modeID, viaEditor: viaEditor)
+        try session.save()
+
+        let saved = try #require(try fixture.work().slack?.modes.first { $0.id == modeID })
+        #expect(saved.enabled == true)
+        #expect(saved.imported == false)
+        #expect(try fixture.activationIDs(for: modeID).isEmpty)
+        #expect(try fixture.pendingIDs().contains(draftID))
+    }
+
+    @Test func enablingImportConsumesOnlyItsActivationAndDisablingOrOtherSavesConsumeNothing() async throws {
+        let fixture = try ModesCLIFixture()
+        defer { fixture.remove() }
+        let thread = try fixture.newThread()
+        let enabledID = try await fixture.importTemplate(thread: thread)
+        let otherID = try await fixture.importTemplate(thread: thread)
+        let draft = await fixture.run(["draft", "--mode-id", enabledID, "--does", "Drafted rule"], thread: try fixture.newThread())
+        #expect(draft.exitCode == 0)
+        let draftID = try #require(fixture.jsonID(draft))
+        let otherActivation = try fixture.activationIDs(for: otherID)
+        #expect(otherActivation.count == 1)
+        #expect(try fixture.activationIDs(for: enabledID).count == 1)
+
+        // I2: enabling one import consumes its activation only; the other import's record and the draft stay.
+        let session = try fixture.openSession()
+        session.setEnabled(true, id: otherID, viaEditor: false)
+        session.setEnabled(false, id: otherID, viaEditor: false)
+        session.setEnabled(true, id: enabledID, viaEditor: false)
+        try session.save()
+        let modes = try #require(try fixture.work().slack?.modes)
+        #expect(modes.first { $0.id == enabledID }.map { $0.enabled && !$0.imported } == true)
+        #expect(modes.first { $0.id == otherID }.map { !$0.enabled && $0.imported } == true)
+        #expect(try fixture.activationIDs(for: enabledID).isEmpty)
+        #expect(try fixture.activationIDs(for: otherID) == otherActivation)
+        let pendingAfterEnable = try fixture.pendingIDs()
+        #expect(pendingAfterEnable.contains(draftID))
+
+        // I3: turning a mode off, or saving any other edit, removes no pending record. Save closes the editor,
+        // so each change opens a fresh form.
+        let disabling = try fixture.openSession()
+        disabling.setEnabled(false, id: enabledID, viaEditor: false)
+        try disabling.save()
+        let renaming = try fixture.openSession()
+        let renamed = try #require(renaming.form.slack?.modes.firstIndex { $0.id == otherID })
+        renaming.form.slack?.modes[renamed].name = "Renamed import"
+        try renaming.save()
+        let savedModes = try #require(try fixture.work().slack?.modes)
+        #expect(savedModes.first { $0.id == enabledID }?.enabled == false)
+        #expect(savedModes.first { $0.id == otherID }.map {
+            $0.name == "Renamed import" && !$0.enabled && $0.imported
+        } == true)
+        #expect(try fixture.pendingIDs() == pendingAfterEnable)
+    }
+
+    enum EditorRefreshCase: CaseIterable {
+        case cliDisableThenLocalRename, cliRuleThenLocalToggle, cliRuleThenLocalRule, cliRemovalThenLocalRename
+    }
+
+    /// Round 2: a refresh lands while the editor is open; per field, disk wins for what it changed.
+    @Test(arguments: EditorRefreshCase.allCases)
+    func refreshWhileEditorOpenKeepsDiskChangedFields(_ testCase: EditorRefreshCase) throws {
+        var mode = SlackMode()
+        mode.id = "mode-shared"
+        mode.name = "Shared mode"
+        mode.situation = .appMention
+        mode.when = "Someone mentions the app."
+        mode.does = "Original"
+        var initial = SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        initial.modes = [.ownerDefault, mode]
+        var form = ProfileForm(DoriProfile(id: "work", name: "Work", workingDirectory: "~/work", slack: initial))
+        var modesState = SlackModesEditorState()
+        modesState.beginEditing(mode, in: form)
+
+        var latest = initial
+        switch testCase {
+        case .cliDisableThenLocalRename: latest.modes[1].enabled = false
+        case .cliRuleThenLocalToggle, .cliRuleThenLocalRule: latest.modes[1].does = "Confirmed rule"
+        case .cliRemovalThenLocalRename: latest.modes.removeAll { $0.id == mode.id }
+        }
+        form.reconcileModes(with: latest)
+        switch testCase {
+        case .cliDisableThenLocalRename, .cliRemovalThenLocalRename: modesState.activeDraft?.mode.name = "Renamed"
+        case .cliRuleThenLocalToggle: modesState.activeDraft?.mode.enabled = false
+        case .cliRuleThenLocalRule: modesState.activeDraft?.mode.does = "Stale local rule"
+        }
+        let committed = modesState.commitActiveDraft(into: &form)
+        form.reconcileModes(with: latest)
+
+        let result = form.slack?.modes.first { $0.id == mode.id }
+        switch testCase {
+        case .cliDisableThenLocalRename:
+            #expect(committed)
+            #expect(result.map { $0.name == "Renamed" && !$0.enabled } == true)
+        case .cliRuleThenLocalToggle:
+            #expect(committed)
+            #expect(result.map { $0.does == "Confirmed rule" && !$0.enabled } == true)
+        case .cliRuleThenLocalRule:
+            #expect(committed)
+            #expect(result.map { $0.does == "Confirmed rule" && $0.enabled } == true)
+        case .cliRemovalThenLocalRename:
+            #expect(!committed)
+            #expect(result == nil)
+            #expect(modesState.bannerMessage == SlackModesEditorState.removedModeBannerMessage)
+        }
+    }
+}
+
+/// A work profile in a temporary dock root, driven by the real CLI and the Settings form state.
+@MainActor
+private final class ModesCLIFixture {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("dori-dock-modes-intent-\(UUID().uuidString)", isDirectory: true)
+    let paths: DockPaths
+    let store: SettingsStore
+    let profile: DoriProfile
+    let cli: DockCLI
+
+    init() throws {
+        paths = DockPaths(root: root)
+        store = SettingsStore(paths: paths, locations: ProfileLocations(homeDirectory: root.path))
+        profile = DoriProfile(
+            id: "work",
+            name: "Work",
+            workingDirectory: root.path,
+            configPath: root.appendingPathComponent("work-config.json").path,
+            stateDirOverride: root.appendingPathComponent("work-state").path,
+            slack: SlackSettings(appName: "Godori", ownerName: "Geonhee")
+        )
+        cli = DockCLI(paths: paths)
+        try store.save(DockSettings(profiles: [profile]))
+        try SlackCredentialStore(paths: paths, profileId: "work").save(kind: .bot, token: "xoxb-fake-token")
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+
+    func newThread() throws -> String {
+        try ThreadService(profile: profile, paths: paths, now: { .distantPast })
+            .send(text: "Start thread", source: .text, threadId: nil)
+    }
+
+    func run(_ words: [String], thread: String) async -> CLIResult {
+        await cli.execute(["slack", "mode", "--dori", "work"] + words + ["--thread", thread])
+    }
+
+    func jsonID(_ result: CLIResult) -> String? {
+        (try? JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])?["id"] as? String
+    }
+
+    func importTemplate(thread: String) async throws -> String {
+        let file = root.appendingPathComponent("import-\(UUID().uuidString).json")
+        try #require(SlackMode.templates.first { $0.id == "notify-only" }).exported().write(to: file)
+        let result = await run(["import", "--file", file.path], thread: thread)
+        #expect(result.exitCode == 0)
+        return try #require(jsonID(result))
+    }
+
+    func work() throws -> DoriProfile { try #require(store.load().profiles.first { $0.id == "work" }) }
+
+    private func pending() throws -> [[String: Any]] {
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: paths.settingsFile)) as? [String: Any]
+        let profiles = raw?["profiles"] as? [[String: Any]]
+        let slack = profiles?.first { ($0["id"] as? String) == "work" }?["slack"] as? [String: Any]
+        return slack?["pendingModes"] as? [[String: Any]] ?? []
+    }
+
+    func pendingIDs() throws -> [String] { try pending().compactMap { $0["id"] as? String } }
+
+    func activationIDs(for modeID: String) throws -> [String] {
+        try pending().filter {
+            ($0["activation"] as? Bool) == true && (($0["mode"] as? [String: Any])?["id"] as? String) == modeID
+        }.compactMap { $0["id"] as? String }
+    }
+
+    func openSession() throws -> Session { try Session(fixture: self) }
+
+    @MainActor
+    final class Session {
+        let fixture: ModesCLIFixture
+        var form: ProfileForm
+        var modesState = SlackModesEditorState()
+        var mentionState: SlackOwnerMentionEditorState
+        var baselineMention: SlackOwnerMention
+
+        init(fixture: ModesCLIFixture) throws {
+            self.fixture = fixture
+            let opened = try fixture.work()
+            form = ProfileForm(opened)
+            baselineMention = try #require(opened.slack?.ownerMention)
+            mentionState = SlackOwnerMentionEditorState(ownerMention: baselineMention)
+        }
+
+        /// Toggles through the row switch, or through Edit, the Enabled switch and Done.
+        func setEnabled(_ enabled: Bool, id: String, viaEditor: Bool) {
+            guard viaEditor else { return modesState.setModeEnabled(enabled, id: id, in: &form) }
+            guard let mode = form.slack?.modes.first(where: { $0.id == id }) else { return }
+            modesState.beginEditing(mode, in: form)
+            modesState.activeDraft?.mode.enabled = enabled
+            let committed = modesState.commitActiveDraft(into: &form)
+            #expect(committed)
+        }
+
+        func refresh() throws {
+            _ = mentionState.reconcileExternalOwnerMention(saved: try fixture.work(), into: &form)
+            baselineMention = mentionState.baselineOwnerMention
+        }
+
+        func save() throws {
+            try SlackProfileEditorState.saveProfile(
+                form: &form, baselineOwnerMention: &baselineMention, editing: true, store: fixture.store
+            )
+        }
+    }
 }

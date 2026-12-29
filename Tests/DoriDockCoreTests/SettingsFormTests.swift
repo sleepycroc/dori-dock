@@ -189,10 +189,10 @@ struct SettingsFormTests {
         // Built-in mode and mode-untouched were untouched in form, so CLI updates came through.
         #expect(form.slack?.ownerMode.does == "CLI built-in rule")
         #expect(reconciled.first(where: { $0.id == "mode-untouched" })?.does == "Updated by CLI.")
-        // Locally edited mode merges per field: local name/does/replyMode win.
+        // Locally edited mode merges per field: local name/replyMode win; the CLI also changed `does`, so disk wins.
         let editedAfter = try #require(reconciled.first(where: { $0.id == "mode-edited" }))
         #expect(editedAfter.name == "Edited locally")
-        #expect(editedAfter.does == "Updated locally.")
+        #expect(editedAfter.does == "CLI competing edit.")
         #expect(editedAfter.replyMode == .notifyOnly)
         // Locally toggled mode keeps local toggle.
         #expect(reconciled.first(where: { $0.id == "mode-toggled" })?.enabled == false)

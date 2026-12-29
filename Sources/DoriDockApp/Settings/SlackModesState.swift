@@ -51,8 +51,8 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
     let isNew: Bool
     /// The mode as it was when the editor opened; Done applies only fields changed against it.
     let editorBaseline: SlackMode
-    /// The pending activation record the form showed when the editor opened.
-    let seenActivationID: String?
+    /// The saved `enabled` state when the editor opened; if a refresh changes it, Done keeps the refreshed value.
+    let savedEnabledState: ProfileForm.SavedEnabledState?
     private let initialChannelsText: String
     private let initialChannelOverridesText: String
     var mode: SlackMode
@@ -62,12 +62,12 @@ struct SlackModeEditorDraft: Identifiable, Equatable, Sendable {
 
     var id: String { mode.id }
 
-    init(mode: SlackMode, isNew: Bool, seenActivationID: String? = nil) {
+    init(mode: SlackMode, isNew: Bool, savedEnabledState: ProfileForm.SavedEnabledState? = nil) {
         let formattedChannels = mode.channels.joined(separator: ", ")
         let formattedOverrides = Self.formatChannelOverrides(mode.channelReplyModes)
         self.isNew = isNew
         self.editorBaseline = mode
-        self.seenActivationID = seenActivationID
+        self.savedEnabledState = savedEnabledState
         self.initialChannelsText = formattedChannels
         self.initialChannelOverridesText = formattedOverrides
         self.mode = mode
@@ -237,18 +237,11 @@ struct SlackModesEditorState: Equatable, Sendable {
     }
 
     /// Toggles a mode on or off in Settings as a single-field mutation onto the current mode.
-    /// Turning on a disabled imported mode in Settings is the owner's confirmation, clearing `imported`
-    /// and recording the exact seen activation record ID.
+    /// Turning on a disabled imported mode in Settings is the owner's confirmation; Save consumes its activation.
     mutating func setModeEnabled(_ enabled: Bool, id: String, in form: inout ProfileForm) {
         guard let index = form.slack?.modes.firstIndex(where: { $0.id == id }) else { return }
-        let wasDisabledImport = form.slack?.modes[index].imported == true && form.slack?.modes[index].enabled == false
         form.slack?.modes[index].enabled = enabled
-        if enabled && wasDisabledImport {
-            form.slack?.modes[index].imported = false
-            form.recordLocalImportActivation(modeID: id, seenRecordID: form.pendingActivationID(forMode: id))
-        } else if !enabled && form.withdrawLocalImportActivation(modeID: id) {
-            form.slack?.modes[index].imported = true
-        }
+        form.settleImportedFlag(forMode: id)
         clearBanner()
     }
 
@@ -256,7 +249,7 @@ struct SlackModesEditorState: Equatable, Sendable {
         activeDraft = SlackModeEditorDraft(
             mode: mode,
             isNew: false,
-            seenActivationID: form.pendingActivationID(forMode: mode.id)
+            savedEnabledState: form.savedEnabledState(forMode: mode.id)
         )
         clearBanner()
     }
@@ -323,25 +316,19 @@ struct SlackModesEditorState: Equatable, Sendable {
                 return false
             }
 
-            let toggledEnabled = validated.enabled != draft.editorBaseline.enabled
-            let toggledEnabledOn = toggledEnabled && validated.enabled
-            let wasDisabledImport = current.imported && !current.enabled
+            // A field a refresh changed while the editor was open keeps the refreshed value.
             var updated = ProfileForm.applyEditableFieldDiffs(
                 from: validated,
                 against: draft.editorBaseline,
-                onto: current
+                onto: current,
+                targetWins: true
             )
-            if toggledEnabledOn && wasDisabledImport {
-                updated.imported = false
+            if form.savedEnabledState(forMode: current.id) != draft.savedEnabledState {
+                updated.enabled = current.enabled
             }
             try updated.validate()
-            if toggledEnabled && !validated.enabled && form.withdrawLocalImportActivation(modeID: updated.id) {
-                updated.imported = true
-            }
             form.slack?.modes[index] = updated
-            if toggledEnabledOn && wasDisabledImport {
-                form.recordLocalImportActivation(modeID: updated.id, seenRecordID: draft.seenActivationID)
-            }
+            form.settleImportedFlag(forMode: updated.id)
             activeDraft = nil
             clearBanner()
             return true
