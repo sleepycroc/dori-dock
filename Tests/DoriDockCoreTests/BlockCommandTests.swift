@@ -21,6 +21,38 @@ extension SlackServiceTests {
         XCTAssertEqual(result.exitCode, 0, result.stderr)
     }
 
+    func testCommandDraftDetectsSwappedRoutesButPlacementIsIndependent() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        profile.configPath = paths.root.appendingPathComponent("config.json").path
+        profile.slack?.capabilities.ownerCommands.appMention = false
+        let app = try await service()
+        let id = try app.threads.send(text: "Commands", source: .text)
+        let rule = DefaultRule.command.rawValue
+        let toggle = try draft(["rule", "disable", "--rule", rule], in: id)
+        try settings.update(id: "a") { saved in
+            var next = saved
+            next.slack?.capabilities.ownerCommands.directMessage = false
+            next.slack?.capabilities.ownerCommands.appMention = true
+            return next
+        }
+        try app.threads.send(text: "ok", source: .text, threadId: id)
+        let before = try settings.load().profiles
+        XCTAssertEqual(block(["rule", "confirm", "--draft", toggle], id).exitCode, 64)
+        XCTAssertEqual(try settings.load().profiles, before)
+
+        let placement = try draft(["rule", "edit", "--rule", rule, "--placement", "newConversation"], in: id)
+        try settings.update(id: "a") { saved in
+            var next = saved
+            next.slack?.capabilities.ownerCommands.appMention = false
+            return next
+        }
+        try app.threads.send(text: "ok", source: .text, threadId: id)
+        XCTAssertEqual(block(["rule", "confirm", "--draft", placement], id).exitCode, 0)
+        let saved = try XCTUnwrap(settings.load().profiles.first)
+        XCTAssertEqual(saved.blocks?.defaults[rule]?.placement, .newConversation)
+        XCTAssertEqual(saved.slack?.capabilities.ownerCommands.appMention, false)
+    }
+
     func testBlockApprovalIsScopedFreshAndSingleUse() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         profile.configPath = paths.root.appendingPathComponent("config.json").path

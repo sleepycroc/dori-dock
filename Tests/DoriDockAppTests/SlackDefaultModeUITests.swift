@@ -291,6 +291,40 @@ struct SlackDefaultModeUITests {
         #expect(form.slack?.sharing.conversationText == true)
     }
 
+    @Test func profileSaveKeepsInterleavedCLIBlocks() throws {
+        let (root, paths, store) = makeScratchStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let initial = makeSavedWorkProfile(root: root)
+        try store.add(initial)
+        var form = ProfileForm(initial)
+        var baseline = try #require(initial.slack?.ownerMention)
+        form.name = "Renamed"
+
+        let cli = DockCLI(paths: paths)
+        let thread = cli.run(["send", "--dori", "work", "--text", "Rules"])
+        try #require(thread.exitCode == 0)
+        func run(_ args: [String]) throws {
+            let result = cli.run(args + ["--dori", "work", "--thread", thread.stdout])
+            try #require(result.exitCode == 0, "\(result.stderr)")
+        }
+        try run(["rule", "draft", "add", "--when", "slack.appMention", "--action", "notifyOnly"])
+        let draft = try #require(store.load().profiles.first?.blocks?.pending.first)
+        try run(["send", "--text", "ok"])
+        try run(["rule", "confirm", "--draft", draft.id])
+        try run(["view", "draft", "add", "--name", "Pending"])
+        let latest = try store.update(id: initial.id) { saved in
+            var updated = saved
+            updated.blocks?.statuses = [.init(name: "Review")]
+            updated.blocks?.views = []
+            return updated
+        }
+        try #require(latest.blocks?.rules.count == 1 && latest.blocks?.pending.count == 1)
+        try SlackProfileEditorState.saveProfile(form: &form, baselineOwnerMention: &baseline, editing: true, store: store)
+        let saved = try #require(store.load().profiles.first)
+        #expect(saved.name == "Renamed")
+        #expect(saved.blocks == latest.blocks)
+    }
+
     @Test func profileSaveAfterDiskSideCapabilityAndBehaviorChangesPreservesDiskValues() throws {
         let (root, _, store) = makeScratchStore()
         defer { try? FileManager.default.removeItem(at: root) }

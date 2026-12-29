@@ -77,15 +77,16 @@ extension ThreadStore {
         }.contains(true)
     }
 
-    func latestSlackRequest(threadId: String) throws -> SlackRequestContext {
+    func latestSlackRequest(threadId: String, includeOwnerCommands: Bool = false) throws -> SlackRequestContext {
         let result = try readRows("""
             SELECT m.id, m.slack_via, m.slack_mention, EXISTS(
                 SELECT 1 FROM messages o WHERE o.thread_id = m.thread_id AND o.role = 'owner'
                     AND o.created_at > m.created_at
             ), coalesce(m.slack_user_id,s.requester_id), m.block_rules
-            FROM messages m JOIN slack_threads s ON s.thread_id=m.thread_id WHERE m.thread_id = ? AND m.role = 'requester'
+            FROM messages m JOIN slack_threads s ON s.thread_id=m.thread_id WHERE m.thread_id = ?
+              AND (m.role = 'requester' OR (m.role = 'owner' AND m.slack_via = ?))
             ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
-            """, [.text(threadId)]) { row in
+            """, [.text(threadId), .text(includeOwnerCommands ? SlackVia.ownerCommand.rawValue : nil)]) { row in
             guard let id = row.text(0), let requester = row.text(4) else { throw ThreadStoreError.invalidRow }
             return SlackRequestContext(id: id, requester: requester, via: row.text(1).flatMap(SlackVia.init(rawValue:)) ?? .app,
                                        mention: row.text(2).flatMap(SlackMention.init(rawValue:)),

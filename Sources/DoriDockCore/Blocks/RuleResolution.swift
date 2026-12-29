@@ -52,9 +52,14 @@ struct RuleResolution: Codable, Equatable {
         return action == .workNow ? current.rawValue : action.rawValue
     }
 
-    func checkReply(todo: Bool, ownerResponded: Bool) throws {
-        guard let ceiling, !ownerResponded else { return }
-        switch ceiling {
+    // Defaults alone leave Slack's existing reply and publication exceptions intact.
+    var outboundAction: DockRuleAction? {
+        ceiling != nil || conflict != nil ? action : nil
+    }
+
+    func checkReply(todo: Bool) throws {
+        guard let outboundAction else { return }
+        switch outboundAction {
         case .reply, .workNow: return
         case .todo where todo: return
         default: throw UsageError(message: "Rules require \(action.rawValue). Wait for the owner.")
