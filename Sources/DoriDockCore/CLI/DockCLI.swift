@@ -36,7 +36,7 @@ public struct DockCLI: Sendable {
         if arguments.first == "github" {
             do {
                 let command = try GitHubCommand(arguments.dropFirst())
-                return try await command.run(paths: paths, transport: githubTransport, stdin: stdin)
+                return try await command.run(paths: paths, transport: githubTransport, omo: omo, stdin: stdin)
             } catch let error as UsageError {
                 return .failure(error.message, code: 64)
             } catch let error as GitHubError {

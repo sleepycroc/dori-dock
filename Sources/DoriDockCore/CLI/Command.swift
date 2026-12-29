@@ -33,6 +33,8 @@ enum Command {
       github connect --dori ID --login LOGIN (token from stdin only)
       github disconnect --dori ID
       github status --dori ID
+      github poll --dori ID --once
+      github listen --dori ID
 
     Rules and views:
       rule|view|status list --dori ID [--json]

@@ -2,7 +2,7 @@ import Foundation
 
 struct GitHubCommand {
     private enum Action {
-        case connect(String), disconnect, status
+        case connect(String), disconnect, status, poll, listen
     }
 
     private let id: String
@@ -13,7 +13,9 @@ struct GitHubCommand {
         var iterator = arguments.makeIterator()
         guard let name = iterator.next() else { throw usage }
         var options: [String: String] = [:]
+        var once = false
         while let key = iterator.next() {
+            if key == "--once", name == "poll", !once { once = true; continue }
             guard ["--dori", "--login"].contains(key), options[key] == nil,
                   let value = iterator.next(), !value.hasPrefix("--"),
                   !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw usage }
@@ -25,11 +27,13 @@ struct GitHubCommand {
         case ("connect", let login?): action = .connect(login)
         case ("disconnect", nil): action = .disconnect
         case ("status", nil): action = .status
+        case ("poll", nil) where once: action = .poll
+        case ("listen", nil): action = .listen
         default: throw usage
         }
     }
 
-    func run(paths: DockPaths, transport: (any GitHubTransport)?,
+    func run(paths: DockPaths, transport: (any GitHubTransport)?, omo: OmoClient,
              stdin: @Sendable () -> String?) async throws -> CLIResult {
         let settings = SettingsStore(paths: paths, locations: .init())
         let config = try settings.load()
@@ -57,6 +61,14 @@ struct GitHubCommand {
         }
 
         switch action {
+        case .poll, .listen:
+            guard profile.github != nil, try credentials.load() != nil else {
+                throw UsageError(message: "Connect GitHub for this profile first.")
+            }
+            let source = GitHubSource(profileId: id, paths: paths, transport: transport, omo: omo)
+            if case .poll = action { try await source.pollOnce() }
+            else { await source.listen() }
+            return .success()
         case .connect(let expected):
             guard let token = stdin() else { throw UsageError(message: "Expected a token on stdin.") }
             try credentials.validate(token)

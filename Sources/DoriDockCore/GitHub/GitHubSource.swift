@@ -26,6 +26,28 @@ public struct GitHubSource: Sendable {
 
     typealias Handler = @Sendable (GitHubChange, ThreadService, SQLite) throws -> String?
 
+    public func listen(now: @Sendable () -> Date = { Date() },
+                       sleep: @Sendable (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) async {
+        var retry = 1
+        while !Task.isCancelled {
+            let delay: Int
+            let started = now()
+            do {
+                try await pollOnce(now: started)
+                retry = 1
+                delay = 60
+            } catch is CancellationError {
+                return
+            } catch GitHubError.rateLimited(let reset) {
+                delay = Int(min(3600, max(60, Double(reset ?? 0) - started.timeIntervalSince1970)))
+            } catch {
+                delay = retry
+                retry = min(retry * 2, 60)
+            }
+            do { try await sleep(delay) } catch { return }
+        }
+    }
+
     func pollOnce(now: Date, handle: Handler) async throws {
         let current = try profile()
         let rules = current.rules.filter { $0.enabled && $0.when.rawValue.hasPrefix("github.") }
