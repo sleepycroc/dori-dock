@@ -93,16 +93,16 @@ enum MessageText {
         return font
     }
 
+    @MainActor
     private final class Entry {
         let message: DockMessage
         let text: NSAttributedString
-        /// The same text for SwiftUI, which lays the bubble out with it.
-        let layoutText: AttributedString
+        /// The same text laid out apart from any view, which sizes the bubble.
+        lazy var measured = LaidOutText(text)
 
         init(_ message: DockMessage, _ text: NSAttributedString) {
             self.message = message
             self.text = text
-            layoutText = (try? AttributedString(text, including: \.appKit)) ?? AttributedString(text.string)
         }
     }
 
@@ -118,8 +118,8 @@ enum MessageText {
     }
 
     @MainActor
-    static func layoutText(for message: DockMessage) -> AttributedString {
-        entry(for: message).layoutText
+    static func measured(_ message: DockMessage) -> LaidOutText {
+        entry(for: message).measured
     }
 
     @MainActor

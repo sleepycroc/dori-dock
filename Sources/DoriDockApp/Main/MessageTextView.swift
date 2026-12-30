@@ -9,13 +9,25 @@ struct MessageTextView: View {
     var inset = NSSize.zero
 
     var body: some View {
-        // Hidden Text with the same content sizes the bubble. A lazy stack keeps rows that Text sizes laid out
-        // longer than rows that a platform view sizes, and the history's landing depends on the rows it keeps.
-        Text(MessageText.layoutText(for: message))
-            .padding(.horizontal, inset.width)
-            .padding(.vertical, inset.height)
-            .hidden()
+        // A layout sizes the bubble from the text and the view draws over it. A lazy stack keeps rows that a
+        // platform view sizes laid out for less long, and the history's landing depends on the rows it keeps.
+        Bubble(message: message, inset: inset) { Color.clear }
             .overlay { Canvas(message: message, inset: inset) }
+    }
+
+    private struct Bubble: Layout {
+        let message: DockMessage
+        let inset: NSSize
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            MainActor.assumeIsolated {
+                MessageText.measured(message).size(proposal: proposal, inset: inset)
+            }
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+        }
     }
 
     private struct Canvas: NSViewRepresentable {
@@ -38,6 +50,78 @@ struct MessageTextView: View {
     }
 }
 
+/// A message's text laid out with TextKit for one width at a time.
+@MainActor
+final class LaidOutText {
+    let textStorage = NSTextStorage()
+    let layoutManager = NSLayoutManager()
+    let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+    /// Layout passes run for a new container width, which bounds the layout work in tests.
+    private(set) var layoutPasses = 0
+    private var laidOut: (width: CGFloat, used: NSSize)?
+    private var sizes: [CGFloat: CGSize] = [:]
+
+    init(_ text: NSAttributedString = NSAttributedString()) {
+        layoutManager.backgroundLayoutEnabled = false
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+        textStorage.setAttributedString(text)
+    }
+
+    func set(_ text: NSAttributedString) {
+        textStorage.setAttributedString(text)
+        laidOut = nil
+        sizes = [:]
+    }
+
+    /// Lays the text out for `width`. Text keeps its line breaks at any width between its widest line and the width
+    /// it was laid out for, so the layout is reused there.
+    @discardableResult
+    func layOut(width: CGFloat) -> NSSize {
+        if let laidOut, width <= laidOut.width, width >= laidOut.used.width { return laidOut.used }
+        textContainer.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        layoutManager.ensureLayout(for: textContainer)
+        // The used rect of the container spans its width; the widest line is what the text needs.
+        var widest: CGFloat = 0
+        layoutManager.enumerateLineFragments(forGlyphRange: layoutManager.glyphRange(for: textContainer)) {
+            _, used, _, _, _ in widest = max(widest, used.maxX)
+        }
+        let used = NSSize(width: widest, height: layoutManager.usedRect(for: textContainer).height)
+        laidOut = (width, used)
+        layoutPasses += 1
+        return used
+    }
+
+    /// The size of the text plus `inset` for a proposal, no wider than the text needs. Offered less height, it
+    /// gives up whole lines as SwiftUI's Text does, so stacks find the bubble just as flexible.
+    func size(proposal: ProposedViewSize, inset: NSSize) -> CGSize {
+        let width = min((proposal.width ?? .infinity) - 2 * inset.width, .greatestFiniteMagnitude)
+        // A zero proposal only asks how narrow the view can get; laying out one glyph per line would cost the most.
+        guard width >= 1 else {
+            return CGSize(width: max(proposal.width ?? 0, 0), height: ceil(lineHeight) + 2 * inset.height)
+        }
+        var size = sizes[width] ?? {
+            let used = layOut(width: width)
+            let size = CGSize(width: min(proposal.width ?? .infinity, ceil(used.width) + 2 * inset.width),
+                              height: ceil(max(used.height, lineHeight)) + 2 * inset.height)
+            if sizes.count >= 8 { sizes = [:] }
+            sizes[width] = size
+            return size
+        }()
+        if let height = proposal.height, height < size.height {
+            let lines = max(((height - 2 * inset.height) / lineHeight).rounded(.down), 1)
+            size.height = ceil(lines * lineHeight) + 2 * inset.height
+        }
+        return size
+    }
+
+    private var lineHeight: CGFloat {
+        let font = textStorage.length > 0 ? textStorage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
+        return layoutManager.defaultLineHeight(for: font ?? .systemFont(ofSize: NSFont.systemFontSize))
+    }
+}
+
 /// Draws a message with TextKit and leaves its selection to the history's `HistorySelection`, which selects across
 /// messages. A text view would keep a selection of its own that competes with it.
 final class MessageTextNSView: NSView {
@@ -56,18 +140,16 @@ final class MessageTextNSView: NSView {
         case link(URL)
     }
 
-    let textStorage = NSTextStorage()
-    let layoutManager = NSLayoutManager()
-    let textContainer = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+    let text = LaidOutText()
+    var textStorage: NSTextStorage { text.textStorage }
+    var layoutManager: NSLayoutManager { text.layoutManager }
+    var textContainer: NSTextContainer { text.textContainer }
     private(set) var textContainerInset = NSSize.zero
     private(set) var selectedRange = NSRange(location: 0, length: 0)
     private(set) var messageId = ""
     private(set) weak var selection: HistorySelection?
-    /// Layout passes run for a new container width, which bounds the layout work in tests.
-    private(set) var layoutPasses = 0
     private let mirror = Mirror(labelWithString: "")
     private var shown: NSAttributedString?
-    private var laidOut: (width: CGFloat, used: NSSize)?
     private var onAccent = false
     private let preview = TokenPreview<MessageFileToken>()
     private var tokenTracking: NSTrackingArea?
@@ -75,10 +157,6 @@ final class MessageTextNSView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        layoutManager.backgroundLayoutEnabled = false
-        textContainer.lineFragmentPadding = 0
-        layoutManager.addTextContainer(textContainer)
-        textStorage.addLayoutManager(layoutManager)
         preview.delay = .milliseconds(300)
         mirror.setAccessibilityElement(false)
         addSubview(mirror)
@@ -109,10 +187,10 @@ final class MessageTextNSView: NSView {
         var changed = false
         if text !== shown {
             if shown?.isEqual(to: text) != true {
-                textStorage.setAttributedString(text)
+                self.text.set(text)
                 mirror.stringValue = text.string
                 setAccessibilityValue(text.string)
-                laidOut = nil
+                fitFrame()
                 var tokens = false
                 text.enumerateAttribute(.messageFile, in: NSRange(location: 0, length: text.length)) { value, _, stop in
                     if value != nil {
@@ -147,24 +225,6 @@ final class MessageTextNSView: NSView {
         }
     }
 
-    /// Lays the text out for `width`. Text keeps its line breaks at any width between its widest line and the width
-    /// it was laid out for, so the layout is reused there.
-    @discardableResult
-    func layOut(width: CGFloat) -> NSSize {
-        if let laidOut, width <= laidOut.width, width >= laidOut.used.width { return laidOut.used }
-        textContainer.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-        layoutManager.ensureLayout(for: textContainer)
-        // The used rect of the container spans its width; the widest line is what the text needs.
-        var widest: CGFloat = 0
-        layoutManager.enumerateLineFragments(forGlyphRange: layoutManager.glyphRange(for: textContainer)) {
-            _, used, _, _, _ in widest = max(widest, used.maxX)
-        }
-        let used = NSSize(width: widest, height: layoutManager.usedRect(for: textContainer).height)
-        laidOut = (width, used)
-        layoutPasses += 1
-        return used
-    }
-
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         fitFrame()
@@ -172,8 +232,7 @@ final class MessageTextNSView: NSView {
 
     private func fitFrame() {
         let inset = textContainerInset
-        // Text sized the frame and may measure a line a hair narrower; the slack keeps TextKit from wrapping it.
-        if bounds.width - 2 * inset.width >= 1 { layOut(width: bounds.width - 2 * inset.width + 1) }
+        if bounds.width - 2 * inset.width >= 1 { text.layOut(width: bounds.width - 2 * inset.width) }
         guard bounds.width >= 2 * inset.width, bounds.height >= 2 * inset.height else { return }
         mirror.frame = bounds.insetBy(dx: inset.width, dy: inset.height)
     }

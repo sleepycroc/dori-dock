@@ -68,11 +68,11 @@ struct MessageTextStructureTests {
             + (file.string as NSString).substring(to: 5))
 
         // One layout for the unconstrained width and one for the bubble width, and none again for the same text.
-        let passes = views.map(\.layoutPasses)
+        let passes = views.map(\.text.layoutPasses)
         #expect(passes.allSatisfy { (1...3).contains($0) }, "Layout passes: \(passes)")
         host.rootView = render()
         for _ in 0..<4 { host.layoutSubtreeIfNeeded() }
-        #expect(views.map(\.layoutPasses) == passes)
+        #expect(views.map(\.text.layoutPasses) == passes)
         #expect(textViews(in: host).map(ObjectIdentifier.init) == views.map(ObjectIdentifier.init))
     }
 }
