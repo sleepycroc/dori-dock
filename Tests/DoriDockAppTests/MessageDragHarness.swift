@@ -4,6 +4,29 @@ import DoriDockCore
 import SwiftUI
 import Testing
 
+/// AppKit's event thread stops the main run loop whenever the window server sends an event. Under Swift's async
+/// main the stopped run may be the outermost one, which keeps the process alive: it then exits with status 0 in the
+/// middle of a test run. A run entered from the outermost one and never left takes those stops instead; the main
+/// actor's jobs, and the test runner's exit when it is done, go on inside it.
+@MainActor
+private func keepMainRunLoopRunning() {
+    // Runs entered from now on. The outermost run was entered before, so it counts as none.
+    var depth = 0
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.entry, .exit]).rawValue, true, 0) { _, activity in
+        depth += activity == .entry ? 1 : -1
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    func enter() {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {
+            // A run inside a test took the block; that test must not block here, so wait for the outermost run.
+            guard depth == 0 else { return enter() }
+            RunLoop.main.add(Port(), forMode: .default)
+            while true { _ = CFRunLoopRunInMode(.defaultMode, .greatestFiniteMagnitude, false) }
+        }
+    }
+    enter()
+}
+
 /// Hosts a conversation in an offscreen window and drives it with mouse events posted to the AppKit queue.
 @MainActor
 final class DragHistory {
@@ -19,6 +42,7 @@ final class DragHistory {
     // Keep AppKit alive between cases when the last test window orders out.
     static let sentinel: NSWindow = {
         _ = NSApplication.shared
+        keepMainRunLoopRunning()
         let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 1, height: 1),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.ignoresMouseEvents = true
