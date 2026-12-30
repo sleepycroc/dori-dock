@@ -19,6 +19,7 @@ class ThreadScreen extends StatefulWidget {
     required this.apiClient,
     required this.profile,
     this.profileName,
+    this.onProfileNameResolved,
     this.threadId,
     this.initialTitle,
     this.attachmentOpener = const PlatformAttachmentOpener(),
@@ -32,6 +33,7 @@ class ThreadScreen extends StatefulWidget {
   final BridgeApiClient apiClient;
   final String profile;
   final String? profileName;
+  final void Function(String name)? onProfileNameResolved;
   final String? threadId;
   final String? initialTitle;
   final AttachmentOpener attachmentOpener;
@@ -71,6 +73,11 @@ class ThreadScreenState extends State<ThreadScreen> {
   String? _errorMessage;
   int _revision = 0;
 
+  /// The profile's name when none was passed in, once the Mac lists it.
+  String? _lookedUpProfileName;
+
+  String? get _profileName => widget.profileName ?? _lookedUpProfileName;
+
   /// The thread this screen shows, including one created after it opened.
   String? get activeThreadId => _activeThreadId;
 
@@ -81,6 +88,44 @@ class ThreadScreenState extends State<ThreadScreen> {
     _eventsSub = widget.apiClient.events.listen(_handleEvent);
     if (_activeThreadId != null) {
       unawaited(_loadThread(markSeen: true));
+    }
+    if (widget.profileName == null) {
+      unawaited(_lookUpProfileName());
+    }
+  }
+
+  /// Until the name arrives, or when the Mac cannot be asked or does not know
+  /// the profile, the thread shows the default name.
+  Future<void> _lookUpProfileName() async {
+    final profileId = widget.profile;
+    final Map<String, dynamic> res;
+    try {
+      res = await widget.apiClient.callChat(
+        'profiles.list',
+        const <String, dynamic>{},
+      );
+    } on BridgeApiException {
+      return;
+    } on BridgeNetworkException {
+      return;
+    }
+    if (!mounted || widget.profile != profileId || widget.profileName != null) {
+      return;
+    }
+    final rawProfiles = res['profiles'] as List<dynamic>? ?? const <dynamic>[];
+    for (final item in rawProfiles) {
+      final profile = ChatProfile.fromJson(
+        Map<String, dynamic>.from(item as Map),
+      );
+      if (profile.id == profileId) {
+        final onResolved = widget.onProfileNameResolved;
+        if (onResolved != null) {
+          onResolved(profile.name);
+        } else {
+          setState(() => _lookedUpProfileName = profile.name);
+        }
+        return;
+      }
     }
   }
 
@@ -334,7 +379,7 @@ class ThreadScreenState extends State<ThreadScreen> {
         widget.initialTitle ??
         (_activeThreadId == null ? 'New conversation' : 'Conversation');
     final composerBuilder = widget.composerBuilder;
-    final profileName = widget.profileName?.trim();
+    final profileName = _profileName?.trim();
     final status = _thread?.status;
     final hasSubtitle =
         (profileName != null && profileName.isNotEmpty) || status != null;
@@ -445,7 +490,7 @@ class ThreadScreenState extends State<ThreadScreen> {
 
   Widget _buildMessagesArea(DockColors colors, DockTypography type) {
     if (_activeThreadId == null) {
-      final doriLabel = widget.profileName ?? 'Dori';
+      final doriLabel = _profileName ?? 'Dori';
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -562,7 +607,7 @@ class ThreadScreenState extends State<ThreadScreen> {
       apiClient: widget.apiClient,
       onOpenBlob: _handleOpenBlob,
       onOpenUrl: _handleOpenUrl,
-      doriName: widget.profileName ?? 'Dori',
+      doriName: _profileName ?? 'Dori',
       onSpeakReply: speakCallback != null ? () => speakCallback(message) : null,
       isSpeaking: widget.speakingMessageId == message.id,
     );
