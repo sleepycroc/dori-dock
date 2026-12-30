@@ -57,17 +57,37 @@ enum MessageText {
     }
 
     private static func markdown(_ text: String, style: Style, webLinksOnly: Bool) -> NSAttributedString {
+        // The parser takes text between tildes for strikethrough and drops them, but "3~4" is a range.
+        // A stand-in character keeps them literal, also in code and links, where an escape would show.
+        var source = text
+        var placeholder: String?
+        if text.unicodeScalars.contains("~") {
+            guard let free = unusedPrivateCharacter(in: text) else {
+                return NSAttributedString(string: text, attributes: [.font: style.font, .foregroundColor: style.color])
+            }
+            source = text.replacingOccurrences(of: "~", with: free, options: .literal)
+            placeholder = free
+        }
+        func restoringTildes(_ string: String) -> String {
+            guard let placeholder else { return string }
+            return string.replacingOccurrences(of: placeholder, with: "~", options: .literal)
+        }
+        let encodedPlaceholder = placeholder?.utf8.map { String(format: "%%%02X", $0) }.joined()
+        func restoringTildes(_ link: URL) -> URL {
+            guard let encodedPlaceholder else { return link }
+            let string = restoringTildes(link.absoluteString).replacingOccurrences(of: encodedPlaceholder, with: "~")
+            return URL(string: string) ?? link
+        }
+
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        let parsed = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
         let result = NSMutableAttributedString()
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             var attributes: [NSAttributedString.Key: Any] = [.font: font(style.font, intent),
                                                              .foregroundColor: style.color]
-            if intent.contains(.strikethrough) {
-                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            }
-            if let link = run.link, !webLinksOnly || ["http", "https"].contains(link.scheme?.lowercased()) {
+            if let link = run.link.map({ restoringTildes($0) }),
+               !webLinksOnly || ["http", "https"].contains(link.scheme?.lowercased()) {
                 attributes[.link] = link
                 attributes[.foregroundColor] = style.linkColor
                 // A link colored like the text needs another mark.
@@ -75,9 +95,15 @@ enum MessageText {
                     attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 }
             }
-            result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+            result.append(NSAttributedString(string: restoringTildes(String(parsed[run.range].characters)),
+                                             attributes: attributes))
         }
         return result
+    }
+
+    private static func unusedPrivateCharacter(in text: String) -> String? {
+        let used = Set(text.unicodeScalars)
+        return (0xE000...0xF8FF).lazy.compactMap(Unicode.Scalar.init).first { !used.contains($0) }.map { String($0) }
     }
 
     private static func font(_ base: NSFont, _ intent: InlinePresentationIntent) -> NSFont {
