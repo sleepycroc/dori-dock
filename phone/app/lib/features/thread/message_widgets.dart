@@ -345,7 +345,7 @@ class MessageRowWidget extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.secondaryBackground,
         borderRadius: BorderRadius.circular(DockMetrics.laneCardRadius),
-        border: Border.all(color: colors.separator, width: 0.5),
+        border: Border.all(color: colors.separator),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
