@@ -160,13 +160,16 @@ final class DragHistory {
         let key = window.isKeyWindow
         let number = window.windowNumber * 10
         let time = ProcessInfo.processInfo.systemUptime
-        func event(_ type: NSEvent.EventType, _ point: CGPoint, _ index: Int) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                                            timestamp: time + Double(index) / 1000,
-                                            windowNumber: window.windowNumber, context: nil,
+        // The posted events carry no window and a screen location. The queue turns a posted event with a window
+        // into window coordinates through the window server's frame for it, which can lag behind AppKit's and is
+        // missing altogether outside a login session; a screen location involves no window server at all.
+        func event(_ type: NSEvent.EventType, _ point: CGPoint, _ index: Int, posted: Bool = true) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: posted ? window.convertPoint(toScreen: point) : point,
+                                            modifierFlags: [], timestamp: time + Double(index) / 1000,
+                                            windowNumber: posted ? 0 : window.windowNumber, context: nil,
                                             eventNumber: number + index, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
         }
-        let down = try event(.leftMouseDown, start, 0)
+        let down = try event(.leftMouseDown, start, 0, posted: false)
         var tail = try (1...4).map { step in
             let fraction = CGFloat(step) / 4
             return try event(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * fraction,
@@ -177,14 +180,6 @@ final class DragHistory {
         // responder leaves there goes through the window afterwards. Keep AppKit tracking in its own run-loop
         // turn, not the Swift Testing runner's outer loop.
         let events = tail
-        // The queue converts a posted event to the window through the window server's frame, which can lag
-        // behind AppKit's for a new window. Asking the server for it waits until it is current, and shows that
-        // the window is off screen there too.
-        let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window.windowNumber))
-            as? [[String: Any]])?.first
-        let bounds = try #require((info?[kCGWindowBounds as String] as? NSDictionary)
-            .flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) })
-        #expect(bounds.minX == window.frame.minX && bounds.size == window.frame.size)
         let dispatch: @MainActor () -> Void = { [window] in
             for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
             window.sendEvent(down)

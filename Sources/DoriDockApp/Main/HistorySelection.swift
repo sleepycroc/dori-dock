@@ -174,11 +174,11 @@ final class HistorySelection {
     /// nearest message in the direction it takes. A click without a drag clears the selection.
     @discardableResult
     func track(from down: NSEvent, start: Position?, in window: NSWindow, scrollView: NSScrollView?) -> Bool {
-        let origin = down.locationInWindow
+        let origin = location(of: down, in: window)
         var anchor = start
         var dragged = false
         while let event = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let point = event.locationInWindow
+            let point = location(of: event, in: window)
             if !dragged, hypot(point.x - origin.x, point.y - origin.y) >= 3 {
                 dragged = true
                 // Window coordinates grow upward, so a drag down the history lowers y.
@@ -197,6 +197,16 @@ final class HistorySelection {
             window.makeFirstResponder(view)
         }
         return dragged
+    }
+
+    /// Where `event` happened, in `window`'s coordinates. An event without a window has its location on the
+    /// screen; one from another window is converted through the screen.
+    private func location(of event: NSEvent, in window: NSWindow) -> NSPoint {
+        switch event.window {
+        case let source? where source === window: event.locationInWindow
+        case let source?: window.convertPoint(fromScreen: source.convertPoint(toScreen: event.locationInWindow))
+        case nil: window.convertPoint(fromScreen: event.locationInWindow)
+        }
     }
 
     private func rows() -> [Row] {
