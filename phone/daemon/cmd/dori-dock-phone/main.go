@@ -44,6 +44,9 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		return importCommand(os.Args[2:])
+	}
 	var home string
 	flag.StringVar(&home, "home", "", "private daemon directory (required)")
 	bin := flag.String("dock-bin", "", "dori-dock CLI path (required)")
