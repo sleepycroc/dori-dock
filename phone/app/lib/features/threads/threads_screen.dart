@@ -49,6 +49,8 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
   List<ChatProfile> _profiles = const <ChatProfile>[];
   String? _selectedProfileId;
   List<ChatThread>? _threads;
+  List<ChatView> _views = const <ChatView>[];
+  String? _selectedViewId;
   String? _errorMessage;
   bool _loading = true;
   String _appliedQuery = '';
@@ -64,6 +66,19 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
     }
     return _profiles.isNotEmpty ? _profiles.first : null;
   }
+
+  /// The chosen view, else the Mac's default `main` view, else the first one.
+  ChatView? get _selectedView {
+    if (_views.isEmpty) return null;
+    for (final id in [_selectedViewId, _defaultViewId]) {
+      for (final view in _views) {
+        if (view.id == id) return view;
+      }
+    }
+    return _views.first;
+  }
+
+  static const String _defaultViewId = 'main';
 
   @override
   void initState() {
@@ -198,10 +213,12 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
         'profile': profileId,
         if (query.isNotEmpty) 'query': query,
       };
+      final views = _fetchViews(profileId);
       final res = await widget.apiClient.callChat(
         'threads.list',
         params,
       );
+      final loadedViews = await views;
       if (!mounted || rev != _threadsRevision || profileId != _selectedProfileId) {
         return;
       }
@@ -214,6 +231,10 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
           .toList();
       setState(() {
         _threads = threads;
+        if (loadedViews != null) _views = loadedViews;
+        _selectedViewId ??= widget.apiClient.settingsStore.loadSelectedView(
+          profileId,
+        );
         _loading = false;
         _errorMessage = null;
       });
@@ -238,12 +259,37 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
     }
   }
 
+  /// The profile's views, or null when they could not be loaded. A bridge that
+  /// has no views keeps the status grouping, and a failed refresh keeps the
+  /// views already shown.
+  Future<List<ChatView>?> _fetchViews(String profileId) async {
+    try {
+      return await widget.apiClient.viewsList(profile: profileId);
+    } on Object catch (error) {
+      debugPrint('Could not load views for $profileId: $error');
+      return null;
+    }
+  }
+
+  void _selectView(String viewId) {
+    final profileId = _selectedProfileId;
+    if (profileId == null || viewId == _selectedView?.id) return;
+    setState(() {
+      _selectedViewId = viewId;
+    });
+    unawaited(
+      widget.apiClient.settingsStore.saveSelectedView(profileId, viewId),
+    );
+  }
+
   Future<void> _selectProfile(String profileId) async {
     if (profileId == _selectedProfileId) return;
     await widget.apiClient.settingsStore.saveSelectedProfile(profileId);
     if (!mounted) return;
     setState(() {
       _selectedProfileId = profileId;
+      _views = const <ChatView>[];
+      _selectedViewId = null;
       _threads = null;
       _loading = true;
       _errorMessage = null;
@@ -304,6 +350,40 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
     }
   }
 
+  /// The list's sections as (header key, title, threads). A selected view
+  /// shows its non-empty groups in order, titled by the view when a group has
+  /// no title, and a search shows its results in one section, like the Mac.
+  /// Without views the threads group by status.
+  List<(String, String, List<ChatThread>)> _sectionsFor(
+    List<ChatThread> list,
+  ) {
+    final view = _selectedView;
+    if (view == null) {
+      List<ChatThread> withStatus(ChatThreadStatus status) =>
+          list.where((t) => t.status == status).toList();
+      return [
+        for (final status in ChatThreadStatus.values)
+          if (withStatus(status) case final threads when threads.isNotEmpty)
+            ('threads_section_${status.wireValue}', status.label, threads),
+      ];
+    }
+    if (_appliedQuery.trim().isNotEmpty) {
+      return [('threads_section_search', 'Search results', list)];
+    }
+    final byId = {for (final thread in list) thread.id: thread};
+    return [
+      for (final group in view.groups)
+        if ([
+          for (final id in group.threadIds) ?byId[id],
+        ] case final threads when threads.isNotEmpty)
+          (
+            'threads_view_group_${group.id}',
+            group.title ?? view.name,
+            threads,
+          ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.dockColors;
@@ -336,6 +416,15 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: _buildSidebarSearchField(colors, type),
             ),
+            if (_views.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: ThreadViewSwitcher(
+                  views: _views,
+                  selectedViewId: _selectedView?.id,
+                  onSelected: _selectView,
+                ),
+              ),
             Expanded(child: _buildThreadsBody(colors, type, selectedProfile)),
           ],
         ),
@@ -572,19 +661,24 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
       );
     }
 
-    final working = list
-        .where((t) => t.status == ChatThreadStatus.working)
-        .toList();
-    final waiting = list
-        .where((t) => t.status == ChatThreadStatus.waiting)
-        .toList();
-    final done = list.where((t) => t.status == ChatThreadStatus.done).toList();
-
-    final sections = <(String, String, List<ChatThread>)>[
-      if (working.isNotEmpty) ('working', 'Working', working),
-      if (waiting.isNotEmpty) ('waiting', 'Waiting', waiting),
-      if (done.isNotEmpty) ('done', 'Done', done),
-    ];
+    final sections = _sectionsFor(list);
+    if (sections.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _loadProfilesAndThreads,
+        child: ListView(
+          children: [
+            const SizedBox(height: 120),
+            Center(
+              child: Text(
+                'No conversations in this view.',
+                key: const Key('threads_view_no_threads'),
+                style: type.callout.copyWith(color: colors.secondaryLabel),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return RefreshIndicator(
       onRefresh: _loadProfilesAndThreads,
@@ -595,7 +689,7 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
             if (s > 0) const SizedBox(height: 16),
             DockGroupedSection(
               header: '${sections[s].$2} (${sections[s].$3.length})',
-              headerKey: Key('threads_section_${sections[s].$1}'),
+              headerKey: Key(sections[s].$1),
               children: [
                 for (final thread in sections[s].$3)
                   ThreadRowTile(

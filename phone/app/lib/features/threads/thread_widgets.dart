@@ -49,6 +49,110 @@ class ThreadStatusChip extends StatelessWidget {
   }
 }
 
+/// The profile's sidebar views as one scrolling row of capsules, matching
+/// macOS `SidebarViewRow` in `MainWindowView.swift`: the name beside a count
+/// capsule, tinted with the accent when selected.
+class ThreadViewSwitcher extends StatelessWidget {
+  const ThreadViewSwitcher({
+    super.key,
+    required this.views,
+    required this.selectedViewId,
+    required this.onSelected,
+  });
+
+  final List<ChatView> views;
+  final String? selectedViewId;
+  final ValueChanged<String> onSelected;
+
+  /// The threads in [view], counted once per group like the Mac.
+  static int countOf(ChatView view) =>
+      view.groups.fold(0, (sum, group) => sum + group.threadIds.length);
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.dockColors;
+    final type = context.dockTypography;
+    return SizedBox(
+      height: DockMetrics.minTouchTarget,
+      child: ListView.separated(
+        key: const Key('threads_view_switcher'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: views.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final view = views[index];
+          final selected = view.id == selectedViewId;
+          final foreground = selected ? colors.accent : colors.label;
+          return Semantics(
+            selected: selected,
+            button: true,
+            child: InkWell(
+              key: Key('threads_view_${view.id}'),
+              borderRadius: BorderRadius.circular(DockMetrics.badgeRadius),
+              onTap: () => onSelected(view.id),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? colors.accent.withValues(alpha: 0.12)
+                        : colors.secondaryGroupedBackground,
+                    borderRadius: BorderRadius.circular(
+                      DockMetrics.badgeRadius,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        view.name,
+                        maxLines: 1,
+                        style: type.subheadline.copyWith(
+                          color: foreground,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? colors.accent.withValues(alpha: 0.16)
+                              : colors.secondaryLabel.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(
+                            DockMetrics.badgeRadius,
+                          ),
+                        ),
+                        child: Text(
+                          '${countOf(view)}',
+                          key: Key('threads_view_count_${view.id}'),
+                          style: type.caption.copyWith(
+                            color: selected
+                                ? colors.accent
+                                : colors.secondaryLabel,
+                            fontWeight: FontWeight.w500,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Thread list row matching macOS `ThreadRow` in `DockStyle.swift`:
 /// 8pt status dot, one-line title (semibold when unseenDone), optional small
 /// badges, caption metadata (`Status · relative time`), and 7pt accent unseen dot.
