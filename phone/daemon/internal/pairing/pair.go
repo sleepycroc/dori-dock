@@ -28,23 +28,36 @@ type Service struct {
 	Clock    clock.Clock
 }
 
+// Invite is a one-time pairing link and the time it stops working.
+type Invite struct {
+	Link      string
+	ExpiresAt time.Time
+}
+
 func (s Service) Link(ctx context.Context, dev bool) (string, error) {
+	invite, err := s.Invite(ctx, dev)
+	return invite.Link, err
+}
+
+func (s Service) Invite(ctx context.Context, dev bool) (Invite, error) {
 	hosts := s.Host.Hosts
 	if dev {
 		hosts = append(hosts, "127.0.0.1", "10.0.2.2")
 	}
 	if len(hosts) == 0 {
-		return "", fmt.Errorf("loopback requires pair --dev")
+		return Invite{}, fmt.Errorf("loopback requires pair --dev")
 	}
 	var raw [20]byte
 	rand.Read(raw[:])
 	code := base32.StdEncoding.EncodeToString(raw[:])
 	hash := sha256.Sum256([]byte(code))
-	_, err := s.Registry.DB().ExecContext(ctx, "INSERT INTO pairing_codes(code_hash,expires_at) VALUES(?,?)", hash[:], s.Clock.Now().Add(5*time.Minute).UnixNano())
+	expires := s.Clock.Now().Add(5 * time.Minute)
+	_, err := s.Registry.DB().ExecContext(ctx, "INSERT INTO pairing_codes(code_hash,expires_at) VALUES(?,?)", hash[:], expires.UnixNano())
 	if err != nil {
-		return "", err
+		return Invite{}, err
 	}
-	return fmt.Sprintf("dori-dock://pair?v=1&h=%s&p=%d&fp=%s&c=%s&n=%s", strings.Join(hosts, ","), s.Host.Port, s.Host.Fingerprint, code, url.QueryEscape(s.Host.Name)), nil
+	link := fmt.Sprintf("dori-dock://pair?v=1&h=%s&p=%d&fp=%s&c=%s&n=%s", strings.Join(hosts, ","), s.Host.Port, s.Host.Fingerprint, code, url.QueryEscape(s.Host.Name))
+	return Invite{link, expires}, nil
 }
 
 type Request struct {

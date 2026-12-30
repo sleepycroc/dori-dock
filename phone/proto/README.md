@@ -141,12 +141,16 @@ with JSON-RPC 2.0: one `admin-rpc-request` and one `admin-rpc-response` per conn
 
 | Method | Params | Result |
 |---|---|---|
-| `pair` | `{dev?}`; `dev` adds the loopback and emulator hosts | `{link}` |
+| `pair` | `{dev?}`; `dev` adds the loopback and emulator hosts | `{link, expiresAt}` |
 | `devices.list` | `{}` | `{devices}`, an empty array when none; `current` is always false |
 | `devices.revoke` | `{id}`, a device id or unique prefix | `{status}` |
-| `status` | `{}` | `{status}` |
+| `status` | `{}` | `{status, version, fingerprint, addresses, port, deviceCount}` |
 
-`status` is text for the terminal. Failures return `error: {code, message}`:
+`status` is text for the terminal. `addresses` holds the hosts used in pairing links, and is empty when the daemon listens only on
+loopback. `deviceCount` counts the devices that `devices.list` returns. `expiresAt` is in whole seconds.
+
+`admin-status`, `admin-pair`, `admin-devices` and `admin-revoke` require every field of that method's reply.
+`admin-rpc-response` also accepts replies from daemons that sent only `status` or `link`. Failures return `error: {code, message}`:
 code -32600 with a `null` id for an invalid request, and -32000 when the method fails.
 
 ## Development-only routes

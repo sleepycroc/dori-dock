@@ -27,6 +27,8 @@ import (
 	"github.com/sleepycroc/dori-dock/phone/daemon/internal/tailnet"
 )
 
+var version = "dev"
+
 func closeResource(c io.Closer) {
 	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		slog.Warn("resource.close", "error", err)
@@ -113,6 +115,7 @@ func run() error {
 	host := pairing.Host{Name: name, Fingerprint: fp, Port: *port, Hosts: hosts[: len(hosts)-1 : len(hosts)-1]}
 	manager := auth.New(db, auth.Config{Clock: c, Fingerprint: fp, RetentionOffset: offset})
 	s := server.New(pairing.Service{Host: host, Registry: db, Clock: c}, manager, dev)
+	s.Version = version
 	adapters, err := (bridge{home: home, dockBin: *bin, dev: dev}).mount(ctx, s)
 	if err != nil {
 		return err

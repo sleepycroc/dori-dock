@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "link": "dori-dock://pair?v=1&h=100.64.0.1&p=7414&fp=c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc&c=MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U&n=MacBook+Pro",
+    "expiresAt": "2026-12-25T09:05:00Z"
+  }
+}
