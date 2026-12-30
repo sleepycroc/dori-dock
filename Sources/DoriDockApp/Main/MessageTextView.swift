@@ -309,9 +309,11 @@ final class MessageTextNSView: NSView {
         let index = layoutManager.characterIndex(for: local, in: textContainer,
                                                  fractionOfDistanceBetweenInsertionPoints: &fraction)
         guard index < length else { return length }
-        let character = (textStorage.string as NSString).character(at: index)
-        let breaksLine = character == 0x0A || character == 0x0D || character == 0x2028 || character == 0x2029
-        return fraction > 0.5 && !breaksLine ? index + 1 : index
+        let string = textStorage.string as NSString
+        // The point falls on a whole character: an emoji or a letter with its marks, never part of one.
+        let character = string.rangeOfComposedCharacterSequence(at: index)
+        let breaksLine = [0x0A, 0x0D, 0x2028, 0x2029].contains(string.character(at: character.location))
+        return fraction > 0.5 && !breaksLine ? NSMaxRange(character) : character.location
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -1,0 +1,41 @@
+import AppKit
+@testable import DoriDockApp
+import DoriDockCore
+import Testing
+
+@MainActor
+@Suite(.serialized)
+struct MessageSelectionEdgeTests {
+    @Test func dragEndingInsideAnEmojiTakesItWhole() throws {
+        let history = DragHistory(["A\u{1F600}B"])
+        defer { history.close() }
+        let start = try history.rect("A")
+        let emoji = try history.rect("\u{1F600}")
+        #expect(try history.drag(CGPoint(x: start.minX + 1, y: start.midY),
+                                 CGPoint(x: emoji.maxX - 2, y: emoji.midY)) == "A\u{1F600}")
+        #expect(try history.drag(CGPoint(x: start.minX + 1, y: start.midY),
+                                 CGPoint(x: emoji.minX + 2, y: emoji.midY)) == "A")
+    }
+
+    @Test(arguments: ["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "e\u{301}"])
+    func dragNeverSplitsAComposedCharacter(character: String) throws {
+        let history = DragHistory(["A\(character)B"])
+        defer { history.close() }
+        let start = try history.rect("A")
+        let composed = try history.rect(character)
+        for fraction in stride(from: 0.1, through: 0.9, by: 0.2) {
+            let end = CGPoint(x: composed.minX + composed.width * fraction, y: composed.midY)
+            let selected = try history.drag(CGPoint(x: start.minX + 1, y: start.midY), end)
+            #expect(["A", "A\(character)"].contains(selected), "\(fraction): \(selected.unicodeScalars.map(\.value))")
+        }
+    }
+
+    @Test func selectionEndsInsideACharacterMoveToItsEdges() throws {
+        let history = DragHistory(["A\u{1F600}B"])
+        defer { history.close() }
+        let selection = try #require(history.selection(of: "drag-0"))
+        selection.select(from: .init(messageId: "drag-0", offset: 2), to: .init(messageId: "drag-0", offset: 4))
+        #expect(selection.selectedText == "\u{1F600}B")
+        #expect(history.selectedRange(of: "drag-0") == NSRange(location: 1, length: 3))
+    }
+}

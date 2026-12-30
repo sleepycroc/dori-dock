@@ -122,9 +122,8 @@ final class HistorySelection {
         guard let (start, end) = ordered(), let place = places[view.messageId],
               let first = places[start.messageId], let last = places[end.messageId],
               first...last ~= place else { return NSRange(location: 0, length: 0) }
-        let lower = place == first ? min(start.offset, length) : 0
-        let upper = place == last ? min(end.offset, length) : length
-        return NSRange(location: lower, length: max(upper - lower, 0))
+        return (view.string as NSString).composedRange(from: place == first ? start.offset : 0,
+                                                       to: place == last ? end.offset : length)
     }
 
     private func ordered() -> (Position, Position)? {
@@ -158,9 +157,8 @@ final class HistorySelection {
         else { return "" }
         return (first...last).map { place in
             let text = MessageText.attributed(for: messages[place]).string as NSString
-            let lower = place == first ? min(start.offset, text.length) : 0
-            let upper = place == last ? min(end.offset, text.length) : text.length
-            return text.substring(with: NSRange(location: lower, length: max(upper - lower, 0)))
+            return text.substring(with: text.composedRange(from: place == first ? start.offset : 0,
+                                                           to: place == last ? end.offset : text.length))
         }.joined(separator: "\n")
     }
 
@@ -246,5 +244,17 @@ final class HistorySelection {
 
     private func end(_ row: Row) -> Position {
         Position(messageId: row.id, offset: row.view.string.utf16.count)
+    }
+}
+
+extension NSString {
+    /// The range from `lower` to `upper`, clamped to the string and widened so that neither end falls inside a
+    /// composed character such as an emoji or a letter with combining marks.
+    func composedRange(from lower: Int, to upper: Int) -> NSRange {
+        let lower = max(min(lower, length), 0)
+        let upper = max(min(upper, length), lower)
+        let start = lower < length ? rangeOfComposedCharacterSequence(at: lower).location : lower
+        let end = upper > 0 && upper < length ? NSMaxRange(rangeOfComposedCharacterSequence(at: upper - 1)) : upper
+        return NSRange(location: start, length: max(end, start) - start)
     }
 }
