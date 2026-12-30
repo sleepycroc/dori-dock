@@ -358,35 +358,41 @@ class MessageRowWidget extends StatelessWidget {
                 color: colors.secondaryLabel,
               ),
               const SizedBox(width: 6),
-              Text(
-                'Lane report',
-                style: type.caption.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colors.label,
-                ),
-              ),
-              if (laneKey != null && laneKey.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Container(
-                    padding: DockMetrics.badgePadding,
-                    decoration: BoxDecoration(
-                      color: colors.tertiaryFill,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      laneKey,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type.caption2.copyWith(
-                        color: colors.secondaryLabel,
+              Expanded(
+                child: Row(
+                  children: [
+                    Text(
+                      'Lane report',
+                      style: type.caption.copyWith(
                         fontWeight: FontWeight.w600,
+                        color: colors.label,
                       ),
                     ),
-                  ),
+                    if (laneKey != null && laneKey.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Container(
+                          padding: DockMetrics.badgePadding,
+                          decoration: BoxDecoration(
+                            color: colors.tertiaryFill,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            laneKey,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.caption2.copyWith(
+                              color: colors.secondaryLabel,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-              const Spacer(),
+              ),
+              const SizedBox(width: 4),
               Text(
                 formatMessageTime(message.createdAt),
                 style: type.caption2.copyWith(color: colors.tertiaryLabel),
