@@ -11,11 +11,16 @@ abstract interface class AttachmentOpener {
 class PlatformAttachmentOpener implements AttachmentOpener {
   const PlatformAttachmentOpener();
 
+  static String? mediaTypeForOpen(String mimeType) {
+    final mediaType = mimeType.split(';').first.trim().toLowerCase();
+    return mediaType.isEmpty ? null : mediaType;
+  }
+
   @override
   Future<void> openFile(File file, {required String mimeType}) async {
     final result = await OpenFilex.open(
       file.path,
-      type: mimeType.trim().isEmpty ? null : mimeType,
+      type: mediaTypeForOpen(mimeType),
     );
     if (result.type != ResultType.done) {
       throw StateError(result.message);
