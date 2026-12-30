@@ -49,6 +49,28 @@ struct MessageSelectionEdgeTests {
         #expect(history.selectedRange(of: "drag-0") == NSRange(location: 1, length: 3))
     }
 
+    @Test(arguments: [false, true])
+    func dragIntoAndFromABlankCRLFLineKeepsTheLineBreakWhole(panel: Bool) throws {
+        let history = DragHistory(["Alpha\r\n\r\nBravo"], panel: panel, role: .requester, source: .slack)
+        defer { history.close() }
+        if panel { history.window.makeKey() }
+        let first = try history.rect("Alpha")
+        let last = try history.rect("Bravo")
+        let blank = CGPoint(x: first.minX + 1, y: (first.minY + last.maxY) / 2)
+        #expect(try history.drag(CGPoint(x: first.minX + 1, y: first.midY), blank) == "Alpha\r\n")
+        #expect(try history.drag(blank, CGPoint(x: last.maxX - 1, y: last.midY)) == "\r\nBravo")
+    }
+
+    @Test func rangesNeverEndInsideACRLF() {
+        let text = "a\r\nb" as NSString
+        for lower in 0...text.length {
+            for upper in lower...text.length {
+                let range = text.composedRange(from: lower, to: upper)
+                #expect(range.location != 2 && NSMaxRange(range) != 2, "\(lower)..<\(upper) gave \(range)")
+            }
+        }
+    }
+
     @Test func slackLinkToLocalFileIsNotClickable() throws {
         let history = DragHistory(["See [docs](file:///tmp/sample.txt) now"], source: .slack)
         defer { history.close() }

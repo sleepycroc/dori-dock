@@ -310,8 +310,8 @@ final class MessageTextNSView: NSView {
                                                  fractionOfDistanceBetweenInsertionPoints: &fraction)
         guard index < length else { return length }
         let string = textStorage.string as NSString
-        // The point falls on a whole character: an emoji or a letter with its marks, never part of one.
-        let character = string.rangeOfComposedCharacterSequence(at: index)
+        // The point falls on a whole character: an emoji, a letter with its marks or a CRLF, never part of one.
+        let character = string.characterRange(at: index)
         let breaksLine = [0x0A, 0x0D, 0x2028, 0x2029].contains(string.character(at: character.location))
         return fraction > 0.5 && !breaksLine ? NSMaxRange(character) : character.location
     }

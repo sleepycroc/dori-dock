@@ -259,12 +259,25 @@ final class HistorySelection {
 
 extension NSString {
     /// The range from `lower` to `upper`, clamped to the string and widened so that neither end falls inside a
-    /// composed character such as an emoji or a letter with combining marks.
+    /// character: an emoji, a letter with combining marks, or a CRLF line break.
     func composedRange(from lower: Int, to upper: Int) -> NSRange {
         let lower = max(min(lower, length), 0)
         let upper = max(min(upper, length), lower)
-        let start = lower < length ? rangeOfComposedCharacterSequence(at: lower).location : lower
-        let end = upper > 0 && upper < length ? NSMaxRange(rangeOfComposedCharacterSequence(at: upper - 1)) : upper
+        let start = lower < length ? characterRange(at: lower).location : lower
+        let end = upper > 0 && upper < length ? NSMaxRange(characterRange(at: upper - 1)) : upper
         return NSRange(location: start, length: max(end, start) - start)
+    }
+
+    /// The whole character at `index`. A composed character sequence leaves CR and LF apart, though together
+    /// they break a line once.
+    func characterRange(at index: Int) -> NSRange {
+        let range = rangeOfComposedCharacterSequence(at: index)
+        if character(at: range.location) == 0x0A, range.location > 0, character(at: range.location - 1) == 0x0D {
+            return NSRange(location: range.location - 1, length: range.length + 1)
+        }
+        if character(at: range.location) == 0x0D, NSMaxRange(range) < length, character(at: NSMaxRange(range)) == 0x0A {
+            return NSRange(location: range.location, length: range.length + 1)
+        }
+        return range
     }
 }
