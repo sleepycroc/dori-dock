@@ -230,7 +230,7 @@ class ThreadRowTile extends StatelessWidget {
                 if (thread.unseenDone) ...[
                   const SizedBox(width: 8),
                   Semantics(
-                    label: 'New result',
+                    label: 'Task complete',
                     child: Container(
                       key: Key('thread_unseen_dot_${thread.id}'),
                       width: DockMetrics.unseenDotSize,
