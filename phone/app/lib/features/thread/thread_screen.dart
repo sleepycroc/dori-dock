@@ -10,7 +10,6 @@ import '../../core/events.dart';
 import '../../core/pairing_state.dart';
 import '../../core/theme/dock_theme.dart';
 import '../composer/composer.dart';
-import '../threads/thread_widgets.dart';
 import 'attachment_opener.dart';
 import 'message_widgets.dart';
 
@@ -335,40 +334,86 @@ class ThreadScreenState extends State<ThreadScreen> {
         widget.initialTitle ??
         (_activeThreadId == null ? 'New conversation' : 'Conversation');
     final composerBuilder = widget.composerBuilder;
+    final profileName = widget.profileName?.trim();
+    final status = _thread?.status;
+    final hasSubtitle =
+        (profileName != null && profileName.isNotEmpty) || status != null;
+    final textScaler = MediaQuery.textScalerOf(context);
+    // Room for a title that wraps to its second line above the subtitle.
+    final headerHeight = max(
+      kToolbarHeight,
+      _lineHeight(textScaler, type.headline) * 2 +
+          (hasSubtitle ? 2 + _lineHeight(textScaler, type.caption) : 0) +
+          12,
+    );
 
     return Scaffold(
       backgroundColor: colors.background,
       appBar: AppBar(
         backgroundColor: colors.background,
+        toolbarHeight: headerHeight,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
           child: Divider(height: 0.5, thickness: 0.5, color: colors.separator),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               titleText,
-              maxLines: 1,
+              key: const Key('thread_header_title'),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: type.headline,
             ),
-            if (widget.profileName != null &&
-                widget.profileName!.trim().isNotEmpty)
-              Text(
-                widget.profileName!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: type.caption2.copyWith(color: colors.secondaryLabel),
+            if (hasSubtitle) ...[
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  if (profileName != null && profileName.isNotEmpty)
+                    Flexible(
+                      child: Text(
+                        profileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.caption.copyWith(
+                          color: colors.secondaryLabel,
+                        ),
+                      ),
+                    ),
+                  if (profileName != null &&
+                      profileName.isNotEmpty &&
+                      status != null)
+                    const SizedBox(width: 10),
+                  if (status != null) ...[
+                    ExcludeSemantics(
+                      child: Container(
+                        key: const Key('thread_header_status_dot'),
+                        width: DockMetrics.statusDotSize,
+                        height: DockMetrics.statusDotSize,
+                        decoration: BoxDecoration(
+                          color: colors.statusTint(status),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      status.label,
+                      key: const Key('thread_header_status_text'),
+                      maxLines: 1,
+                      style: type.caption.copyWith(
+                        color: colors.secondaryLabel,
+                      ),
+                    ),
+                  ],
+                ],
               ),
+            ],
           ],
         ),
         actions: [
-          if (_thread != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ThreadStatusChip(status: _thread!.status),
-            ),
           if (widget.headerActions != null) ...widget.headerActions!,
         ],
       ),
@@ -394,6 +439,9 @@ class ThreadScreenState extends State<ThreadScreen> {
       ),
     );
   }
+
+  static double _lineHeight(TextScaler scaler, TextStyle style) =>
+      scaler.scale(style.fontSize!) * (style.height ?? 1);
 
   Widget _buildMessagesArea(DockColors colors, DockTypography type) {
     if (_activeThreadId == null) {

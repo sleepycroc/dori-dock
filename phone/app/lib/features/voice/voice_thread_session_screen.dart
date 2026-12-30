@@ -201,29 +201,26 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
             builder: (context, _) {
               final active = _voiceController.isActive;
               final colors = context.dockColors;
-              final type = context.dockTypography;
               return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: TextButton.icon(
+                padding: const EdgeInsets.only(left: 4, right: 4),
+                child: IconButton(
                   key: const Key('thread_header_voice_button'),
+                  tooltip: active ? 'In conversation' : 'Conversation',
+                  constraints: const BoxConstraints(
+                    minWidth: DockMetrics.minTouchTarget,
+                    minHeight: DockMetrics.minTouchTarget,
+                  ),
+                  padding: EdgeInsets.zero,
                   onPressed: !active && _composerSending.value
                       ? null
                       : _toggleVoiceConversation,
-                  style: TextButton.styleFrom(
-                    foregroundColor: active
-                        ? colors.accent
-                        : colors.secondaryLabel,
-                    textStyle: type.caption.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  color: active ? colors.accent : colors.secondaryLabel,
                   icon: Icon(
                     active
                         ? CupertinoIcons.waveform_circle_fill
                         : CupertinoIcons.headphones,
-                    size: 16,
+                    size: 22,
                   ),
-                  label: Text(active ? 'In conversation' : 'Conversation'),
                 ),
               );
             },
