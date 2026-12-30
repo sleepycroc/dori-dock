@@ -36,6 +36,7 @@ struct MessageTildeTests {
         "10~20\u{BD84} \u{AC78}\u{B824}\u{C694}~ \u{ADF8}\u{B9AC}\u{ACE0} 30~40\u{BD84}",
         "~~double~~ and ~single~",
         "Saved to ~/path/notes.md",
+        "www.~x",
     ], [InputSource.text, .slack])
     func tildesStayLiteral(text: String, source: InputSource) {
         let result = build(text, source: source)
@@ -65,6 +66,35 @@ struct MessageTildeTests {
         #expect(try traits(of: "(bold)", in: result).contains(.bold))
     }
 
+    @Test func aTildeBeforeAClosingMarkKeepsTheStyle() throws {
+        let result = build("**\u{C548}\u{B155}~**\u{D558}\u{C138}\u{C694}")
+        #expect(result.string == "\u{C548}\u{B155}~\u{D558}\u{C138}\u{C694}")
+        #expect(try traits(of: "\u{C548}\u{B155}~", in: result).contains(.bold))
+        #expect(try !traits(of: "\u{D558}\u{C138}\u{C694}", in: result).contains(.bold))
+    }
+
+    @Test(arguments: [
+        ("~a~~b~", "~a~~b~"),
+        ("~**a**b~", "~ab~"),
+        ("x\r\n~a~ y", "x\n~a~ y"),
+        ("~a ~b~ c~ d", "~a ~b~ c~ d"),
+        ("[a ~b~ &amp; c](https://e.com/~u \"~t\")~d~", "a ~b~ & c~d~"),
+        ("a@e.com ~a~ b", "a@e.com ~a~ b"),
+        ("[docs]: https://e.com/~u\n[~docs~][docs] ~a~", "~docs~ ~a~"),
+    ])
+    func everyStrikethroughDelimiterStays(text: String, shown: String) {
+        let result = build(text)
+        #expect(result.string == shown)
+        #expect(strikethroughs(in: result) == 0)
+    }
+
+    @Test func tildesAroundALinkTitleKeepTheLink() throws {
+        let result = build("[~a~](https://e.com)")
+        #expect(result.string == "~a~")
+        #expect(strikethroughs(in: result) == 0)
+        #expect(try attributes(of: "a", in: result)[.link] as? URL == URL(string: "https://e.com"))
+    }
+
     @Test func tildesInLinksReachTheURL() throws {
         let result = build("[docs](https://example.com/~user) and <https://example.com/~raw>")
         #expect(result.string == "docs and https://example.com/~raw")
@@ -84,6 +114,30 @@ struct MessageTildeTests {
         #expect(strikethroughs(in: result) == 0)
         let url = try attributes(of: link, in: result)[.link] as? URL
         #expect(url?.absoluteString.hasSuffix("example.com/~raw") == true)
+    }
+
+    @Test(arguments: [
+        "<b title=\"~x\">3~4</b>",
+        "<!-- ~ --> 5~6",
+        "<? ~ ?> 5~6",
+        "<!X ~ > 5~6",
+        "<![CDATA[ ~ ]]> 5~6",
+    ])
+    func tildesInInlineHTMLStay(text: String) {
+        let result = build(text)
+        #expect(result.string == text)
+        #expect(strikethroughs(in: result) == 0)
+    }
+
+    @Test(arguments: [
+        ("<a~b@example.com>", "a~b@example.com", "a~b@example.com", "mailto:a~b@example.com"),
+        ("](https://e.com/~x", "](https://e.com/~x", "https://e.com/~x", "https://e.com/~x"),
+    ])
+    func tildesInEmailAddressesAndAfterStrayBracketsReachTheURL(text: String, shown: String, link: String,
+                                                                url: String) throws {
+        let result = build(text)
+        #expect(result.string == shown)
+        #expect((try attributes(of: link, in: result)[.link] as? URL)?.absoluteString == url)
     }
 
     @Test func tildesInABareAddressInsideBracketsStay() throws {
