@@ -164,7 +164,7 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
 
       setState(() {
         _profiles = profiles;
-        _selectedProfileId = chosenId;
+        _switchProfile(chosenId);
       });
 
       if (chosenId == null) {
@@ -232,9 +232,6 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
       setState(() {
         _threads = threads;
         if (loadedViews != null) _views = loadedViews;
-        _selectedViewId ??= widget.apiClient.settingsStore.loadSelectedView(
-          profileId,
-        );
         _loading = false;
         _errorMessage = null;
       });
@@ -282,18 +279,22 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
     );
   }
 
+  void _switchProfile(String? profileId) {
+    if (profileId == _selectedProfileId) return;
+    _selectedProfileId = profileId;
+    _selectedViewId = profileId == null
+        ? null
+        : widget.apiClient.settingsStore.loadSelectedView(profileId);
+    _views = const <ChatView>[];
+    _threads = null;
+    _loading = true;
+    _errorMessage = null;
+  }
+
   Future<void> _selectProfile(String profileId) async {
     if (profileId == _selectedProfileId) return;
-    await widget.apiClient.settingsStore.saveSelectedProfile(profileId);
-    if (!mounted) return;
-    setState(() {
-      _selectedProfileId = profileId;
-      _views = const <ChatView>[];
-      _selectedViewId = null;
-      _threads = null;
-      _loading = true;
-      _errorMessage = null;
-    });
+    unawaited(widget.apiClient.settingsStore.saveSelectedProfile(profileId));
+    setState(() => _switchProfile(profileId));
     await _loadThreads();
   }
 
