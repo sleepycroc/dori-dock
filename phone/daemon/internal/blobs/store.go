@@ -74,6 +74,13 @@ type Store struct {
 	root string
 }
 
+// EnsureTables prepares an existing registry for import without committing
+// schema changes separately or rewriting any existing outbox records.
+func EnsureTables(tx *sql.Tx) error {
+	_, err := tx.Exec(schema)
+	return err
+}
+
 // Open prepares the blob tables in db and the file tree under dir.
 func Open(db *sql.DB, dir string) (*Store, error) {
 	root := filepath.Join(dir, "sha256")

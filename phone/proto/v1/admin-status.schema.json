@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Admin socket reply to status",
+  "$ref": "admin-rpc-response.schema.json",
+  "type": "object",
+  "properties": {
+    "result": {
+      "required": [
+        "status",
+        "version",
+        "fingerprint",
+        "addresses",
+        "port",
+        "deviceCount"
+      ]
+    }
+  },
+  "required": [
+    "result"
+  ]
+}

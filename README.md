@@ -30,6 +30,7 @@ Third-party libraries are allowed in this repository; pick what solves the probl
 
 - macOS 14 or later
 - Xcode 16 or later (Swift 6), to build from source
+- Go 1.27 or later to build the bundled phone receiver
 - Dori in Dori mode, installed through its official install script, with a lead session running on herdr or hc
 - `omo` at `~/.local/bin/omo` (checked first) or on `PATH`, only if you use `omo thread send` delivery
 
@@ -42,7 +43,7 @@ scripts/build-app.sh                 # prints the path of build/dori-dock.app
 cp -R build/dori-dock.app /Applications/
 ```
 
-The script builds the app and the `dori-dock` command, puts the command inside the app at `Contents/Resources/bin/dori-dock`, and signs both ad hoc for your Mac.
+The script builds the app, puts `dori-dock` and `dori-dock-phone` in `Contents/Resources/bin`, and signs the binaries and app ad hoc for your Mac.
 
 To use the command from a terminal, link it onto your PATH (optional; the hooks use its full path either way):
 
@@ -89,6 +90,27 @@ personal   config ~/.dori/config.json           ("stateDir": "~/.dori/state")   
 Register both in Settings, install hooks for each, and paste each profile's instructions into its own lead. Switch between them at the top of the main window.
 
 ## Phone
+
+Install and connect Tailscale on both devices, then open the installed app once. At the default
+dock root, the app installs a per-user LaunchAgent that runs `dori-dock-phone` from the app bundle.
+The receiver **keeps running when you quit the app**. For updates, replace the bundle and reopen it.
+The running receiver checks both bundled binaries every ten seconds and exits on replacement so
+launchd can start the new version. Moving the bundle and reopening it updates the agent paths.
+
+```sh
+dori-dock phone status
+dori-dock phone pair                 # scan the QR before the printed expiry; keep the link private
+dori-dock phone pair --dev           # include development loopback addresses
+dori-dock phone devices
+dori-dock phone revoke dev_3f        # full ID or unique prefix
+dori-dock phone uninstall            # stop and stay off, keeping data
+dori-dock phone install              # turn back on using the bundled CLI
+```
+
+Logs live in `~/.dori-dock/_phone/logs/`. Uninstall writes `~/.dori-dock/_phone/disabled`
+so launching the app will not reinstall the agent. Explicit installation clears the marker.
+`phone uninstall --purge` deletes all phone data, **including pairings and exchanged files**,
+except the marker. Install and uninstall refuse a non-default `DORI_DOCK_HOME`.
 
 The iOS and Android companion connects to a paired Mac over Tailscale. The Go daemon (`phone/daemon`)
 uses the local `dori-dock` CLI for profiles, conversations and shared files. It requires `--home` (a private

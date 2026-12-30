@@ -10,9 +10,11 @@ out_dir="$(cd "$out_dir" && pwd)"
 app="$out_dir/dori-dock.app"
 cd "$repo_root"
 
-swift build -c release --product DoriDockApp
-swift build -c release --product dori-dock
-bin_dir="$(swift build -c release --show-bin-path)"
+command -v go >/dev/null || { echo "Go is required to build dori-dock-phone" >&2; exit 1; }
+build() { /usr/bin/lockf -k /tmp/dori-dock-build.lock swift build -c release "$@"; }
+build --product DoriDockApp
+build --product dori-dock
+bin_dir="$(build --show-bin-path)"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin"
@@ -20,6 +22,12 @@ cp "$bin_dir/DoriDockApp" "$app/Contents/MacOS/DoriDockApp"
 cp "$bin_dir/dori-dock" "$app/Contents/Resources/bin/dori-dock"
 
 version="$("$bin_dir/dori-dock" --version)"
+receiver="$app/Contents/Resources/bin/dori-dock-phone"
+(
+    cd phone/daemon
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.version=$version" \
+        -o "$receiver" ./cmd/dori-dock-phone
+)
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,5 +53,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 codesign --force --sign - "$app/Contents/Resources/bin/dori-dock"
+codesign --force --sign - "$receiver"
 codesign --force --sign - "$app"
 echo "$app"

@@ -27,6 +27,8 @@ import (
 	"github.com/sleepycroc/dori-dock/phone/daemon/internal/tailnet"
 )
 
+var version = "dev"
+
 func closeResource(c io.Closer) {
 	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		slog.Warn("resource.close", "error", err)
@@ -42,6 +44,9 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		return importCommand(os.Args[2:])
+	}
 	var home string
 	flag.StringVar(&home, "home", "", "private daemon directory (required)")
 	bin := flag.String("dock-bin", "", "dori-dock CLI path (required)")
@@ -58,7 +63,14 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var err error
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	files, err := snapshot(executable, *bin)
+	if err != nil {
+		return err
+	}
 	var ip netip.Addr
 	var dns string
 	var local []netip.Addr
@@ -113,13 +125,22 @@ func run() error {
 	host := pairing.Host{Name: name, Fingerprint: fp, Port: *port, Hosts: hosts[: len(hosts)-1 : len(hosts)-1]}
 	manager := auth.New(db, auth.Config{Clock: c, Fingerprint: fp, RetentionOffset: offset})
 	s := server.New(pairing.Service{Host: host, Registry: db, Clock: c}, manager, dev)
+	s.Version = version
 	adapters, err := (bridge{home: home, dockBin: *bin, dev: dev}).mount(ctx, s)
 	if err != nil {
 		return err
 	}
 	defer adapters.Close()
 	h := &http.Server{Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
-	results := make(chan error, len(listeners)+2)
+	results := make(chan error, len(listeners)+3)
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	go func() {
+		if files.waitForUpdate(ctx, ticker.C) {
+			slog.Info("bundle.changed")
+		}
+		results <- nil
+	}()
 	for _, l := range listeners {
 		go func() { results <- h.ServeTLS(l, "", "") }()
 	}
