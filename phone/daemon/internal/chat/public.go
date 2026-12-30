@@ -35,6 +35,8 @@ func scrub(key string, value any) any {
 		}
 	case string:
 		switch key {
+		case "slackSenderName":
+			return redactSlackSender(v)
 		case "id", "messageId", "threadId", "threadIds", "before":
 			if public := history.PublicID(v); public != v {
 				return public
