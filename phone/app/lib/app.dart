@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/api_client.dart';
 import 'core/demo_mode.dart';
+import 'core/theme/dock_theme.dart';
 import 'features/devices/devices_screen.dart';
 import 'features/pairing/pairing_screen.dart';
 import 'features/push/push_controller.dart';
@@ -136,48 +137,41 @@ class _DoriDockAppState extends State<DoriDockApp> with WidgetsBindingObserver {
     }
   }
 
-  ThemeData _buildTheme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF2B5B84),
-      brightness: brightness,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      appBarTheme: AppBarTheme(
-        centerTitle: false,
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
-        elevation: 0,
-        scrolledUnderElevation: 1,
-      ),
-    );
-  }
-
   Widget _storageRetry() {
     final client = widget.apiClient;
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  client.unpairedNotice ?? 'Could not read the saved connection.',
-                  textAlign: TextAlign.center,
+    return Builder(
+      builder: (context) {
+        final colors = context.dockColors;
+        final type = context.dockTypography;
+        return Scaffold(
+          backgroundColor: colors.groupedBackground,
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      client.unpairedNotice ??
+                          'Could not read the saved connection.',
+                      textAlign: TextAlign.center,
+                      style: type.callout.copyWith(
+                        color: colors.secondaryLabel,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton(
+                      onPressed: () => client.initialize(),
+                      child: const Text('Retry'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                OutlinedButton(
-                  onPressed: () => client.initialize(),
-                  child: const Text('Retry'),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -309,8 +303,8 @@ class _DoriDockAppState extends State<DoriDockApp> with WidgetsBindingObserver {
       title: 'dori-dock',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
-      theme: _buildTheme(Brightness.light),
-      darkTheme: _buildTheme(Brightness.dark),
+      theme: DockTheme.light(),
+      darkTheme: DockTheme.dark(),
       onGenerateRoute: _onGenerateRoute,
     );
   }
