@@ -57,16 +57,25 @@ enum MessageText {
     }
 
     private static func markdown(_ text: String, style: Style, webLinksOnly: Bool) -> NSAttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        var options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        var tildes = text.unicodeScalars.contains("~") ? DroppedTildes(source: text) : nil
+        options.appliesSourcePositionAttributes = tildes != nil
         let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
         let result = NSMutableAttributedString()
+        func append(_ string: String, _ attributes: [NSAttributedString.Key: Any]) {
+            result.append(NSAttributedString(string: string, attributes: attributes))
+        }
+        var previous: [NSAttributedString.Key: Any] = [.font: style.font, .foregroundColor: style.color]
+        var previousUnlinked = previous
+        var previousStruck = false
+        var previousIsCode = false
+        // A combining mark at the start of a run takes the character before it out of the previous run.
+        var carriedScalars = 0
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
-            var attributes: [NSAttributedString.Key: Any] = [.font: font(style.font, intent),
-                                                             .foregroundColor: style.color]
-            if intent.contains(.strikethrough) {
-                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            }
+            let unlinked: [NSAttributedString.Key: Any] = [.font: font(style.font, intent),
+                                                           .foregroundColor: style.color]
+            var attributes = unlinked
             if let link = run.link, !webLinksOnly || ["http", "https"].contains(link.scheme?.lowercased()) {
                 attributes[.link] = link
                 attributes[.foregroundColor] = style.linkColor
@@ -75,7 +84,28 @@ enum MessageText {
                     attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 }
             }
-            result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+            var string = String(parsed[run.range].characters)
+            let isVerbatim = !intent.isDisjoint(with: [.code, .inlineHTML])
+            let startsInPrevious = carriedScalars > 0
+            carriedScalars += parsed[run.range].unicodeScalars.count - string.unicodeScalars.count
+            if let restored = tildes?.restore(in: string,
+                                              at: startsInPrevious ? nil : run.markdownSourcePosition?.startColumn,
+                                              isVerbatim: startsInPrevious ? previousIsCode : isVerbatim,
+                                              closesStrike: previousStruck) {
+                append(restored.titleEnd, previous)
+                append(restored.closing, previousUnlinked)
+                append(restored.opening, unlinked)
+                string = restored.text
+            }
+            append(string, attributes)
+            previous = attributes
+            previousUnlinked = unlinked
+            previousStruck = intent.contains(.strikethrough)
+            previousIsCode = intent.contains(.code)
+        }
+        if let rest = tildes?.rest() {
+            append(rest.titleEnd, previous)
+            append(rest.closing, previousUnlinked)
         }
         return result
     }
