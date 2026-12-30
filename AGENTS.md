@@ -8,6 +8,8 @@
 3. Work only through the delivery stage the user requested.
    A commit, push, PR, and merge are separate steps; doing one does not authorize the next.
 
+Third-party libraries are allowed in this repository; pick what solves the problem properly.
+
 ## Task Entry Points
 
 | Task | Entry point |

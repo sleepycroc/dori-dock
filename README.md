@@ -26,6 +26,8 @@ When an owner message starts or ends with `wis` or `wym` as a standalone word (c
 
 ## Requirements
 
+Third-party libraries are allowed in this repository; pick what solves the problem properly.
+
 - macOS 14 or later
 - Xcode 16 or later (Swift 6), to build from source
 - Dori in Dori mode, installed through its official install script, with a lead session running on herdr or hc
@@ -85,6 +87,42 @@ personal   config ~/.dori/config.json           ("stateDir": "~/.dori/state")   
 ```
 
 Register both in Settings, install hooks for each, and paste each profile's instructions into its own lead. Switch between them at the top of the main window.
+
+## Phone
+
+The iOS and Android companion connects to a paired Mac over Tailscale. The Go daemon (`phone/daemon`)
+uses the local `dori-dock` CLI for profiles, conversations and shared files. It requires `--home` (a private
+phone data directory) and `--dock-bin` (the CLI path). The Flutter client is in `phone/app`.
+The daemon tests also validate the [wire schemas and fixtures](phone/proto/README.md) in `phone/proto`.
+
+```sh
+lockf -k /tmp/dori-dock-build.lock swift build --product dori-dock
+phone/build.sh                       # daemon, devclient and fakepush in build/
+export DORI_DOCK_BIN="$PWD/.build/debug/dori-dock"
+(cd phone/daemon && go vet ./... && go test ./...)
+(cd phone/app && flutter analyze && flutter test)
+(cd phone/app && JAVA_HOME=/opt/homebrew/opt/openjdk@17 flutter build apk --debug)
+(cd phone/app && flutter build ios --simulator --debug --no-codesign)
+phone/qa/test-guards.sh
+```
+
+For loopback QA, start in a fresh shell without home overrides. The [QA scripts](phone/qa/README.md)
+create scratch homes with two test profiles and route notifications to a local fakepush server.
+
+```sh
+source phone/qa/env.sh
+phone/qa/up.sh -- --dev-loopback-only
+client="$RUN_TMP/bin/dori-dock-phone-devclient"
+"$client" pair --dev
+"$client" session
+"$client" devices
+"$client" profiles-list
+"$client" threads-list --profile qa
+phone/qa/down.sh --purge
+```
+
+See [owner steps](phone/docs/owner-steps.md) for device installation and push configuration, and
+[security](phone/docs/security.md) for pairing, revocation and file access.
 
 ## Slack
 

@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     # The self-hosted runner must never run code from forks.
@@ -25,3 +29,48 @@ jobs:
         run: |
           app="$(scripts/build-app.sh | tail -n 1)"
           "$app/Contents/Resources/bin/dori-dock" --version
+
+  phone-go:
+    # The self-hosted runner must never run code from forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, dori-dock-local]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the desktop CLI
+        run: lockf -k /tmp/dori-dock-build.lock swift build --product dori-dock
+      - name: Check the phone daemon with the desktop CLI
+        working-directory: phone/daemon
+        env:
+          DORI_DOCK_BIN: ${{ github.workspace }}/.build/debug/dori-dock
+          HOME: ${{ runner.temp }}/phone-home
+          DORI_DOCK_HOME: ${{ runner.temp }}/phone-home/dock
+        run: |
+          mkdir -p "$DORI_DOCK_HOME"
+          go version && go vet ./... && go test ./...
+
+  phone-flutter:
+    # The self-hosted runner must never run code from forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, dori-dock-local]
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: phone/app
+        run: flutter --version && flutter analyze && flutter test
+
+  phone-android:
+    # The self-hosted runner must never run code from forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, dori-dock-local]
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: phone/app
+        run: JAVA_HOME=/opt/homebrew/opt/openjdk@17 flutter build apk --debug
+
+  phone-ios:
+    # The self-hosted runner must never run code from forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, dori-dock-local]
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: phone/app
+        run: flutter build ios --simulator --debug --no-codesign

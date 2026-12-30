@@ -1,0 +1,13 @@
+{
+  "message": {
+    "token": "fixture-fcm-registration-token",
+    "data": {
+      "title": "Dori finished a task",
+      "pairing": "c02b6e85d91a47f3ae7f30b4165dc98e",
+      "sealed": "onrI6fyY3V/hBEjZectc9RZ/3w81dRlQ2gCWHQ6zYHGvmC1VSY7WJViw8pgGqWQw+XlG7DC55JON8P8t0xv0A59kSRcVjrA7jBn8sDZyY8TkFFuQM0107/+uWyUAH9YMXemCYiG2Tw=="
+    },
+    "android": {
+      "priority": "HIGH"
+    }
+  }
+}

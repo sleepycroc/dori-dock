@@ -1,0 +1,6 @@
+{
+  "method": "threads.list",
+  "params": {
+    "profile": "work"
+  }
+}

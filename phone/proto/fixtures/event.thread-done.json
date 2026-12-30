@@ -1,0 +1,20 @@
+{
+  "seq": 42,
+  "type": "thread.done",
+  "profile": "work",
+  "payload": {
+    "thread": {
+      "id": "4F0C2B9A",
+      "title": "Fix the login bug",
+      "displayTitle": "Fix the login bug",
+      "status": "done",
+      "createdAt": "2026-12-25T08:00:00Z",
+      "updatedAt": "2026-12-25T09:00:00Z",
+      "finishedAt": "2026-12-25T09:00:00Z",
+      "lastSeenAt": "2026-12-25T08:30:00Z",
+      "laneKey": "fix-login",
+      "laneStatus": "verified-done",
+      "unseenDone": true
+    }
+  }
+}

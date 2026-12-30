@@ -1,0 +1,14 @@
+{
+  "profiles": [
+    {
+      "id": "work",
+      "name": "Work",
+      "selected": true
+    },
+    {
+      "id": "personal",
+      "name": "Personal",
+      "selected": false
+    }
+  ]
+}
