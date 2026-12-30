@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "APNs payload delivered to iOS",
+  "type": "object",
+  "properties": {
+    "aps": {
+      "type": "object",
+      "properties": {
+        "alert": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "const": "Dori finished a task"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "sound": {
+          "const": "default"
+        },
+        "mutable-content": {
+          "const": 1
+        }
+      },
+      "required": [
+        "alert",
+        "sound",
+        "mutable-content"
+      ],
+      "additionalProperties": false
+    },
+    "doriDock": {
+      "type": "object",
+      "properties": {
+        "pairing": {
+          "$ref": "common.schema.json#/$defs/opaqueId"
+        },
+        "sealed": {
+          "$ref": "common.schema.json#/$defs/sealedPush"
+        }
+      },
+      "required": [
+        "pairing"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "aps",
+    "doriDock"
+  ],
+  "additionalProperties": false
+}

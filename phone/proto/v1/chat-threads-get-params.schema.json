@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chat@1 threads.get params",
+  "type": "object",
+  "properties": {
+    "profile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "thread": {
+      "type": "string",
+      "minLength": 1
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "before": {
+      "description": "Return the messages just before the message with this id instead of the latest ones",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "profile",
+    "thread"
+  ],
+  "additionalProperties": false
+}

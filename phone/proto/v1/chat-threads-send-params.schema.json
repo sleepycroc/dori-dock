@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chat@1 threads.send params: non-blank text or at least one attachment",
+  "type": "object",
+  "properties": {
+    "profile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "thread": {
+      "type": "string",
+      "minLength": 1
+    },
+    "text": {
+      "type": "string"
+    },
+    "source": {
+      "enum": [
+        "text",
+        "voice"
+      ]
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/sha256"
+      }
+    },
+    "attachmentNames": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^/\\\\\u0000-\u001f\u007f-\u009f]+$"
+      }
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "profile",
+    "text",
+    "source",
+    "attachments",
+    "idempotencyKey"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "properties": {
+        "text": {
+          "pattern": "\\S"
+        }
+      }
+    },
+    {
+      "properties": {
+        "attachments": {
+          "minItems": 1
+        }
+      }
+    }
+  ]
+}

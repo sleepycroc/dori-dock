@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FCM data map delivered to Android; FCM requires every value to be a string",
+  "type": "object",
+  "properties": {
+    "title": {
+      "const": "Dori finished a task"
+    },
+    "pairing": {
+      "$ref": "common.schema.json#/$defs/opaqueId"
+    },
+    "sealed": {
+      "$ref": "common.schema.json#/$defs/sealedPush"
+    },
+    "body": {
+      "const": ""
+    },
+    "profile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "thread": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  },
+  "required": [
+    "title",
+    "pairing"
+  ],
+  "oneOf": [
+    {
+      "title": "For a phone that paired with a push key",
+      "properties": {
+        "body": false,
+        "profile": false,
+        "thread": false,
+        "seq": false
+      },
+      "required": [
+        "sealed"
+      ]
+    },
+    {
+      "title": "For a phone that paired without one",
+      "properties": {
+        "sealed": false
+      },
+      "required": [
+        "body",
+        "profile",
+        "thread",
+        "seq"
+      ]
+    }
+  ],
+  "additionalProperties": false
+}
