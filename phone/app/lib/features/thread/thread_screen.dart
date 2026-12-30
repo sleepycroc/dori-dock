@@ -8,8 +8,8 @@ import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 import '../../core/events.dart';
 import '../../core/pairing_state.dart';
+import '../../core/theme/dock_theme.dart';
 import '../composer/composer.dart';
-import '../threads/thread_widgets.dart';
 import 'attachment_opener.dart';
 import 'message_widgets.dart';
 
@@ -19,6 +19,7 @@ class ThreadScreen extends StatefulWidget {
     required this.apiClient,
     required this.profile,
     this.profileName,
+    this.onProfileNameResolved,
     this.threadId,
     this.initialTitle,
     this.attachmentOpener = const PlatformAttachmentOpener(),
@@ -32,6 +33,7 @@ class ThreadScreen extends StatefulWidget {
   final BridgeApiClient apiClient;
   final String profile;
   final String? profileName;
+  final void Function(String name)? onProfileNameResolved;
   final String? threadId;
   final String? initialTitle;
   final AttachmentOpener attachmentOpener;
@@ -71,6 +73,11 @@ class ThreadScreenState extends State<ThreadScreen> {
   String? _errorMessage;
   int _revision = 0;
 
+  /// The profile's name when none was passed in, once the Mac lists it.
+  String? _lookedUpProfileName;
+
+  String? get _profileName => widget.profileName ?? _lookedUpProfileName;
+
   /// The thread this screen shows, including one created after it opened.
   String? get activeThreadId => _activeThreadId;
 
@@ -81,6 +88,44 @@ class ThreadScreenState extends State<ThreadScreen> {
     _eventsSub = widget.apiClient.events.listen(_handleEvent);
     if (_activeThreadId != null) {
       unawaited(_loadThread(markSeen: true));
+    }
+    if (widget.profileName == null) {
+      unawaited(_lookUpProfileName());
+    }
+  }
+
+  /// Until the name arrives, or when the Mac cannot be asked or does not know
+  /// the profile, the thread shows the default name.
+  Future<void> _lookUpProfileName() async {
+    final profileId = widget.profile;
+    final Map<String, dynamic> res;
+    try {
+      res = await widget.apiClient.callChat(
+        'profiles.list',
+        const <String, dynamic>{},
+      );
+    } on BridgeApiException {
+      return;
+    } on BridgeNetworkException {
+      return;
+    }
+    if (!mounted || widget.profile != profileId || widget.profileName != null) {
+      return;
+    }
+    final rawProfiles = res['profiles'] as List<dynamic>? ?? const <dynamic>[];
+    for (final item in rawProfiles) {
+      final profile = ChatProfile.fromJson(
+        Map<String, dynamic>.from(item as Map),
+      );
+      if (profile.id == profileId) {
+        final onResolved = widget.onProfileNameResolved;
+        if (onResolved != null) {
+          onResolved(profile.name);
+        } else {
+          setState(() => _lookedUpProfileName = profile.name);
+        }
+        return;
+      }
     }
   }
 
@@ -327,51 +372,100 @@ class ThreadScreenState extends State<ThreadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     final titleText =
         _thread?.displayTitle ??
         widget.initialTitle ??
         (_activeThreadId == null ? 'New conversation' : 'Conversation');
     final composerBuilder = widget.composerBuilder;
+    final profileName = _profileName?.trim();
+    final status = _thread?.status;
+    final hasSubtitle =
+        (profileName != null && profileName.isNotEmpty) || status != null;
+    final textScaler = MediaQuery.textScalerOf(context);
+    // Room for a title that wraps to its second line above the subtitle.
+    final headerHeight = max(
+      kToolbarHeight,
+      _lineHeight(textScaler, type.headline) * 2 +
+          (hasSubtitle ? 2 + _lineHeight(textScaler, type.caption) : 0) +
+          12,
+    );
 
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(
+        backgroundColor: colors.background,
+        toolbarHeight: headerHeight,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(0.5),
+          child: Divider(height: 0.5, thickness: 0.5, color: colors.separator),
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               titleText,
-              maxLines: 1,
+              key: const Key('thread_header_title'),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+              style: type.headline,
             ),
-            if (widget.profileName != null &&
-                widget.profileName!.trim().isNotEmpty)
-              Text(
-                widget.profileName!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+            if (hasSubtitle) ...[
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  if (profileName != null && profileName.isNotEmpty)
+                    Flexible(
+                      child: Text(
+                        profileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.caption.copyWith(
+                          color: colors.secondaryLabel,
+                        ),
+                      ),
+                    ),
+                  if (profileName != null &&
+                      profileName.isNotEmpty &&
+                      status != null)
+                    const SizedBox(width: 10),
+                  if (status != null) ...[
+                    ExcludeSemantics(
+                      child: Container(
+                        key: const Key('thread_header_status_dot'),
+                        width: DockMetrics.statusDotSize,
+                        height: DockMetrics.statusDotSize,
+                        decoration: BoxDecoration(
+                          color: colors.statusTint(status),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      status.label,
+                      key: const Key('thread_header_status_text'),
+                      maxLines: 1,
+                      style: type.caption.copyWith(
+                        color: colors.secondaryLabel,
+                      ),
+                    ),
+                  ],
+                ],
               ),
+            ],
           ],
         ),
         actions: [
-          if (_thread != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ThreadStatusChip(status: _thread!.status),
-            ),
           if (widget.headerActions != null) ...widget.headerActions!,
         ],
       ),
       body: SafeArea(
         child: Column(
           children: [
-            Expanded(child: _buildMessagesArea(theme)),
+            Expanded(child: _buildMessagesArea(colors, type)),
             if (composerBuilder != null)
               composerBuilder(
                 profile: widget.profile,
@@ -391,32 +485,32 @@ class ThreadScreenState extends State<ThreadScreen> {
     );
   }
 
-  Widget _buildMessagesArea(ThemeData theme) {
+  static double _lineHeight(TextScaler scaler, TextStyle style) =>
+      scaler.scale(style.fontSize!) * (style.height ?? 1);
+
+  Widget _buildMessagesArea(DockColors colors, DockTypography type) {
     if (_activeThreadId == null) {
-      final doriLabel = widget.profileName ?? 'Dori';
+      final doriLabel = _profileName ?? 'Dori';
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.chat_bubble_outline,
-                size: 40,
-                color: theme.colorScheme.primary,
+              DoriAvatar(
+                name: doriLabel,
+                size: DockMetrics.avatarSizeEmptyState,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
                 'Ask $doriLabel anything',
-                style: theme.textTheme.titleMedium,
+                style: type.title3,
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
               Text(
                 'Start a conversation below with text, voice or files.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: type.callout.copyWith(color: colors.secondaryLabel),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -439,7 +533,7 @@ class ThreadScreenState extends State<ThreadScreen> {
               Text(
                 _errorMessage!,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium,
+                style: type.callout.copyWith(color: colors.secondaryLabel),
               ),
               const SizedBox(height: 16),
               OutlinedButton(
@@ -456,9 +550,14 @@ class ThreadScreenState extends State<ThreadScreen> {
       return RefreshIndicator(
         onRefresh: () => _loadThread(markSeen: true),
         child: ListView(
-          children: const [
-            SizedBox(height: 120),
-            Center(child: Text('No messages yet.')),
+          children: [
+            const SizedBox(height: 120),
+            Center(
+              child: Text(
+                'No messages yet.',
+                style: type.callout.copyWith(color: colors.secondaryLabel),
+              ),
+            ),
           ],
         ),
       );
@@ -473,24 +572,24 @@ class ThreadScreenState extends State<ThreadScreen> {
           center: _latestPageKey,
           slivers: [
             if (_olderCursor != null)
-              SliverToBoxAdapter(child: _buildOlderHeader(theme)),
+              SliverToBoxAdapter(child: _buildOlderHeader(colors, type)),
             // Slivers before the center lay out upward, nearest message first.
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               sliver: SliverList.builder(
                 itemCount: _olderCount,
                 itemBuilder: (context, index) => Padding(
-                  padding: const EdgeInsets.only(top: 14),
+                  padding: const EdgeInsets.only(top: 12),
                   child: _buildMessage(_messages[_olderCount - 1 - index]),
                 ),
               ),
             ),
             SliverPadding(
               key: _latestPageKey,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
               sliver: SliverList.separated(
                 itemCount: _messages.length - _olderCount,
-                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
                 itemBuilder: (context, index) =>
                     _buildMessage(_messages[_olderCount + index]),
               ),
@@ -508,33 +607,71 @@ class ThreadScreenState extends State<ThreadScreen> {
       apiClient: widget.apiClient,
       onOpenBlob: _handleOpenBlob,
       onOpenUrl: _handleOpenUrl,
+      doriName: _profileName ?? 'Dori',
       onSpeakReply: speakCallback != null ? () => speakCallback(message) : null,
       isSpeaking: widget.speakingMessageId == message.id,
     );
   }
 
-  Widget _buildOlderHeader(ThemeData theme) {
+  Widget _buildOlderHeader(DockColors colors, DockTypography type) {
     final error = _olderError;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: Column(
-        children: [
-          if (error != null)
-            Text(
-              error,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (error != null) ...[
+              Text(
+                error,
+                textAlign: TextAlign.center,
+                style: type.caption.copyWith(color: colors.error),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Container(
+              decoration: BoxDecoration(
+                color: colors.secondaryBackground,
+                borderRadius: BorderRadius.circular(DockMetrics.badgeRadius),
+                border: Border.all(color: colors.separator, width: 0.5),
+              ),
+              child: TextButton(
+                key: const Key('thread_load_older_button'),
+                onPressed: _loadingOlder ? null : _loadOlder,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(44, 34),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  textStyle: type.caption.copyWith(fontWeight: FontWeight.w500),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_loadingOlder) ...[
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          color: colors.secondaryLabel,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      _loadingOlder
+                          ? 'Loading earlier messages…'
+                          : 'Load earlier messages',
+                    ),
+                  ],
+                ),
               ),
             ),
-          TextButton(
-            key: const Key('thread_load_older_button'),
-            onPressed: _loadingOlder ? null : _loadOlder,
-            child: Text(
-              _loadingOlder ? 'Loading earlier messages…' : 'Load earlier messages',
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

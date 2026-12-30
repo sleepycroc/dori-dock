@@ -1,11 +1,13 @@
 // allow: SIZE_OK — cohesive ThreadsScreen stateful widget owning Dori switcher, search query, section grouping, and live refresh
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 import '../../core/events.dart';
+import '../../core/theme/dock_theme.dart';
 import '../composer/composer.dart';
 import 'thread_widgets.dart';
 
@@ -40,6 +42,7 @@ class ThreadsScreen extends StatefulWidget {
 
 class _ThreadsScreenState extends State<ThreadsScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   StreamSubscription<BridgeEvent>? _eventsSub;
   Timer? _searchDebounce;
 
@@ -49,6 +52,7 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
   String? _errorMessage;
   bool _loading = true;
   String _appliedQuery = '';
+  bool _searchFocused = false;
   int _profileRevision = 0;
   int _threadsRevision = 0;
 
@@ -64,14 +68,25 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
   @override
   void initState() {
     super.initState();
+    _searchFocusNode.addListener(_handleSearchFocus);
     _eventsSub = widget.apiClient.events.listen(_handleEvent);
     unawaited(_loadProfilesAndThreads());
+  }
+
+  void _handleSearchFocus() {
+    if (!mounted) return;
+    setState(() {
+      _searchFocused = _searchFocusNode.hasFocus;
+    });
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
     unawaited(_eventsSub?.cancel());
+    _searchFocusNode
+      ..removeListener(_handleSearchFocus)
+      ..dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -291,23 +306,26 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     final selectedProfile = _selectedProfile;
     final macName = widget.apiClient.pairing?.macName ?? 'Mac';
 
     return Scaffold(
+      backgroundColor: colors.groupedBackground,
       appBar: AppBar(
-        title: _buildProfileTitle(theme, selectedProfile, macName),
+        backgroundColor: colors.groupedBackground,
+        title: _buildProfileTitle(colors, type, selectedProfile, macName),
         actions: [
           IconButton(
             tooltip: 'Paired devices',
             onPressed: () => Navigator.of(context).pushNamed('/devices'),
-            icon: const Icon(Icons.devices),
+            icon: const Icon(CupertinoIcons.device_phone_portrait, size: 20),
           ),
           IconButton(
             tooltip: 'Settings',
             onPressed: () => Navigator.of(context).pushNamed('/settings'),
-            icon: const Icon(Icons.settings),
+            icon: const Icon(CupertinoIcons.gear, size: 20),
           ),
         ],
       ),
@@ -315,39 +333,10 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: TextField(
-                key: const Key('threads_search_field'),
-                controller: _searchController,
-                onChanged: _onSearchChanged,
-                textInputAction: TextInputAction.search,
-                onSubmitted: (value) {
-                  _searchDebounce?.cancel();
-                  _appliedQuery = value;
-                  unawaited(_loadThreads());
-                },
-                decoration: InputDecoration(
-                  hintText: 'Search conversations',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          tooltip: 'Clear search',
-                          onPressed: _clearSearch,
-                          icon: const Icon(Icons.clear),
-                        )
-                      : null,
-                  isDense: true,
-                  filled: true,
-                  fillColor: theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.45),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: _buildSidebarSearchField(colors, type),
             ),
-            Expanded(child: _buildThreadsBody(theme, selectedProfile)),
+            Expanded(child: _buildThreadsBody(colors, type, selectedProfile)),
           ],
         ),
       ),
@@ -356,23 +345,108 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
           : FloatingActionButton.extended(
               key: const Key('threads_new_conversation_button'),
               onPressed: () => _openThread(null),
-              icon: const Icon(Icons.edit_outlined),
+              icon: const Icon(CupertinoIcons.square_pencil, size: 18),
               label: const Text('New conversation'),
             ),
     );
   }
 
+  Widget _buildSidebarSearchField(DockColors colors, DockTypography type) {
+    final borderColor = _searchFocused
+        ? colors.composerFocusedBorder
+        : colors.composerUnfocusedBorder;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.secondaryGroupedBackground,
+        borderRadius: BorderRadius.circular(DockMetrics.searchFieldRadius),
+        border: Border.all(color: borderColor),
+      ),
+      child: TextField(
+        key: const Key('threads_search_field'),
+        controller: _searchController,
+        focusNode: _searchFocusNode,
+        onChanged: _onSearchChanged,
+        textInputAction: TextInputAction.search,
+        style: type.callout.copyWith(color: colors.label),
+        onSubmitted: (value) {
+          _searchDebounce?.cancel();
+          _appliedQuery = value;
+          unawaited(_loadThreads());
+        },
+        decoration: InputDecoration(
+          hintText: 'Search threads',
+          hintStyle: type.callout.copyWith(color: colors.tertiaryLabel),
+          prefixIcon: Icon(
+            CupertinoIcons.search,
+            size: 16,
+            color: colors.secondaryLabel,
+          ),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 36,
+            minHeight: 36,
+          ),
+          suffixIcon: _searchController.text.isNotEmpty
+              ? IconButton(
+                  tooltip: 'Clear search',
+                  onPressed: _clearSearch,
+                  icon: Icon(
+                    CupertinoIcons.xmark_circle_fill,
+                    size: 16,
+                    color: colors.secondaryLabel,
+                  ),
+                )
+              : null,
+          isDense: true,
+          filled: false,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 9,
+          ),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+        ),
+      ),
+    );
+  }
+
   Widget _buildProfileTitle(
-    ThemeData theme,
+    DockColors colors,
+    DockTypography type,
     ChatProfile? selected,
     String fallbackTitle,
   ) {
     if (_profiles.isEmpty || selected == null) {
-      return Text(fallbackTitle);
+      return Text(fallbackTitle, style: type.headline);
     }
+    final labelRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DoriAvatar(name: selected.name, size: DockMetrics.avatarSizeSmall),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            selected.name,
+            overflow: TextOverflow.ellipsis,
+            style: type.headline,
+          ),
+        ),
+        if (_profiles.length > 1) ...[
+          const SizedBox(width: 4),
+          Icon(
+            CupertinoIcons.chevron_up_chevron_down,
+            size: 13,
+            color: colors.secondaryLabel,
+          ),
+        ],
+      ],
+    );
+
     if (_profiles.length == 1) {
-      return Text(selected.name);
+      return labelRow;
     }
+
     return PopupMenuButton<String>(
       key: const Key('dori_profile_switcher'),
       tooltip: 'Switch Dori',
@@ -384,42 +458,41 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
             value: profile.id,
             child: Row(
               children: [
-                Icon(
-                  profile.id == selected.id ? Icons.check : null,
-                  size: 18,
-                  color: theme.colorScheme.primary,
+                SizedBox(
+                  width: 18,
+                  child: profile.id == selected.id
+                      ? Icon(
+                          CupertinoIcons.checkmark,
+                          size: 15,
+                          color: colors.accent,
+                        )
+                      : null,
                 ),
                 const SizedBox(width: 8),
-                Text(profile.name),
+                DoriAvatar(name: profile.name, size: 20),
+                const SizedBox(width: 8),
+                Text(profile.name, style: type.body),
               ],
             ),
           ),
       ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                selected.name,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleLarge,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.unfold_more,
-              size: 20,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: DockMetrics.minTouchTarget,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: labelRow,
         ),
       ),
     );
   }
 
-  Widget _buildThreadsBody(ThemeData theme, ChatProfile? selectedProfile) {
+  Widget _buildThreadsBody(
+    DockColors colors,
+    DockTypography type,
+    ChatProfile? selectedProfile,
+  ) {
     if (_loading && _threads == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -433,7 +506,7 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
               Text(
                 _errorMessage!,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium,
+                style: type.callout.copyWith(color: colors.secondaryLabel),
               ),
               const SizedBox(height: 16),
               OutlinedButton(
@@ -450,14 +523,28 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
       return RefreshIndicator(
         onRefresh: _loadProfilesAndThreads,
         child: ListView(
-          children: const [
-            SizedBox(height: 120),
+          children: [
+            const SizedBox(height: 120),
             Center(
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 24),
-                child: Text(
-                  'Add a profile in dori-dock settings on your Mac.',
-                  textAlign: TextAlign.center,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.bubble_left_bubble_right,
+                      size: 36,
+                      color: colors.secondaryLabel,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Add a profile in dori-dock settings on your Mac.',
+                      textAlign: TextAlign.center,
+                      style: type.callout.copyWith(
+                        color: colors.secondaryLabel,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -477,9 +564,7 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
             Center(
               child: Text(
                 hasQuery ? 'No results.' : 'No conversations yet.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: type.callout.copyWith(color: colors.secondaryLabel),
               ),
             ),
           ],
@@ -507,25 +592,18 @@ class _ThreadsScreenState extends State<ThreadsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
         children: [
           for (var s = 0; s < sections.length; s++) ...[
-            if (s > 0) const SizedBox(height: 18),
-            Padding(
-              key: Key('threads_section_${sections[s].$1}'),
-              padding: const EdgeInsets.only(left: 4, bottom: 8),
-              child: Text(
-                '${sections[s].$2} (${sections[s].$3.length})',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+            if (s > 0) const SizedBox(height: 16),
+            DockGroupedSection(
+              header: '${sections[s].$2} (${sections[s].$3.length})',
+              headerKey: Key('threads_section_${sections[s].$1}'),
+              children: [
+                for (final thread in sections[s].$3)
+                  ThreadRowTile(
+                    thread: thread,
+                    onTap: () => _openThread(thread),
+                  ),
+              ],
             ),
-            for (var i = 0; i < sections[s].$3.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              ThreadRowTile(
-                thread: sections[s].$3[i],
-                onTap: () => _openThread(sections[s].$3[i]),
-              ),
-            ],
           ],
         ],
       ),
@@ -551,13 +629,21 @@ class _NewConversationFallbackScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final builder = composerBuilder;
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(title: const Text('New conversation')),
       body: SafeArea(
         child: Column(
           children: [
-            const Expanded(
-              child: Center(child: Text('Send a message to start a conversation.')),
+            Expanded(
+              child: Center(
+                child: Text(
+                  'Send a message to start a conversation.',
+                  style: type.callout.copyWith(color: colors.secondaryLabel),
+                ),
+              ),
             ),
             if (builder != null)
               builder(profile: profile.id, thread: null, onSent: onSent)

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/theme/dock_theme.dart';
 
 Future<void> confirmLocalErase(
   BuildContext context,
@@ -33,7 +34,7 @@ Future<void> confirmLocalErase(
         TextButton(
           onPressed: () => Navigator.of(dialog).pop(true),
           style: TextButton.styleFrom(
-            foregroundColor: Theme.of(dialog).colorScheme.error,
+            foregroundColor: dialog.dockColors.error,
           ),
           child: const Text('Remove from this phone only'),
         ),

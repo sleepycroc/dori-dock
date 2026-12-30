@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 import '../../core/pairing_state.dart';
+import '../../core/theme/dock_theme.dart';
 
 class NumberedFileSegment {
   const NumberedFileSegment({
@@ -37,11 +39,11 @@ class FileSegmentView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final type = context.dockTypography;
     final icon = switch (numbered.kind) {
-      ChatAttachmentKind.image => Icons.image_outlined,
+      ChatAttachmentKind.image => CupertinoIcons.photo,
       ChatAttachmentKind.video => Icons.videocam_outlined,
-      ChatAttachmentKind.file => Icons.attach_file,
+      ChatAttachmentKind.file => CupertinoIcons.paperclip,
     };
 
     return Column(
@@ -64,26 +66,28 @@ class FileSegmentView extends StatelessWidget {
         ],
         Material(
           color: chipBackground,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(DockMetrics.tokenRadius),
           child: InkWell(
             key: Key('file_token_${numbered.blob.sha256}'),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(DockMetrics.tokenRadius),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 16, color: chipForeground),
-                  const SizedBox(width: 6),
+                  Icon(icon, size: 15, color: chipForeground),
+                  const SizedBox(width: 5),
                   Flexible(
                     child: Text(
                       '${numbered.token} ${numbered.blob.name}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
+                      style: type.callout.copyWith(
                         color: chipForeground,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
+                        decoration: TextDecoration.underline,
+                        decorationColor: chipForeground,
                       ),
                     ),
                   ),
@@ -163,7 +167,7 @@ class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = context.dockColors;
     final data = _bytes;
     if (data != null) {
       return Image.memory(
@@ -172,16 +176,16 @@ class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
         height: 140,
         fit: BoxFit.cover,
         errorBuilder: (_, _, _) =>
-            _placeholder(scheme, Icons.broken_image_outlined),
+            _placeholder(colors, CupertinoIcons.exclamationmark_triangle),
       );
     }
     if (_failed) {
-      return _placeholder(scheme, Icons.image_not_supported_outlined);
+      return _placeholder(colors, CupertinoIcons.photo);
     }
     return Container(
       width: 220,
       height: 140,
-      color: scheme.surfaceContainerHighest,
+      color: colors.tertiaryFill,
       alignment: Alignment.center,
       child: const SizedBox(
         width: 20,
@@ -191,13 +195,13 @@ class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
     );
   }
 
-  Widget _placeholder(ColorScheme scheme, IconData icon) {
+  Widget _placeholder(DockColors colors, IconData icon) {
     return Container(
       width: 220,
       height: 100,
-      color: scheme.surfaceContainerHighest,
+      color: colors.tertiaryFill,
       alignment: Alignment.center,
-      child: Icon(icon, color: scheme.onSurfaceVariant),
+      child: Icon(icon, color: colors.secondaryLabel),
     );
   }
 }

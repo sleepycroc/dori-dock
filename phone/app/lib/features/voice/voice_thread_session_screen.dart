@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 import '../../core/pairing_state.dart';
+import '../../core/theme/dock_theme.dart';
 import '../composer/attachment_picker.dart';
 import '../composer/composer.dart';
 import '../composer/pending_send.dart';
@@ -19,6 +21,7 @@ class VoiceThreadSessionScreen extends StatefulWidget {
     required this.apiClient,
     required this.profile,
     this.profileName,
+    this.onProfileNameResolved,
     this.threadId,
     this.initialTitle,
     this.attachmentOpener = const PlatformAttachmentOpener(),
@@ -32,6 +35,7 @@ class VoiceThreadSessionScreen extends StatefulWidget {
   final BridgeApiClient apiClient;
   final String profile;
   final String? profileName;
+  final void Function(String name)? onProfileNameResolved;
   final String? threadId;
   final String? initialTitle;
   final AttachmentOpener attachmentOpener;
@@ -187,6 +191,7 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
         apiClient: widget.apiClient,
         profile: widget.profile,
         profileName: widget.profileName,
+        onProfileNameResolved: widget.onProfileNameResolved,
         threadId: widget.threadId,
         initialTitle: widget.initialTitle,
         attachmentOpener: widget.attachmentOpener,
@@ -198,20 +203,27 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
             listenable: Listenable.merge([_voiceController, _composerSending]),
             builder: (context, _) {
               final active = _voiceController.isActive;
+              final colors = context.dockColors;
               return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: TextButton.icon(
+                padding: const EdgeInsets.only(left: 4, right: 4),
+                child: IconButton(
                   key: const Key('thread_header_voice_button'),
+                  tooltip: active ? 'In conversation' : 'Conversation',
+                  constraints: const BoxConstraints(
+                    minWidth: DockMetrics.minTouchTarget,
+                    minHeight: DockMetrics.minTouchTarget,
+                  ),
+                  padding: EdgeInsets.zero,
                   onPressed: !active && _composerSending.value
                       ? null
                       : _toggleVoiceConversation,
+                  color: active ? colors.accent : colors.secondaryLabel,
                   icon: Icon(
                     active
-                        ? Icons.record_voice_over
-                        : Icons.headset_mic_outlined,
-                    size: 18,
+                        ? CupertinoIcons.waveform_circle_fill
+                        : CupertinoIcons.headphones,
+                    size: 22,
                   ),
-                  label: Text(active ? 'In conversation' : 'Conversation'),
                 ),
               );
             },

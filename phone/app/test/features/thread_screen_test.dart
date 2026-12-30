@@ -172,7 +172,13 @@ void main() {
       expect(find.text('Lane report'), findsOneWidget);
       expect(find.text('fix-login'), findsOneWidget);
       expect(find.byKey(const Key('message_dori_m_dori')), findsOneWidget);
-      expect(find.text('Dori'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('message_dori_m_dori')),
+          matching: find.text('Work Dori'),
+        ),
+        findsOneWidget,
+      );
 
       // File tokens, inline thumbnail, and missing file indicator.
       expect(find.text('[Image1] screen.png'), findsOneWidget);

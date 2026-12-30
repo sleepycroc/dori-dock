@@ -1,10 +1,12 @@
 // allow: SIZE_OK — cohesive DevicesScreen widget with live refresh and revoke confirmation
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/pairing_state.dart';
+import '../../core/theme/dock_theme.dart';
 import 'disconnect_self.dart';
 
 class DevicesScreen extends StatefulWidget {
@@ -89,6 +91,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
+        final dialogColors = dialogContext.dockColors;
         return AlertDialog(
           title: const Text('Disconnect'),
           content: Text(
@@ -104,8 +107,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(dialogContext).colorScheme.error,
-                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+                backgroundColor: dialogColors.error,
+                foregroundColor: dialogColors.onAccent,
               ),
               child: const Text('Disconnect'),
             ),
@@ -167,14 +170,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     return Scaffold(
-      appBar: AppBar(title: const Text('Paired devices')),
-      body: _buildBody(theme),
+      backgroundColor: colors.groupedBackground,
+      appBar: AppBar(
+        backgroundColor: colors.groupedBackground,
+        title: const Text('Paired devices'),
+      ),
+      body: _buildBody(colors, type),
     );
   }
 
-  Widget _buildBody(ThemeData theme) {
+  Widget _buildBody(DockColors colors, DockTypography type) {
     if (_loading && _devices == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -189,7 +197,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               Text(
                 _errorMessage!,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium,
+                style: type.callout.copyWith(color: colors.secondaryLabel),
               ),
               const SizedBox(height: 16),
               OutlinedButton(
@@ -207,9 +215,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
       return RefreshIndicator(
         onRefresh: _loadDevices,
         child: ListView(
-          children: const [
-            SizedBox(height: 120),
-            Center(child: Text('No paired devices.')),
+          children: [
+            const SizedBox(height: 120),
+            Center(
+              child: Text(
+                'No paired devices.',
+                style: type.callout.copyWith(color: colors.secondaryLabel),
+              ),
+            ),
           ],
         ),
       );
@@ -217,99 +230,90 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
     return RefreshIndicator(
       onRefresh: _loadDevices,
-      child: ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: list.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final device = list[index];
-          final isRevoking = _revokingDeviceId == device.id;
-          return Card(
-            margin: EdgeInsets.zero,
-            elevation: 0,
-            color: theme.colorScheme.surfaceContainerLow,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: theme.colorScheme.outlineVariant),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          DockGroupedSection(
+            header: 'Devices (${list.length})',
+            children: [
+              for (final device in list)
+                _buildDeviceRow(colors, type, device),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeviceRow(
+    DockColors colors,
+    DockTypography type,
+    DeviceInfo device,
+  ) {
+    final isRevoking = _revokingDeviceId == device.id;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              CupertinoIcons.device_phone_portrait,
+              size: 20,
+              color: device.current ? colors.accent : colors.secondaryLabel,
             ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              device.name,
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            if (device.current)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.secondaryContainer,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  'This device',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color:
-                                        theme.colorScheme.onSecondaryContainer,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      TextButton(
-                        key: Key('disconnect_device_${device.id}'),
-                        onPressed: isRevoking
-                            ? null
-                            : () => _confirmAndDisconnect(device),
-                        style: TextButton.styleFrom(
-                          foregroundColor: theme.colorScheme.error,
-                        ),
-                        child: isRevoking
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('Disconnect'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${_platformLabel(device.platform)} · '
-                    'Last connected ${_formatTimestamp(device.lastSeenAt)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      device.name,
+                      style: type.body.copyWith(fontWeight: FontWeight.w600),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Keep paired: ${device.retention.label}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
+                    if (device.current)
+                      DockCapsuleBadge(
+                        label: 'This device',
+                        tint: colors.accent,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${_platformLabel(device.platform)} · '
+                  'Last connected ${_formatTimestamp(device.lastSeenAt)}',
+                  style: type.caption.copyWith(color: colors.secondaryLabel),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Keep paired: ${device.retention.label}',
+                  style: type.caption.copyWith(color: colors.secondaryLabel),
+                ),
+              ],
             ),
-          );
-        },
+          ),
+          TextButton(
+            key: Key('disconnect_device_${device.id}'),
+            onPressed: isRevoking ? null : () => _confirmAndDisconnect(device),
+            style: TextButton.styleFrom(
+              foregroundColor: colors.error,
+            ),
+            child: isRevoking
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Disconnect'),
+          ),
+        ],
       ),
     );
   }

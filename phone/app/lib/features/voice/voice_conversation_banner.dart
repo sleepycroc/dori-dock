@@ -1,5 +1,7 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme/dock_theme.dart';
 import 'voice_conversation_controller.dart';
 
 class VoiceConversationBanner extends StatelessWidget {
@@ -18,28 +20,52 @@ class VoiceConversationBanner extends StatelessWidget {
         if (!controller.isActive) {
           return const SizedBox.shrink();
         }
-        final theme = Theme.of(context);
-        final scheme = theme.colorScheme;
+        final colors = context.dockColors;
+        final type = context.dockTypography;
         final phase = controller.phase;
-        final icon = switch (phase) {
-          VoiceConversationPhase.listening => Icons.mic,
-          VoiceConversationPhase.countdown => Icons.timer_outlined,
-          VoiceConversationPhase.review => Icons.edit_note,
-          VoiceConversationPhase.sending => Icons.upload_outlined,
-          VoiceConversationPhase.waitingForConnection =>
-            Icons.cloud_off_outlined,
-          VoiceConversationPhase.thinking => Icons.psychology_outlined,
-          VoiceConversationPhase.speaking => Icons.volume_up,
-          VoiceConversationPhase.idle => Icons.mic_none,
+        final (IconData icon, Color tint) = switch (phase) {
+          VoiceConversationPhase.listening => (
+            CupertinoIcons.waveform,
+            colors.accent,
+          ),
+          VoiceConversationPhase.countdown => (
+            CupertinoIcons.clock,
+            colors.accent,
+          ),
+          VoiceConversationPhase.review => (
+            CupertinoIcons.square_pencil,
+            colors.accent,
+          ),
+          VoiceConversationPhase.sending => (
+            CupertinoIcons.arrow_up_circle_fill,
+            colors.accent,
+          ),
+          VoiceConversationPhase.waitingForConnection => (
+            CupertinoIcons.wifi_slash,
+            colors.waiting,
+          ),
+          VoiceConversationPhase.thinking => (
+            CupertinoIcons.arrow_2_circlepath,
+            colors.working,
+          ),
+          VoiceConversationPhase.speaking => (
+            CupertinoIcons.speaker_2,
+            colors.done,
+          ),
+          VoiceConversationPhase.idle => (
+            CupertinoIcons.mic,
+            colors.secondaryLabel,
+          ),
         };
 
         return Container(
           key: const Key('voice_conversation_banner'),
-          margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: scheme.primaryContainer,
+            color: colors.secondaryBackground,
             borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.separator, width: 0.5),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -47,16 +73,13 @@ class VoiceConversationBanner extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(icon, size: 20, color: scheme.onPrimaryContainer),
+                  Icon(icon, size: 17, color: tint),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       controller.phaseLabel,
                       key: const Key('voice_conversation_phase_label'),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: scheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: type.headline.copyWith(fontSize: 15),
                     ),
                   ),
                   if (phase == VoiceConversationPhase.countdown ||
@@ -69,9 +92,13 @@ class VoiceConversationBanner extends StatelessWidget {
                     const SizedBox(width: 4),
                   ],
                   if (phase == VoiceConversationPhase.review) ...[
-                    FilledButton.tonal(
+                    FilledButton(
                       key: const Key('voice_conversation_send_button'),
                       onPressed: controller.sendNow,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
                       child: const Text('Send'),
                     ),
                     const SizedBox(width: 4),
@@ -84,13 +111,16 @@ class VoiceConversationBanner extends StatelessWidget {
                     ),
                     const SizedBox(width: 4),
                   ],
-                  FilledButton(
+                  OutlinedButton(
                     key: const Key('voice_conversation_end_button'),
                     onPressed: controller.endConversation,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: scheme.error,
-                      foregroundColor: scheme.onError,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.error,
+                      side: BorderSide(
+                        color: colors.error.withValues(alpha: 0.4),
+                      ),
                       visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     child: const Text('Finish'),
                   ),
@@ -103,9 +133,7 @@ class VoiceConversationBanner extends StatelessWidget {
                   key: const Key('voice_conversation_transcript'),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                  ),
+                  style: type.callout.copyWith(color: colors.label),
                 ),
               ],
             ],

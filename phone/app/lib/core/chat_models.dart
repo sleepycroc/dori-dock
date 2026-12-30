@@ -156,12 +156,14 @@ class ChatThread {
 
 enum ChatMessageRole {
   owner,
+  requester,
   dori,
   lane,
   system;
 
   static ChatMessageRole fromWire(String raw) => switch (raw) {
     'owner' => ChatMessageRole.owner,
+    'requester' => ChatMessageRole.requester,
     'dori' => ChatMessageRole.dori,
     'lane' => ChatMessageRole.lane,
     'system' || 'requester' => ChatMessageRole.system,
