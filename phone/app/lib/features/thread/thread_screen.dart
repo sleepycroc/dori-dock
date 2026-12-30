@@ -10,6 +10,7 @@ import '../../core/events.dart';
 import '../../core/pairing_state.dart';
 import '../../core/theme/dock_theme.dart';
 import '../composer/composer.dart';
+import '../threads/thread_widgets.dart';
 import 'attachment_opener.dart';
 import 'message_widgets.dart';
 
@@ -335,15 +336,26 @@ class ThreadScreenState extends State<ThreadScreen> {
         (_activeThreadId == null ? 'New conversation' : 'Conversation');
     final composerBuilder = widget.composerBuilder;
     final profileName = widget.profileName?.trim();
-    final status = _thread?.status;
+    final thread = _thread;
+    final status = thread?.status;
+    final customStatusName = thread?.customStatusName;
     final hasSubtitle =
         (profileName != null && profileName.isNotEmpty) || status != null;
+    final hasBadges = thread != null && _hasHeaderBadges(thread);
     final textScaler = MediaQuery.textScalerOf(context);
     // Room for a title that wraps to its second line above the subtitle.
     final headerHeight = max(
       kToolbarHeight,
       _lineHeight(textScaler, type.headline) * 2 +
           (hasSubtitle ? 2 + _lineHeight(textScaler, type.caption) : 0) +
+          (hasBadges
+              ? 4 +
+                    max(
+                      _lineHeight(textScaler, type.caption),
+                      _lineHeight(textScaler, type.caption2) +
+                          DockMetrics.badgePadding.vertical,
+                    )
+              : 0) +
           12,
     );
 
@@ -393,14 +405,18 @@ class ThreadScreenState extends State<ThreadScreen> {
                         width: DockMetrics.statusDotSize,
                         height: DockMetrics.statusDotSize,
                         decoration: BoxDecoration(
-                          color: colors.statusTint(status),
+                          color: customStatusName == null
+                              ? colors.statusTint(status)
+                              : colors.customStatusTint(
+                                  thread?.customStatusColor,
+                                ),
                           shape: BoxShape.circle,
                         ),
                       ),
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      status.label,
+                      customStatusName ?? status.label,
                       key: const Key('thread_header_status_text'),
                       maxLines: 1,
                       style: type.caption.copyWith(
@@ -410,6 +426,10 @@ class ThreadScreenState extends State<ThreadScreen> {
                   ],
                 ],
               ),
+            ],
+            if (hasBadges) ...[
+              const SizedBox(height: 4),
+              _buildHeaderBadges(thread, colors, type),
             ],
           ],
         ),
@@ -436,6 +456,53 @@ class ThreadScreenState extends State<ThreadScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  static bool _hasHeaderBadges(ChatThread thread) =>
+      thread.isSlack ||
+      thread.slackOwnerMention ||
+      thread.slackLinked ||
+      thread.openTodoCount > 0 ||
+      thread.labels.isNotEmpty;
+
+  /// The thread's Slack, to-do and label details on one line, as its row in
+  /// the list shows them. It scrolls sideways when they do not fit.
+  Widget _buildHeaderBadges(
+    ChatThread thread,
+    DockColors colors,
+    DockTypography type,
+  ) {
+    final subtitle = thread.slackSubtitle;
+    final items = <Widget>[
+      if (thread.isSlack) DockCapsuleBadge(label: 'Slack', tint: colors.slack),
+      if (thread.slackOwnerMention)
+        Semantics(
+          label: 'Owner mention',
+          child: DockCapsuleBadge(label: '@you', tint: colors.ownerMention),
+        ),
+      if (subtitle != null)
+        Text(
+          subtitle,
+          maxLines: 1,
+          style: type.caption.copyWith(color: colors.secondaryLabel),
+        ),
+      if (thread.openTodoCount > 0)
+        SlackTodoCountBadge(count: thread.openTodoCount),
+      if (thread.slackLinked) const SlackLinkedMarker(),
+      if (thread.labels.isNotEmpty) ThreadLabelChips(labels: thread.labels),
+    ];
+    return SingleChildScrollView(
+      key: const Key('thread_header_badges'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            items[i],
+          ],
+        ],
       ),
     );
   }
