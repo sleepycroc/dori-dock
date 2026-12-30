@@ -122,8 +122,7 @@ final class HistorySelection {
         guard let (start, end) = ordered(), let place = places[view.messageId],
               let first = places[start.messageId], let last = places[end.messageId],
               first...last ~= place else { return NSRange(location: 0, length: 0) }
-        return (view.string as NSString).composedRange(from: place == first ? start.offset : 0,
-                                                       to: place == last ? end.offset : length)
+        return view.characterEdges.range(from: place == first ? start.offset : 0, to: place == last ? end.offset : length)
     }
 
     private func ordered() -> (Position, Position)? {
@@ -157,8 +156,9 @@ final class HistorySelection {
         else { return "" }
         return (first...last).map { place in
             let text = MessageText.attributed(for: messages[place]).string as NSString
-            return text.substring(with: text.composedRange(from: place == first ? start.offset : 0,
-                                                           to: place == last ? end.offset : text.length))
+            let range = MessageText.characterEdges(for: messages[place])
+                .range(from: place == first ? start.offset : 0, to: place == last ? end.offset : text.length)
+            return text.substring(with: range)
         }.joined(separator: "\n")
     }
 
@@ -257,33 +257,48 @@ final class HistorySelection {
     }
 }
 
-extension NSString {
-    /// The range from `lower` to `upper`, clamped to the string and widened so that neither end falls inside a
-    /// character: an emoji, a letter with combining marks, or a CRLF line break.
-    func composedRange(from lower: Int, to upper: Int) -> NSRange {
+/// The edges of a text's characters as UTF-16 offsets. A character is an extended grapheme cluster (UAX #29): an
+/// emoji with its modifiers, a letter with its marks, or a CRLF line break, while a mark after a line break stands
+/// alone.
+struct CharacterEdges {
+    private let offsets: [Int]
+
+    init(_ text: String) {
+        var offsets = [0]
+        var offset = 0
+        for character in text {
+            offset += character.utf16.count
+            offsets.append(offset)
+        }
+        self.offsets = offsets
+    }
+
+    var length: Int { offsets[offsets.count - 1] }
+
+    /// The character at `index`, an offset inside the text.
+    func character(at index: Int) -> NSRange {
+        let place = last(atMost: index)
+        return NSRange(location: offsets[place], length: offsets[place + 1] - offsets[place])
+    }
+
+    /// The range from `lower` to `upper`, clamped to the text and widened to whole characters.
+    func range(from lower: Int, to upper: Int) -> NSRange {
         let lower = max(min(lower, length), 0)
         let upper = max(min(upper, length), lower)
-        let start = lower < length ? characterRange(at: lower).location : lower
-        let end = upper > 0 && upper < length ? NSMaxRange(characterRange(at: upper - 1)) : upper
-        return NSRange(location: start, length: max(end, start) - start)
+        let start = offsets[last(atMost: lower)]
+        let place = last(atMost: upper)
+        let end = offsets[place] == upper ? upper : offsets[place + 1]
+        return NSRange(location: start, length: end - start)
     }
 
-    /// The whole character at `index`. A composed character sequence leaves CR and LF apart, though together
-    /// they break a line once. Only a CR and an LF that stand alone, side by side, make one.
-    func characterRange(at index: Int) -> NSRange {
-        let range = rangeOfComposedCharacterSequence(at: index)
-        guard range.length == 1 else { return range }
-        let unit = range.location
-        if character(at: unit) == 0x0A, unit > 0, character(at: unit - 1) == 0x0D, isAlone(unit - 1) {
-            return NSRange(location: unit - 1, length: 2)
+    /// Where in `offsets` the largest offset not above `value` is.
+    private func last(atMost value: Int) -> Int {
+        var low = 0
+        var high = offsets.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if offsets[middle] <= value { low = middle } else { high = middle - 1 }
         }
-        if character(at: unit) == 0x0D, unit + 1 < length, character(at: unit + 1) == 0x0A, isAlone(unit + 1) {
-            return NSRange(location: unit, length: 2)
-        }
-        return range
-    }
-
-    private func isAlone(_ unit: Int) -> Bool {
-        rangeOfComposedCharacterSequence(at: unit) == NSRange(location: unit, length: 1)
+        return low
     }
 }

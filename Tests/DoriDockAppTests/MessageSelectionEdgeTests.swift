@@ -65,7 +65,7 @@ struct MessageSelectionEdgeTests {
         let text = "a\r\nb" as NSString
         for lower in 0...text.length {
             for upper in lower...text.length {
-                let range = text.composedRange(from: lower, to: upper)
+                let range = CharacterEdges(text as String).range(from: lower, to: upper)
                 #expect(range.location != 2 && NSMaxRange(range) != 2, "\(lower)..<\(upper) gave \(range)")
             }
         }
@@ -84,11 +84,12 @@ struct MessageSelectionEdgeTests {
         #expect(history.selectedRange(of: "drag-0") == NSRange(location: 0, length: 7))
     }
 
-    @Test(arguments: [("a\r\u{301}\nb", [0, 1, 3, 4, 5]), ("a\r\nb", [0, 1, 3, 4])])
+    // A cluster ends after CR or LF, so a mark between them stands alone (UAX #29, GB4 and GB5).
+    @Test(arguments: [("a\r\u{301}\nb", [0, 1, 2, 3, 4, 5]), ("a\r\nb", [0, 1, 3, 4])])
     func rangesWidenToTheNearestCharacterEdges(text: String, edges: [Int]) {
         let string = text as NSString
         for index in 0..<string.length {
-            let range = string.characterRange(at: index)
+            let range = CharacterEdges(text).character(at: index)
             let start = edges.last { $0 <= index } ?? 0
             let end = edges.first { $0 > index } ?? string.length
             #expect(range == NSRange(location: start, length: end - start), "character at \(index)")
@@ -97,8 +98,40 @@ struct MessageSelectionEdgeTests {
             for upper in lower...string.length {
                 let start = edges.last { $0 <= lower } ?? 0
                 let end = edges.first { $0 >= upper } ?? string.length
-                #expect(string.composedRange(from: lower, to: upper) == NSRange(location: start, length: end - start),
+                #expect(CharacterEdges(text).range(from: lower, to: upper) == NSRange(location: start, length: end - start),
                         "\(lower)..<\(upper)")
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func dragAlongALineThatStartsWithAMarkKeepsThePreviousLineBreakOut(panel: Bool) throws {
+        let history = DragHistory(["Alpha\r\n\u{301}Bravo"], panel: panel, role: .requester, source: .slack)
+        defer { history.close() }
+        if panel { history.window.makeKey() }
+        let first = try history.rect("Alpha")
+        let second = first.midY - first.height
+        #expect(try history.drag(CGPoint(x: first.minX - 5, y: second), CGPoint(x: first.maxX + 40, y: second))
+            == "\u{301}Bravo")
+        #expect(history.selectedRange(of: "drag-0") == NSRange(location: 7, length: 6))
+    }
+
+    @Test func rangesEndOnGraphemeClusterEdges() {
+        let texts: [NSString] = ["Alpha\r\n\u{301}Bravo", "Alpha\r\u{301}\nBravo", "Alpha\r\n\r\nBravo", "a\r\nb", "\r\n",
+                                 "A\u{1F600}B", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "e\u{301}",
+                                 "\u{1F1F0}\u{1F1F7}", NSString(characters: [0x61, 0xD83D, 0x62], length: 3), ""]
+        for text in texts {
+            var edges = [0]
+            for character in text as String { edges.append(edges[edges.count - 1] + character.utf16.count) }
+            #expect(edges.last == text.length)
+            let characters = CharacterEdges(text as String)
+            for lower in 0...text.length {
+                for upper in lower...text.length {
+                    let range = characters.range(from: lower, to: upper)
+                    #expect(edges.contains(range.location) && edges.contains(NSMaxRange(range))
+                            && range.location <= lower && NSMaxRange(range) >= upper,
+                            "\(Array((text as String).unicodeScalars).map(\.value)) \(lower)..<\(upper) gave \(range)")
+                }
             }
         }
     }

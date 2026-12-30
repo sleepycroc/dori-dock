@@ -99,6 +99,7 @@ enum MessageText {
         let text: NSAttributedString
         /// The same text laid out apart from any view, which sizes the bubble.
         lazy var measured = LaidOutText(text)
+        lazy var characterEdges = CharacterEdges(text.string)
 
         init(_ message: DockMessage, _ text: NSAttributedString) {
             self.message = message
@@ -120,6 +121,11 @@ enum MessageText {
     @MainActor
     static func measured(_ message: DockMessage) -> LaidOutText {
         entry(for: message).measured
+    }
+
+    @MainActor
+    static func characterEdges(for message: DockMessage) -> CharacterEdges {
+        entry(for: message).characterEdges
     }
 
     @MainActor

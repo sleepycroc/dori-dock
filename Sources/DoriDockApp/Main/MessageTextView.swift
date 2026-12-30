@@ -146,6 +146,7 @@ final class MessageTextNSView: NSView {
     var textContainer: NSTextContainer { text.textContainer }
     private(set) var textContainerInset = NSSize.zero
     private(set) var selectedRange = NSRange(location: 0, length: 0)
+    private(set) var characterEdges = CharacterEdges("")
     private(set) var messageId = ""
     private(set) weak var selection: HistorySelection?
     private let mirror = Mirror(labelWithString: "")
@@ -188,6 +189,7 @@ final class MessageTextNSView: NSView {
         if text !== shown {
             if shown?.isEqual(to: text) != true {
                 self.text.set(text)
+                characterEdges = CharacterEdges(text.string)
                 mirror.stringValue = text.string
                 setAccessibilityValue(text.string)
                 fitFrame()
@@ -309,10 +311,10 @@ final class MessageTextNSView: NSView {
         let index = layoutManager.characterIndex(for: local, in: textContainer,
                                                  fractionOfDistanceBetweenInsertionPoints: &fraction)
         guard index < length else { return length }
-        let string = textStorage.string as NSString
         // The point falls on a whole character: an emoji, a letter with its marks or a CRLF, never part of one.
-        let character = string.characterRange(at: index)
-        let breaksLine = [0x0A, 0x0D, 0x2028, 0x2029].contains(string.character(at: character.location))
+        let character = characterEdges.character(at: index)
+        let first = (textStorage.string as NSString).character(at: character.location)
+        let breaksLine = [0x0A, 0x0D, 0x2028, 0x2029].contains(first)
         return fraction > 0.5 && !breaksLine ? NSMaxRange(character) : character.location
     }
 
