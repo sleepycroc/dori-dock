@@ -25,7 +25,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func fake(dir string, r io.Reader, w io.Writer) error {
+func (fixture *fixture) fake(r io.Reader, w io.Writer) error {
+	dir := fixture.cfg.Home
 	in, out := json.NewDecoder(r), json.NewEncoder(w)
 	path := filepath.Join(dir, "t", "attachments", "copy", "café.txt")
 	snapshot := func() map[string]string {
@@ -66,6 +67,8 @@ func fake(dir string, r io.Reader, w io.Writer) error {
 			case "crash":
 				return io.ErrUnexpectedEOF
 			case "timeout":
+				// Cancel only after the host has dispatched the request and is awaiting a reply.
+				fixture.expire()
 				continue
 			case "finish":
 				if err := emit("thread.done"); err != nil {

@@ -21,11 +21,13 @@ type watchSource struct{ profile, thread string }
 type Timing struct {
 	// Refresh is how often the profiles are read again.
 	Refresh time.Duration
+	// After schedules a profile refresh or a failed watch retry.
+	After func(time.Duration) <-chan time.Time
 	// MinBackoff and MaxBackoff bound the wait before a failed watch or profile read is retried.
 	MinBackoff, MaxBackoff time.Duration
 }
 
-var DefaultTiming = Timing{Refresh: 60 * time.Second, MinBackoff: time.Second, MaxBackoff: 30 * time.Second}
+var DefaultTiming = Timing{After: time.After, Refresh: 60 * time.Second, MinBackoff: time.Second, MaxBackoff: 30 * time.Second}
 
 type adapter struct {
 	client  *dock.Client
