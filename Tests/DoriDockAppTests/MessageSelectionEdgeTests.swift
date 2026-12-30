@@ -48,4 +48,19 @@ struct MessageSelectionEdgeTests {
         #expect(selection.selectedText == "\u{1F600}B")
         #expect(history.selectedRange(of: "drag-0") == NSRange(location: 1, length: 3))
     }
+
+    @Test func slackLinkToLocalFileIsNotClickable() throws {
+        let history = DragHistory(["See [docs](file:///tmp/sample.txt) now"], source: .slack)
+        defer { history.close() }
+        #expect(try history.click("docs") == "")
+        #expect(history.opened.isEmpty && history.openedFiles.isEmpty)
+    }
+
+    @Test func slackWebLinkStillOpens() throws {
+        let history = DragHistory(["See [docs](https://example.com/docs) now"], source: .slack)
+        defer { history.close() }
+        #expect(try history.click("docs") == "")
+        #expect(history.opened == [try #require(URL(string: "https://example.com/docs"))])
+        history.opened.removeAll()
+    }
 }

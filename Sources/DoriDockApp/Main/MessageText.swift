@@ -31,7 +31,7 @@ enum MessageText {
     }
 
     /// Builds the text of `message`. Untrusted requester text stays literal, so it cannot disguise a link.
-    /// Slack text cannot designate files on the owner's Mac, so only other text turns paths into tokens.
+    /// Slack text cannot designate files on the owner's Mac: it turns no paths into tokens and links only to the web.
     static func build(_ message: DockMessage, style: Style, home: String) -> NSAttributedString {
         let segments = message.source == .slack
             ? [.text(message.text)]
@@ -43,7 +43,7 @@ enum MessageText {
                 result.append(NSAttributedString(string: text, attributes: [.font: style.font,
                                                                             .foregroundColor: style.color]))
             case .text(let text):
-                result.append(markdown(text, style: style))
+                result.append(markdown(text, style: style, webLinksOnly: message.source == .slack))
             case .file(let file):
                 result.append(NSAttributedString(string: file.token, attributes: [
                     .font: NSFont.systemFont(ofSize: style.font.pointSize, weight: .medium),
@@ -56,7 +56,7 @@ enum MessageText {
         return result
     }
 
-    private static func markdown(_ text: String, style: Style) -> NSAttributedString {
+    private static func markdown(_ text: String, style: Style, webLinksOnly: Bool) -> NSAttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
         let result = NSMutableAttributedString()
@@ -67,7 +67,7 @@ enum MessageText {
             if intent.contains(.strikethrough) {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             }
-            if let link = run.link {
+            if let link = run.link, !webLinksOnly || ["http", "https"].contains(link.scheme?.lowercased()) {
                 attributes[.link] = link
                 attributes[.foregroundColor] = style.linkColor
                 // A link colored like the text needs another mark.
