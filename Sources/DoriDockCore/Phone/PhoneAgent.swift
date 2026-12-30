@@ -163,7 +163,8 @@ public struct PhoneAgent: Sendable {
     private var daemon: URL { binaries.appendingPathComponent("dori-dock-phone") }
     private var hasDaemon: Bool { FileManager.default.isExecutableFile(atPath: daemon.path) }
 
-    private var usesDefaultRoot: Bool {
+    /// Install and uninstall only manage the account's real dock root, never a scratch `DORI_DOCK_HOME`.
+    public var usesDefaultRoot: Bool {
         let standard = DockPaths(environment: [:], homeDirectory: defaultHome.path)
         return paths.root.standardizedFileURL.path == standard.root.standardizedFileURL.path
     }

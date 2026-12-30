@@ -7,11 +7,15 @@ struct SettingsView: View {
     @State private var editing: DoriProfile?
     @State private var removing: DoriProfile?
     @State private var errorMessage = ""
+    @State private var phone: PhoneSettingsState?
 
     var body: some View {
         Form {
             PreferencesSection()
             VoiceSection(settings: model.settings.voice)
+            if let phone {
+                PhoneSection(state: phone)
+            }
             Section("Dori profiles") {
                 if model.profiles.isEmpty {
                     Text("Add a Dori profile to start a conversation.")
@@ -28,6 +32,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 600, height: 520)
+        .onAppear {
+            if phone == nil { phone = PhoneSettingsState(service: LivePhoneService(paths: model.paths)) }
+        }
         .sheet(isPresented: $adding) { ProfileEditor(profile: nil) }
         .sheet(item: $editing) { profile in ProfileEditor(profile: profile) }
         .alert("Remove profile?", isPresented: Binding(
