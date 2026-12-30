@@ -562,6 +562,7 @@ class ThreadScreenState extends State<ThreadScreen> {
       apiClient: widget.apiClient,
       onOpenBlob: _handleOpenBlob,
       onOpenUrl: _handleOpenUrl,
+      doriName: widget.profileName ?? 'Dori',
       onSpeakReply: speakCallback != null ? () => speakCallback(message) : null,
       isSpeaking: widget.speakingMessageId == message.id,
     );
