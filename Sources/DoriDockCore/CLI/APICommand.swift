@@ -2,6 +2,7 @@ import Foundation
 
 enum APICommand {
     case version, profiles
+    case views(String)
     case threads(String, String, ThreadStatus?)
     case messages(String, String, before: String?, limit: Int)
     case send(String, APISend)
@@ -37,6 +38,7 @@ enum APICommand {
         switch name {
         case "version": self = .version
         case "profiles": self = .profiles
+        case "views": self = try .views(required("--dori"))
         case "threads":
             let status = try take("--status").map {
                 guard let status = ThreadStatus(rawValue: $0) else { throw UsageError(message: "Invalid --status") }
@@ -94,13 +96,18 @@ enum APICommand {
             return try APIOutput.line(["profiles": state.settings.profiles.map { profile -> [String: Any] in
                 ["id": profile.id, "name": profile.name, "selected": profile.id == selected]
             }])
+        case let .views(id):
+            let app = try service(id)
+            try app.sync()
+            return try APIOutput.line(["views": APIOutput.views(app.blocks, threads: app.store.threads())])
         case let .threads(id, query, status):
             let app = try service(id)
             try app.sync()
             let threads = try app.store.threads().filter {
                 (status == nil || status == $0.status) && $0.matches(query)
             }
-            return try APIOutput.line(["threads": threads.map(APIOutput.thread)])
+            let rows = try APIOutput.Rows(app, threads: threads)
+            return try APIOutput.line(["threads": threads.map(rows.thread)])
         case let .messages(id, ref, before, limit):
             let app = try service(id)
             let thread = try app.requireThread(ref)
@@ -115,7 +122,7 @@ enum APICommand {
             let hasMore = page.count < history.count
             let copies = try APIOutput.Copies(paths: paths, profile: profile(id))
             return try APIOutput.line([
-                "thread": APIOutput.thread(thread),
+                "thread": APIOutput.Rows(app, threads: [thread]).thread(thread),
                 "messages": page.map { APIOutput.message($0, copies: copies) },
                 "hasMore": hasMore, "nextBefore": (hasMore ? page.first?.id : nil) as Any,
                 "attachmentsDirectory": copies.directory, "workingDirectory": copies.workingDirectory,

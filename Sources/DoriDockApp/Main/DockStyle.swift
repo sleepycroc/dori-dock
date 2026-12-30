@@ -20,17 +20,6 @@ extension ThreadStatus {
 }
 
 extension SlackThread {
-    var isDirectMessage: Bool { channelId.hasPrefix("D") }
-
-    var channelLabel: String {
-        if isDirectMessage { return "DM" }
-        return channelName.hasPrefix("#") ? channelName : "#\(channelName)"
-    }
-
-    var senderSubtitleLabel: String {
-        origin == .owner ? "You" : requesterName
-    }
-
     var permalinkURL: URL? {
         guard let url = URL(string: permalink),
               let scheme = url.scheme?.lowercased(),
@@ -213,8 +202,7 @@ struct ThreadRow: View {
     var statusText: String { customStatusName ?? thread.status.label }
     var statusTint: Color { customStatusName != nil ? .purple : thread.status.tint }
     var showsOwnerMentionMarker: Bool {
-        guard let slack, slack.origin != .owner else { return false }
-        return slackVia == .owner || slackVia == .both
+        slack?.showsOwnerMention(via: slackVia) == true
     }
     var ownerMentionMarkerText: String? {
         showsOwnerMentionMarker ? "@you" : nil
