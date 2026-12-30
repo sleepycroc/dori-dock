@@ -54,6 +54,7 @@ type pendingCall struct {
 
 var resultSchemas = map[string]string{
 	"profiles.list":    "chat-profiles-list-result",
+	"views.list":       "chat-views-list-result",
 	"threads.list":     "chat-threads-list-result",
 	"threads.get":      "chat-threads-get-result",
 	"threads.send":     "chat-threads-send-result",

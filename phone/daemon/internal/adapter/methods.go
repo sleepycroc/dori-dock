@@ -17,6 +17,10 @@ import (
 
 var uuid = regexp.MustCompile(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+type viewsParams struct {
+	Profile string `json:"profile"`
+}
+
 type listParams struct {
 	Profile string `json:"profile"`
 	Query   string `json:"query"`
@@ -94,6 +98,8 @@ func (a *adapter) dispatch(ctx context.Context, method string, params json.RawMe
 	switch method {
 	case "profiles.list":
 		return a.listProfiles(ctx)
+	case "views.list":
+		return withParams(ctx, params, a.listViews)
 	case "threads.list":
 		return withParams(ctx, params, a.listThreads)
 	case "threads.get":
@@ -129,6 +135,17 @@ func (a *adapter) listProfiles(ctx context.Context) (any, error) {
 		result = append(result, chat.Profile(profile))
 	}
 	return profilesResult{result}, nil
+}
+
+func (a *adapter) listViews(ctx context.Context, params viewsParams) (any, error) {
+	if params.Profile == "" {
+		return nil, badRequest("profile is required")
+	}
+	views, err := a.client.Views(ctx, params.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return chat.ViewsResult{Views: views}, nil
 }
 
 func (a *adapter) listThreads(ctx context.Context, params listParams) (any, error) {
