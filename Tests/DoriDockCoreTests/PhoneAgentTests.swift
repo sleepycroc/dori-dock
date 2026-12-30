@@ -1,3 +1,4 @@
+import Darwin
 import DoriDockCore
 import Foundation
 import Testing
@@ -250,4 +251,31 @@ struct PhoneAgentTests {
             try status(1, "denied")
         }
     }
+}
+
+struct PhoneAgentRecoveryTests {
+    @Test func automaticInstallAndUninstallHoldExclusiveHomeLockAndRespectOptOut() throws {
+        let fixture = try PhoneFixture()
+        defer { fixture.remove() }
+        let runner = FakeLaunchctl { args in
+            let fd = open(fixture.phone.home.path, O_RDONLY | O_DIRECTORY)
+            try #require(fd >= 0)
+            defer { close(fd) }
+            let result = flock(fd, LOCK_EX | LOCK_NB)
+            let code = errno
+            #expect(result == -1 && code == EWOULDBLOCK)
+            if args.first == "bootstrap" {
+                try Data().write(to: fixture.phone.disabled)
+            }
+            return .init(status: 0, output: "")
+        }
+        let agent = fixture.agent(runner)
+        #expect(try agent.installIfNeeded())
+        #expect(fixture.exists(fixture.phone.disabled))
+        try agent.uninstall(purge: false)
+        #expect(try !agent.installIfNeeded())
+        try fixture.agent(FakeLaunchctl()).install()
+        #expect(!fixture.exists(fixture.phone.disabled))
+    }
+
 }

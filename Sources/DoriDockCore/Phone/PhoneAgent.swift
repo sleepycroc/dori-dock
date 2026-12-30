@@ -78,9 +78,15 @@ public struct PhoneAgent: Sendable {
     public func install() throws {
         try requireDefaultRoot()
         guard hasDaemon else { throw PhoneAgentError.daemonMissing(daemon.path) }
+        try withHomeLock {
+            try loadJob()
+            try removeIfPresent(phone.disabled)
+        }
+    }
+
+    private func loadJob() throws {
         let manager = FileManager.default
         let data = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
-        try createHome()
         try manager.createDirectory(at: phone.logsDirectory, withIntermediateDirectories: true)
         try manager.createDirectory(at: launchAgents, withIntermediateDirectories: true)
         try data.write(to: plist, options: .atomic)
@@ -92,24 +98,28 @@ public struct PhoneAgent: Sendable {
             try removeIfPresent(plist)
             throw error
         }
-        try removeIfPresent(phone.disabled)
     }
 
     /// Installs a missing or changed job at app launch. Does nothing for a custom data root, a build without
     /// the daemon, or a daemon the user turned off. Returns whether it installed.
     @discardableResult
     public func installIfNeeded() throws -> Bool {
-        guard usesDefaultRoot, hasDaemon, !FileManager.default.fileExists(atPath: phone.disabled.path),
-              !isJobCurrent else { return false }
-        try install()
-        return true
+        guard usesDefaultRoot, hasDaemon else { return false }
+        return try withHomeLock {
+            guard !FileManager.default.fileExists(atPath: phone.disabled.path), !isJobCurrent else { return false }
+            try loadJob()
+            return true
+        }
     }
 
     /// Stops the daemon and keeps it off until `install()`. `purge` also deletes its data, including pairings
     /// and the files exchanged with phones.
     public func uninstall(purge: Bool) throws {
         try requireDefaultRoot()
-        try createHome()
+        try withHomeLock { try disable(purge: purge) }
+    }
+
+    private func disable(purge: Bool) throws {
         try Data().write(to: phone.disabled)
         try bootout()
         try removeIfPresent(plist)
@@ -174,10 +184,17 @@ public struct PhoneAgent: Sendable {
         guard usesDefaultRoot else { throw PhoneAgentError.scratchRoot(paths.root.path) }
     }
 
-    private func createHome() throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: phone.home, withIntermediateDirectories: true)
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: phone.home.path)
+    // The directory itself survives purge, so every process locks the same inode.
+    private func withHomeLock<T>(_ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: phone.home, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let fd = open(phone.home.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0, fchmod(fd, 0o700) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return try body()
     }
 
     private func bootout() throws {
