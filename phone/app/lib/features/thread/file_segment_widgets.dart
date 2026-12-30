@@ -53,7 +53,16 @@ class FileSegmentView extends StatelessWidget {
         if (numbered.kind == ChatAttachmentKind.image) ...[
           GestureDetector(
             key: Key('image_thumbnail_${numbered.blob.sha256}'),
-            onTap: onTap,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                fullscreenDialog: true,
+                builder: (_) => BlobImageViewer(
+                  apiClient: apiClient,
+                  blob: numbered.blob,
+                  onOpenExternally: onTap,
+                ),
+              ),
+            ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: _InlineBlobImageThumbnail(
@@ -101,6 +110,20 @@ class FileSegmentView extends StatelessWidget {
   }
 }
 
+/// Image bytes by blob hash, shared by thumbnails and the viewer.
+final Map<String, Uint8List> _imageBytesCache = <String, Uint8List>{};
+
+Future<Uint8List> _loadImageBytes(
+  BridgeApiClient apiClient,
+  BlobMetadata blob,
+) async {
+  final cached = _imageBytesCache[blob.sha256];
+  if (cached != null) return cached;
+  final data = await apiClient.downloadBlobBytes(blob.sha256);
+  _imageBytesCache[blob.sha256] = data;
+  return data;
+}
+
 class _InlineBlobImageThumbnail extends StatefulWidget {
   const _InlineBlobImageThumbnail({
     required this.apiClient,
@@ -116,15 +139,13 @@ class _InlineBlobImageThumbnail extends StatefulWidget {
 }
 
 class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
-  static final Map<String, Uint8List> _memoryCache = <String, Uint8List>{};
-
   Uint8List? _bytes;
   bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    final cached = _memoryCache[widget.blob.sha256];
+    final cached = _imageBytesCache[widget.blob.sha256];
     if (cached != null) {
       _bytes = cached;
     } else {
@@ -136,7 +157,7 @@ class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
   void didUpdateWidget(covariant _InlineBlobImageThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.blob.sha256 != widget.blob.sha256) {
-      final cached = _memoryCache[widget.blob.sha256];
+      final cached = _imageBytesCache[widget.blob.sha256];
       setState(() {
         _bytes = cached;
         _failed = false;
@@ -149,8 +170,7 @@ class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
 
   Future<void> _load() async {
     try {
-      final data = await widget.apiClient.downloadBlobBytes(widget.blob.sha256);
-      _memoryCache[widget.blob.sha256] = data;
+      final data = await _loadImageBytes(widget.apiClient, widget.blob);
       if (mounted) {
         setState(() {
           _bytes = data;
@@ -202,6 +222,101 @@ class _InlineBlobImageThumbnailState extends State<_InlineBlobImageThumbnail> {
       color: colors.tertiaryFill,
       alignment: Alignment.center,
       child: Icon(icon, color: colors.secondaryLabel),
+    );
+  }
+}
+
+/// Full-screen image with pinch zoom, opened from an inline thumbnail.
+class BlobImageViewer extends StatefulWidget {
+  const BlobImageViewer({
+    super.key,
+    required this.apiClient,
+    required this.blob,
+    required this.onOpenExternally,
+  });
+
+  final BridgeApiClient apiClient;
+  final BlobMetadata blob;
+  final VoidCallback onOpenExternally;
+
+  @override
+  State<BlobImageViewer> createState() => _BlobImageViewerState();
+}
+
+class _BlobImageViewerState extends State<BlobImageViewer> {
+  final TransformationController _transformation = TransformationController();
+  late final Future<Uint8List> _bytes = _loadImageBytes(
+    widget.apiClient,
+    widget.blob,
+  );
+
+  @override
+  void dispose() {
+    _transformation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final type = context.dockTypography;
+    const foreground = Colors.white;
+    return Scaffold(
+      key: const Key('image_viewer'),
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: foreground,
+        leading: IconButton(
+          key: const Key('image_viewer_close'),
+          tooltip: 'Close',
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(CupertinoIcons.xmark, size: 20),
+        ),
+        title: Text(
+          widget.blob.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: type.headline.copyWith(color: foreground),
+        ),
+        actions: [
+          IconButton(
+            key: const Key('image_viewer_open'),
+            tooltip: 'Open in another app',
+            onPressed: widget.onOpenExternally,
+            icon: const Icon(CupertinoIcons.square_arrow_up, size: 20),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: FutureBuilder<Uint8List>(
+          future: _bytes,
+          builder: (context, snapshot) {
+            final data = snapshot.data;
+            if (data != null) {
+              return InteractiveViewer(
+                key: const Key('image_viewer_zoom'),
+                transformationController: _transformation,
+                minScale: 1,
+                maxScale: 6,
+                child: SizedBox.expand(
+                  child: Image.memory(data, fit: BoxFit.contain),
+                ),
+              );
+            }
+            if (snapshot.hasError) {
+              return Center(
+                child: Text(
+                  'Could not load the image.',
+                  style: type.callout.copyWith(color: foreground),
+                ),
+              );
+            }
+            return const Center(
+              child: CircularProgressIndicator(color: foreground),
+            );
+          },
+        ),
+      ),
     );
   }
 }
