@@ -6,6 +6,16 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct MessageSelectionEdgeTests {
+    @Test(arguments: [false, true])
+    func dragFromLaneCardPaddingSelectsText(panel: Bool) throws {
+        let history = DragHistory(["Alpha Bravo"], panel: panel, role: .lane)
+        defer { history.close() }
+        if panel { history.window.makeKey() }
+        let rect = try history.rect("Alpha")
+        #expect(try history.drag(CGPoint(x: rect.minX - 5, y: rect.midY),
+                                 CGPoint(x: rect.maxX - 1, y: rect.midY)) == "Alpha")
+    }
+
     @Test func dragEndingInsideAnEmojiTakesItWhole() throws {
         let history = DragHistory(["A\u{1F600}B"])
         defer { history.close() }

@@ -478,8 +478,11 @@ struct MessageRow: View, Equatable {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A drag can start anywhere on the card, as on a bubble; the header and evidence links sit above it.
+        .background { HistoryDragSurface() }
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator)
+            .allowsHitTesting(false))
     }
 
     private var systemNote: some View {
