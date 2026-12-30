@@ -21,6 +21,7 @@ class VoiceThreadSessionScreen extends StatefulWidget {
     required this.apiClient,
     required this.profile,
     this.profileName,
+    this.onProfileNameResolved,
     this.threadId,
     this.initialTitle,
     this.attachmentOpener = const PlatformAttachmentOpener(),
@@ -34,6 +35,7 @@ class VoiceThreadSessionScreen extends StatefulWidget {
   final BridgeApiClient apiClient;
   final String profile;
   final String? profileName;
+  final void Function(String name)? onProfileNameResolved;
   final String? threadId;
   final String? initialTitle;
   final AttachmentOpener attachmentOpener;
@@ -189,6 +191,7 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
         apiClient: widget.apiClient,
         profile: widget.profile,
         profileName: widget.profileName,
+        onProfileNameResolved: widget.onProfileNameResolved,
         threadId: widget.threadId,
         initialTitle: widget.initialTitle,
         attachmentOpener: widget.attachmentOpener,

@@ -121,14 +121,19 @@ class _DoriDockAppState extends State<DoriDockApp> with WidgetsBindingObserver {
   }) async {
     final thread = threadId == null ? null : (profile, threadId);
     _openThread = thread;
+    var sessionName = profileName;
     await navigator.push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => VoiceThreadSessionScreen(
-          apiClient: widget.apiClient,
-          profile: profile,
-          profileName: profileName,
-          threadId: threadId,
-          initialTitle: initialTitle,
+        builder: (_) => StatefulBuilder(
+          builder: (_, updateSession) => VoiceThreadSessionScreen(
+            apiClient: widget.apiClient,
+            profile: profile,
+            profileName: sessionName,
+            onProfileNameResolved: (name) =>
+                updateSession(() => sessionName = name),
+            threadId: threadId,
+            initialTitle: initialTitle,
+          ),
         ),
       ),
     );
