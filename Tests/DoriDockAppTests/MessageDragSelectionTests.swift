@@ -7,30 +7,13 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct MessageDragSelectionTests {
-    /// Hands a drag's events to the view that tracks it. The application queue keeps a copy of a posted event
-    /// whose location it converts to the screen and, for some offscreen windows, not back.
-    @MainActor
-    private final class Feed {
-        var events: [NSEvent] = []
-
-        func next(matching mask: NSEvent.EventTypeMask) -> NSEvent? {
-            guard let index = events.firstIndex(where: { mask.contains(NSEvent.EventTypeMask(type: $0.type)) })
-            else { return nil }
-            return events.remove(at: index)
-        }
-    }
-
     private final class MainWindow: NSWindow {
-        let feed = Feed()
         override var canBecomeKey: Bool { true }
-        override func nextEvent(matching mask: NSEvent.EventTypeMask) -> NSEvent? { feed.next(matching: mask) }
     }
 
     private final class Panel: NSPanel {
-        let feed = Feed()
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { false }
-        override func nextEvent(matching mask: NSEvent.EventTypeMask) -> NSEvent? { feed.next(matching: mask) }
     }
 
     @MainActor
@@ -179,14 +162,25 @@ struct MessageDragSelectionTests {
                                                            y: start.y + (end.y - start.y) * fraction), step)
             }
             tail.append(try event(.leftMouseUp, end, 5))
-            // A view can track synchronously inside mouseDown. Other responders return immediately.
-            // Keep AppKit tracking in its own run-loop turn, not the Swift Testing runner's outer loop.
-            let feed = try #require((window as? MainWindow)?.feed ?? (window as? Panel)?.feed)
-            feed.events = tail
+            // The tracking view takes the posted events from the application queue inside mouseDown; anything a
+            // responder leaves there goes through the window afterwards. Keep AppKit tracking in its own run-loop
+            // turn, not the Swift Testing runner's outer loop.
+            let events = tail
+            // The queue converts a posted event to the window through the window server's frame, which can lag
+            // behind AppKit's for a new window. Asking the server for it waits until it is current, and shows that
+            // the window is off screen there too.
+            let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window.windowNumber))
+                as? [[String: Any]])?.first
+            let bounds = try #require((info?[kCGWindowBounds as String] as? NSDictionary)
+                .flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) })
+            #expect(bounds.minX == window.frame.minX && bounds.size == window.frame.size)
             let dispatch: @MainActor () -> Void = { [window] in
+                for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
                 window.sendEvent(down)
-                while let next = feed.next(matching: [.leftMouseDragged, .leftMouseUp]) {
+                while let next = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantPast,
+                                                 inMode: .eventTracking, dequeue: true) {
                     window.sendEvent(next)
+                    if next.type == .leftMouseUp { break }
                 }
             }
             var delivered = false

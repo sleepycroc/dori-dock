@@ -35,7 +35,8 @@ final class HistorySelection {
         weak var view: MessageTextNSView?
     }
 
-    private(set) var pasteboard = NSPasteboard.general
+    /// Receives copied text; nil copies to the general pasteboard.
+    private(set) var pasteboard: NSPasteboard?
     private(set) var openURL: (URL) -> Void = { _ in }
     private(set) var openFile: (URL) -> Void = { _ in }
     private(set) var expand: (MessageFileToken) -> Void = { _ in }
@@ -47,7 +48,7 @@ final class HistorySelection {
     /// The window whose first responder is, or was until AppKit took it away, one of the message views.
     private weak var focusWindow: NSWindow?
 
-    func sync(messages: [DockMessage], pasteboard: NSPasteboard, openURL: @escaping (URL) -> Void,
+    func sync(messages: [DockMessage], pasteboard: NSPasteboard?, openURL: @escaping (URL) -> Void,
               openFile: @escaping (URL) -> Void, expand: @escaping (MessageFileToken) -> Void) {
         self.pasteboard = pasteboard
         self.openURL = openURL
@@ -165,8 +166,9 @@ final class HistorySelection {
 
     func copy() {
         guard hasSelection else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(selectedText, forType: .string)
+        let board = pasteboard ?? .general
+        board.clearContents()
+        board.setString(selectedText, forType: .string)
     }
 
     /// Follows a drag that began with `down` until the mouse button goes up, and reports whether the mouse moved

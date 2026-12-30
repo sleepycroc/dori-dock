@@ -12,8 +12,8 @@ struct ConversationView: View {
     var openURL: (URL) -> Void
     /// Opens a file that a message names. Defaults to `openURL`.
     var openFile: ((URL) -> Void)? = nil
-    /// Receives the text copied from the history.
-    var pasteboard: NSPasteboard = .general
+    /// Receives the text copied from the history, the general pasteboard when nil.
+    var pasteboard: NSPasteboard? = nil
 
     @State private var selection = HistorySelection()
     @State private var expanded: MessageFileToken?
