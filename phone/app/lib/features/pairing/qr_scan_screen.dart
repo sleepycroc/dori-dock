@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../core/theme/dock_theme.dart';
+
 class QrScanScreen extends StatefulWidget {
   const QrScanScreen({super.key});
 
@@ -36,7 +38,10 @@ class _QrScanScreenState extends State<QrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(title: const Text('Scan QR code')),
       body: Stack(
         fit: StackFit.expand,
@@ -51,6 +56,7 @@ class _QrScanScreenState extends State<QrScanScreen> {
                   child: Text(
                     'Cannot open the camera. Paste the pairing link instead.\n(${error.errorCode.name})',
                     textAlign: TextAlign.center,
+                    style: type.callout.copyWith(color: colors.secondaryLabel),
                   ),
                 ),
               );
@@ -63,16 +69,23 @@ class _QrScanScreenState extends State<QrScanScreen> {
                 padding: const EdgeInsets.all(24),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surface.withAlpha(220),
-                    borderRadius: BorderRadius.circular(12),
+                    color: colors.secondaryGroupedBackground.withValues(
+                      alpha: 0.9,
+                    ),
+                    borderRadius: BorderRadius.circular(
+                      DockMetrics.groupedSectionRadius,
+                    ),
+                    border: Border.all(color: colors.separator, width: 0.5),
                   ),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     child: Text(
                       'Point the camera at the QR code on your Mac.',
                       textAlign: TextAlign.center,
+                      style: type.callout.copyWith(color: colors.label),
                     ),
                   ),
                 ),

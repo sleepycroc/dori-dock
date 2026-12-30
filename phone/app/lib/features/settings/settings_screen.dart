@@ -1,11 +1,13 @@
 // allow: SIZE_OK — cohesive SettingsScreen widget for voice preferences and device management
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/demo_mode.dart';
 import '../../core/settings_store.dart';
+import '../../core/theme/dock_theme.dart';
 import '../devices/disconnect_self.dart';
 import '../push/push_controller.dart';
 
@@ -82,9 +84,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
+        final dialogColors = dialogContext.dockColors;
         return AlertDialog(
           title: const Text('Disconnect this device'),
-          content: const Text('Disconnect this device? This will delete saved keys and cached files.'),
+          content: const Text(
+            'Disconnect this device? This will delete saved keys and cached files.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -93,8 +98,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(dialogContext).colorScheme.error,
-                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+                backgroundColor: dialogColors.error,
+                foregroundColor: dialogColors.onAccent,
               ),
               child: const Text('Disconnect'),
             ),
@@ -137,7 +142,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Navigator.of(context).pushNamed('/devices');
   }
 
-  Widget? _buildPushStatusSection(ThemeData theme) {
+  Widget? _buildPushStatusSection(DockColors colors) {
     final push = widget.pushController;
     if (push == null) {
       return null;
@@ -154,46 +159,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (statusMessage == null && !showDebugPrompt) {
           return const SizedBox.shrink();
         }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: Text('Notifications', style: theme.textTheme.titleSmall),
-            ),
-            Card(
-              margin: EdgeInsets.zero,
-              elevation: 0,
-              color: theme.colorScheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: theme.colorScheme.outlineVariant),
-              ),
-              child: Column(
-                children: [
-                  if (statusMessage != null)
-                    ListTile(
-                      key: const Key('settings_push_status_tile'),
-                      leading: Icon(
-                        Icons.notifications_paused_outlined,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      title: Text(statusMessage),
-                    ),
-                  if (statusMessage != null && showDebugPrompt)
-                    Divider(height: 1, color: theme.colorScheme.outlineVariant),
-                  if (showDebugPrompt)
-                    ListTile(
-                      key: const Key('settings_debug_request_push_permission'),
-                      leading: const Icon(Icons.notifications_active_outlined),
-                      title: const Text('Allow notifications'),
-                      onTap: push.requestPermission,
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-          ],
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: DockGroupedSection(
+            header: 'Notifications',
+            children: [
+              if (statusMessage != null)
+                ListTile(
+                  key: const Key('settings_push_status_tile'),
+                  leading: Icon(
+                    CupertinoIcons.bell_slash,
+                    size: 20,
+                    color: colors.secondaryLabel,
+                  ),
+                  title: Text(statusMessage),
+                ),
+              if (showDebugPrompt)
+                ListTile(
+                  key: const Key('settings_debug_request_push_permission'),
+                  leading: Icon(
+                    CupertinoIcons.bell,
+                    size: 20,
+                    color: colors.accent,
+                  ),
+                  title: const Text('Allow notifications'),
+                  onTap: push.requestPermission,
+                ),
+            ],
+          ),
         );
       },
     );
@@ -201,7 +194,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     final pairing = widget.apiClient.pairing;
     final currentLocale =
         SettingsScreen.supportedSpeechLocales.any(
@@ -211,120 +205,116 @@ class _SettingsScreenState extends State<SettingsScreen> {
         : 'ko-KR';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      backgroundColor: colors.groupedBackground,
+      appBar: AppBar(
+        backgroundColor: colors.groupedBackground,
+        title: const Text('Settings'),
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
           children: [
             if (pairing != null) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                child: Text('Connection', style: theme.textTheme.titleSmall),
-              ),
-              Card(
-                margin: EdgeInsets.zero,
-                elevation: 0,
-                color: theme.colorScheme.surfaceContainerLow,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: theme.colorScheme.outlineVariant),
-                ),
-                child: ListTile(
-                  title: Text(pairing.macName),
-                  subtitle: Text('Keep paired: ${pairing.retention.label}'),
-                ),
+              DockGroupedSection(
+                header: 'Connection',
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      CupertinoIcons.desktopcomputer,
+                      size: 20,
+                      color: colors.accent,
+                    ),
+                    title: Text(
+                      pairing.macName,
+                      style: type.body.copyWith(fontWeight: FontWeight.w500),
+                    ),
+                    subtitle: Text('Keep paired: ${pairing.retention.label}'),
+                  ),
+                ],
               ),
               const SizedBox(height: 20),
             ],
-            ?_buildPushStatusSection(theme),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: Text('Voice chat', style: theme.textTheme.titleSmall),
-            ),
-            Card(
-              margin: EdgeInsets.zero,
-              elevation: 0,
-              color: theme.colorScheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: theme.colorScheme.outlineVariant),
-              ),
-              child: Column(
-                children: [
-                  ListTile(
-                    title: const Text('Speech language'),
-                    subtitle: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        key: const Key('settings_speech_locale_dropdown'),
-                        value: currentLocale,
-                        onChanged: _updateLocale,
-                        items: [
-                          for (final (code, label)
-                              in SettingsScreen.supportedSpeechLocales)
-                            DropdownMenuItem<String>(
-                              value: code,
-                              child: Text(label),
-                            ),
-                        ],
+            ?_buildPushStatusSection(colors),
+            DockGroupedSection(
+              header: 'Voice chat',
+              children: [
+                ListTile(
+                  title: const Text('Speech language'),
+                  trailing: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      key: const Key('settings_speech_locale_dropdown'),
+                      value: currentLocale,
+                      dropdownColor: colors.secondaryGroupedBackground,
+                      style: type.callout.copyWith(
+                        color: colors.secondaryLabel,
                       ),
+                      icon: Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(
+                          CupertinoIcons.chevron_up_chevron_down,
+                          size: 13,
+                          color: colors.secondaryLabel,
+                        ),
+                      ),
+                      onChanged: _updateLocale,
+                      items: [
+                        for (final (code, label)
+                            in SettingsScreen.supportedSpeechLocales)
+                          DropdownMenuItem<String>(
+                            value: code,
+                            child: Text(
+                              label,
+                              style: type.body.copyWith(color: colors.label),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  Divider(height: 1, color: theme.colorScheme.outlineVariant),
-                  SwitchListTile(
-                    key: const Key('settings_read_aloud_switch'),
-                    title: const Text('Read replies aloud'),
-                    value: _settings.readRepliesAloud,
-                    onChanged: _updateReadRepliesAloud,
-                  ),
-                  Divider(height: 1, color: theme.colorScheme.outlineVariant),
-                  SwitchListTile(
-                    key: const Key('settings_auto_send_switch'),
-                    title: const Text('Send automatically when I stop talking'),
-                    value: _settings.autoSendOnSpeechPause,
-                    onChanged: _updateAutoSend,
-                  ),
-                ],
-              ),
+                ),
+                SwitchListTile(
+                  key: const Key('settings_read_aloud_switch'),
+                  title: const Text('Read replies aloud'),
+                  value: _settings.readRepliesAloud,
+                  onChanged: _updateReadRepliesAloud,
+                ),
+                SwitchListTile(
+                  key: const Key('settings_auto_send_switch'),
+                  title: const Text('Send automatically when I stop talking'),
+                  value: _settings.autoSendOnSpeechPause,
+                  onChanged: _updateAutoSend,
+                ),
+              ],
             ),
             const SizedBox(height: 20),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: Text('Manage devices', style: theme.textTheme.titleSmall),
-            ),
-            Card(
-              margin: EdgeInsets.zero,
-              elevation: 0,
-              color: theme.colorScheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: theme.colorScheme.outlineVariant),
-              ),
-              child: Column(
-                children: [
-                  ListTile(
-                    key: const Key('settings_open_devices_tile'),
-                    title: const Text('Paired devices'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: _openDevices,
+            DockGroupedSection(
+              header: 'Manage devices',
+              children: [
+                ListTile(
+                  key: const Key('settings_open_devices_tile'),
+                  title: const Text('Paired devices'),
+                  trailing: Icon(
+                    CupertinoIcons.chevron_right,
+                    size: 15,
+                    color: colors.tertiaryLabel,
                   ),
-                  Divider(height: 1, color: theme.colorScheme.outlineVariant),
-                  ListTile(
-                    key: const Key('settings_disconnect_self_tile'),
-                    title: Text(
-                      'Disconnect this device',
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                    trailing: _disconnecting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : null,
-                    onTap: _disconnecting ? null : _confirmDisconnectThisDevice,
+                  onTap: _openDevices,
+                ),
+                ListTile(
+                  key: const Key('settings_disconnect_self_tile'),
+                  title: Text(
+                    'Disconnect this device',
+                    style: type.body.copyWith(color: colors.error),
                   ),
-                ],
-              ),
+                  trailing: _disconnecting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                  onTap: _disconnecting ? null : _confirmDisconnectThisDevice,
+                ),
+              ],
             ),
           ],
         ),

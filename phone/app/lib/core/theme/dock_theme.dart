@@ -825,34 +825,30 @@ class DockGroupedSection extends StatelessWidget {
               ),
             ),
           ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.secondaryGroupedBackground,
+        Material(
+          color: colors.secondaryGroupedBackground,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(
               DockMetrics.groupedSectionRadius,
             ),
-            border: Border.all(color: colors.separator, width: 0.5),
+            side: BorderSide(color: colors.separator, width: 0.5),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(
-              DockMetrics.groupedSectionRadius,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      indent: 14,
-                      color: colors.separator,
-                    ),
-                  children[i],
-                ],
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 0.5,
+                    indent: 14,
+                    color: colors.separator,
+                  ),
+                children[i],
               ],
-            ),
+            ],
           ),
         ),
         if (footer != null)

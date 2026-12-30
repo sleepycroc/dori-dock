@@ -1,6 +1,7 @@
 // allow: SIZE_OK — cohesive PairingScreen stateful form widget and retention selector
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,7 @@ import '../../core/api_client.dart';
 import '../../core/device_platform.dart';
 import '../../core/pairing_link.dart';
 import '../../core/pairing_state.dart';
+import '../../core/theme/dock_theme.dart';
 import 'qr_scan_screen.dart';
 
 class PairingScreen extends StatefulWidget {
@@ -172,126 +174,149 @@ class _PairingScreenState extends State<PairingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     final notice = widget.apiClient.unpairedNotice;
     final activeError = _errorMessage ?? notice;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Connect to Mac')),
+      backgroundColor: colors.groupedBackground,
+      appBar: AppBar(
+        backgroundColor: colors.groupedBackground,
+        title: const Text('Connect to Mac'),
+      ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            Text(
-              'Scan the QR code or paste the pairing link from your Mac.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              child: Text(
+                'Scan the QR code or paste the pairing link from your Mac.',
+                style: type.callout.copyWith(color: colors.secondaryLabel),
               ),
             ),
-            const SizedBox(height: 20),
-            OutlinedButton.icon(
-              key: const Key('pairing_qr_scan_button'),
-              onPressed: _submitting ? null : _scanQr,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Scan QR code'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('pairing_link_field'),
-              controller: _linkController,
-              enabled: !_submitting,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              minLines: 1,
-              maxLines: 3,
-              decoration: InputDecoration(
-                labelText: 'Pairing link',
-                hintText: 'dori-dock://pair?v=1&...',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  tooltip: 'Paste',
-                  onPressed: _submitting ? null : _pasteFromClipboard,
-                  icon: const Icon(Icons.content_paste),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('pairing_device_name_field'),
-              controller: _deviceNameController,
-              enabled: !_submitting,
-              textInputAction: TextInputAction.done,
-              maxLength: 100,
-              decoration: const InputDecoration(
-                labelText: 'Device name',
-                border: OutlineInputBorder(),
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              'Keep paired',
-              style: theme.textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Card(
-              margin: EdgeInsets.zero,
-              elevation: 0,
-              color: theme.colorScheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: theme.colorScheme.outlineVariant),
-              ),
-              child: RadioGroup<RetentionPolicy>(
-                groupValue: _selectedRetention,
-                onChanged: (value) {
-                  if (_submitting || value == null) {
-                    return;
-                  }
-                  setState(() {
-                    _selectedRetention = value;
-                  });
-                },
-                child: Column(
-                  children: [
-                    for (var i = 0; i < RetentionPolicy.options.length; i++) ...[
-                      if (i > 0)
-                        Divider(
-                          height: 1,
-                          color: theme.colorScheme.outlineVariant,
-                        ),
-                      RadioListTile<RetentionPolicy>(
-                        value: RetentionPolicy.options[i],
-                        enabled: !_submitting,
-                        title: Text(RetentionPolicy.options[i].label),
+            DockGroupedSection(
+              header: 'Mac connection',
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                  child: OutlinedButton.icon(
+                    key: const Key('pairing_qr_scan_button'),
+                    onPressed: _submitting ? null : _scanQr,
+                    icon: const Icon(CupertinoIcons.qrcode_viewfinder, size: 19),
+                    label: const Text('Scan QR code'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(
+                        DockMetrics.minTouchTarget,
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                  child: TextField(
+                    key: const Key('pairing_link_field'),
+                    controller: _linkController,
+                    enabled: !_submitting,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    minLines: 1,
+                    maxLines: 3,
+                    style: type.body.copyWith(color: colors.label),
+                    decoration: InputDecoration(
+                      labelText: 'Pairing link',
+                      hintText: 'dori-dock://pair?v=1&...',
+                      isDense: true,
+                      suffixIcon: IconButton(
+                        tooltip: 'Paste',
+                        onPressed: _submitting ? null : _pasteFromClipboard,
+                        icon: Icon(
+                          CupertinoIcons.doc_on_clipboard,
+                          size: 18,
+                          color: colors.secondaryLabel,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                  child: TextField(
+                    key: const Key('pairing_device_name_field'),
+                    controller: _deviceNameController,
+                    enabled: !_submitting,
+                    textInputAction: TextInputAction.done,
+                    maxLength: 100,
+                    style: type.body.copyWith(color: colors.label),
+                    decoration: const InputDecoration(
+                      labelText: 'Device name',
+                      isDense: true,
+                      counterText: '',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            RadioGroup<RetentionPolicy>(
+              groupValue: _selectedRetention,
+              onChanged: (value) {
+                if (_submitting || value == null) {
+                  return;
+                }
+                setState(() {
+                  _selectedRetention = value;
+                });
+              },
+              child: DockGroupedSection(
+                header: 'Keep paired',
+                children: [
+                  for (final option in RetentionPolicy.options)
+                    RadioListTile<RetentionPolicy>(
+                      value: option,
+                      enabled: !_submitting,
+                      dense: true,
+                      title: Text(option.label, style: type.body),
+                    ),
+                ],
               ),
             ),
             if (activeError != null) ...[
               const SizedBox(height: 16),
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(12),
+                  color: colors.error.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(
+                    DockMetrics.groupedSectionRadius,
+                  ),
+                  border: Border.all(
+                    color: colors.error.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 12,
                   ),
-                  child: Text(
-                    activeError,
-                    key: const Key('pairing_error_text'),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onErrorContainer,
-                    ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        CupertinoIcons.exclamationmark_triangle,
+                        size: 16,
+                        color: colors.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          activeError,
+                          key: const Key('pairing_error_text'),
+                          style: type.callout.copyWith(color: colors.error),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -301,7 +326,7 @@ class _PairingScreenState extends State<PairingScreen> {
               key: const Key('pairing_connect_button'),
               onPressed: _submitting ? null : _submitPairing,
               style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
+                minimumSize: const Size.fromHeight(48),
               ),
               child: _submitting
                   ? SizedBox(
@@ -309,7 +334,7 @@ class _PairingScreenState extends State<PairingScreen> {
                       height: 20,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: theme.colorScheme.onPrimary,
+                        color: colors.onAccent,
                       ),
                     )
                   : const Text('Connect'),
