@@ -585,6 +585,7 @@ class ThreadScreenState extends State<ThreadScreen> {
       );
     }
 
+    final mentionId = _ownerMentionMessageId;
     return RefreshIndicator(
       onRefresh: () => _loadThread(markSeen: true),
       child: NotificationListener<ScrollUpdateNotification>(
@@ -602,7 +603,7 @@ class ThreadScreenState extends State<ThreadScreen> {
                 itemCount: _olderCount,
                 itemBuilder: (context, index) => Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: _buildMessage(_messages[_olderCount - 1 - index]),
+                  child: _buildMessage(_messages[_olderCount - 1 - index], mentionId),
                 ),
               ),
             ),
@@ -613,7 +614,7 @@ class ThreadScreenState extends State<ThreadScreen> {
                 itemCount: _messages.length - _olderCount,
                 separatorBuilder: (_, _) => const SizedBox(height: 12),
                 itemBuilder: (context, index) =>
-                    _buildMessage(_messages[_olderCount + index]),
+                    _buildMessage(_messages[_olderCount + index], mentionId),
               ),
             ),
           ],
@@ -622,7 +623,19 @@ class ThreadScreenState extends State<ThreadScreen> {
     );
   }
 
-  Widget _buildMessage(ChatMessage message) {
+  /// The Slack question that routed the thread to the owner: the thread only
+  /// says whether the owner was mentioned, so the latest question carries it.
+  String? get _ownerMentionMessageId {
+    if (_thread?.slackOwnerMention != true) return null;
+    for (final message in _messages.reversed) {
+      if (message.role == ChatMessageRole.requester || message.isRequester) {
+        return message.id;
+      }
+    }
+    return null;
+  }
+
+  Widget _buildMessage(ChatMessage message, String? ownerMentionId) {
     final speakCallback = widget.onSpeakMessage;
     return MessageRowWidget(
       message: message,
@@ -630,6 +643,8 @@ class ThreadScreenState extends State<ThreadScreen> {
       onOpenBlob: _handleOpenBlob,
       onOpenUrl: _handleOpenUrl,
       doriName: widget.profileName ?? 'Dori',
+      requesterName: _thread?.slackSenderName,
+      showsOwnerMentionBadge: message.id == ownerMentionId,
       onSpeakReply: speakCallback != null ? () => speakCallback(message) : null,
       isSpeaking: widget.speakingMessageId == message.id,
     );

@@ -68,10 +68,18 @@ class MessageRowWidget extends StatelessWidget {
     return items;
   }
 
+  /// Whether the message is a Slack question: the requester role, or a Slack
+  /// message from neither the owner nor Dori.
+  bool get showsAsRequester =>
+      message.role == ChatMessageRole.requester ||
+      message.isRequester ||
+      (message.source == 'slack' && message.role == ChatMessageRole.system);
+
   @override
   Widget build(BuildContext context) {
     final colors = context.dockColors;
     final type = context.dockTypography;
+    if (showsAsRequester) return _buildRequesterBubble(colors, type);
     return switch (message.role) {
       ChatMessageRole.owner => _buildOwnerBubble(colors, type),
       ChatMessageRole.requester => _buildRequesterBubble(colors, type),
