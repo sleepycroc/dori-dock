@@ -191,7 +191,7 @@ final class ComposerNSTextView: NSTextView {
     let editHistory = UndoManager()
     override var undoManager: UndoManager? { editHistory }
     let edits = ComposerEdits()
-    let preview = ComposerPreview()
+    let preview = TokenPreview<ComposerAttachment>()
     private var tokenTracking: NSTrackingArea?
 
     override func updateTrackingAreas() {
