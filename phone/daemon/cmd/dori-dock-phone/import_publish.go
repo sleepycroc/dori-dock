@@ -16,6 +16,9 @@ type publication struct {
 	home, stage string
 	files       []oldBlob
 	created     []string
+	from        string
+	source      registrySnapshot
+	ids         sourceFiles
 }
 
 // The admin socket excludes the receiver and other imports. Publish the database
@@ -45,18 +48,69 @@ func (p *publication) publish(ctx context.Context) (err error) {
 			return fmt.Errorf("existing destination %w", err)
 		}
 	}
-	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
-		if err := p.publishFiles(ctx, missing); err != nil {
-			return err
-		}
-		return os.Link(staged, target)
-	} else if err != nil {
+	before, err := snapshotRegistry(p.home)
+	if err != nil {
 		return err
 	}
+	candidate := staged
+	original, exists := before[""]
+	changed := true
+	if exists {
+		candidate = filepath.Join(p.stage, "merged.db")
+		if err := before.copyMain(p.home, candidate); err != nil {
+			return err
+		}
+		if err := mergeCandidate(ctx, candidate, staged); err != nil {
+			return err
+		}
+		merged, err := stamp(candidate)
+		if err != nil {
+			return err
+		}
+		changed = merged.hash != original.hash
+	} else if len(before) != 0 {
+		return errors.New("orphaned SQLite companions in destination")
+	}
+	if err := p.ids.checkDestination(p.home); err != nil {
+		return err
+	}
+	if err := before.unchanged(p.home); err != nil {
+		return err
+	}
+	if err := p.source.unchanged(p.from); err != nil {
+		return err
+	}
+	if err := p.publishFiles(ctx, missing); err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	if !exists {
+		return os.Link(candidate, target)
+	}
+	// Move inactive companions out of the way before swapping the main file.
+	// On failure the original database is still in place; put its companions back.
+	for suffix := range before {
+		if suffix == "" {
+			continue
+		}
+		saved := filepath.Join(p.stage, "previous"+suffix)
+		if err := os.Rename(target+suffix, saved); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, os.Rename(saved, target+suffix))
+			}
+		}()
+	}
+	return os.Rename(candidate, target)
+}
 
-	// No registry.Open or blobs.Open here: their migrations and chmods are
-	// independent commits. Existing receiver rows participate in one transaction.
-	path, err := filepath.Abs(target)
+// All writable SQLite handles and their sidecars live inside the private stage.
+func mergeCandidate(ctx context.Context, candidate, staged string) (err error) {
+	path, err := filepath.Abs(candidate)
 	if err != nil {
 		return err
 	}
@@ -65,8 +119,16 @@ func (p *publication) publish(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	defer closeResource(db)
+	defer func() { err = errors.Join(err, db.Close()) }()
 	db.SetMaxOpenConns(1)
+	// The published image must contain every committed page, never a private WAL.
+	var mode string
+	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "delete" {
+		return fmt.Errorf("unexpected staged journal mode: %s", mode)
+	}
 	if _, err := db.ExecContext(ctx, "ATTACH DATABASE ? AS old", staged); err != nil {
 		return err
 	}
@@ -80,9 +142,6 @@ func (p *publication) publish(ctx context.Context) (err error) {
 	}
 	var counts imported
 	if err := counts.merge(ctx, tx); err != nil {
-		return err
-	}
-	if err := p.publishFiles(ctx, missing); err != nil {
 		return err
 	}
 	return tx.Commit()

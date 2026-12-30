@@ -14,12 +14,20 @@ import (
 
 func TestImportTwice(t *testing.T) {
 	for name, old := range map[string]struct{ appColumn, journal string }{
-		"no app column":               {"", "DELETE"},
-		"app column, unmerged WAL":    {"app TEXT NOT NULL DEFAULT 'dori-dock',", "WAL"},
-		"no app column, unmerged WAL": {"", "WAL"},
+		"no app column":                   {"", "DELETE"},
+		"app column, checkpointed WAL":    {"app TEXT NOT NULL DEFAULT 'dori-dock',", "WAL"},
+		"no app column, checkpointed WAL": {"", "WAL"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			oldHome(t, old.appColumn, old.journal)
+			source := oldHome(t, old.appColumn, old.journal)
+			if old.journal == "WAL" {
+				before := tree(t, ".")
+				out, err := runImport(t, "--from", "old", "--home", "new")
+				if err == nil || !strings.Contains(err.Error(), "WAL") || out != "" || !maps.Equal(before, tree(t, ".")) {
+					t.Fatalf("nonempty WAL not safely refused: %q, %v", out, err)
+				}
+				execute(t, source, "PRAGMA wal_checkpoint(TRUNCATE)")
+			}
 			before := tree(t, "old")
 
 			for run := range 2 {

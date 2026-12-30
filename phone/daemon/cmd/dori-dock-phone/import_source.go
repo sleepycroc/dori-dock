@@ -20,28 +20,6 @@ const importedApp = "dori-dock"
 
 var blobSHA = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// Directory ancestry does not detect hard links between two separate homes.
-func distinctDatabases(from, home string) error {
-	source, err := os.Stat(filepath.Join(from, "registry.db"))
-	if err != nil {
-		return err
-	}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		path := filepath.Join(home, "registry.db"+suffix)
-		info, err := os.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || os.SameFile(source, info) {
-			return fmt.Errorf("unsafe destination: %s is not independent of the source database", path)
-		}
-	}
-	return nil
-}
-
 // refuseInside fails if path is, or would be created, in the directory from, which an import must not change.
 func refuseInside(from, path string) error {
 	source, err := os.Stat(from)
@@ -79,38 +57,6 @@ func refuseInside(from, path string) error {
 	}
 }
 
-// copyDatabase copies a database with the files that hold its latest transactions, and fails if it is written
-// to meanwhile, because the copies would not belong together.
-func copyDatabase(from, to string) error {
-	suffixes := []string{"", "-wal", "-journal"}
-	before := make([]os.FileInfo, len(suffixes))
-	for i, suffix := range suffixes {
-		info, err := os.Stat(from + suffix)
-		if suffix != "" && errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		before[i] = info
-		if err := copyFile(from+suffix, to+suffix); err != nil {
-			return err
-		}
-	}
-	for i, suffix := range suffixes {
-		after, err := os.Stat(from + suffix)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		was := before[i]
-		if (was == nil) != (err != nil) || was != nil &&
-			(!os.SameFile(was, after) || was.Size() != after.Size() || !was.ModTime().Equal(after.ModTime())) {
-			return fmt.Errorf("%s changed while it was read; stop its receiver first", from)
-		}
-	}
-	return nil
-}
-
 func copyFile(from, to string) error {
 	source, err := os.Open(from)
 	if err != nil {
@@ -125,7 +71,7 @@ func copyFile(from, to string) error {
 	return errors.Join(err, target.Close())
 }
 
-// readOldDatabase brings the copied database to the current tables, using dir for scratch, and lists its blobs.
+// Normalize only private working tables. The verified byte copy is attached immutable.
 func readOldDatabase(ctx context.Context, path, dir string) (files []oldBlob, err error) {
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
 	if err != nil {
@@ -133,6 +79,10 @@ func readOldDatabase(ctx context.Context, path, dir string) (files []oldBlob, er
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	db.SetMaxOpenConns(1)
+	input := url.URL{Scheme: "file", Path: filepath.Join(dir, "source.db"), RawQuery: "mode=ro&immutable=1"}
+	if _, err := db.ExecContext(ctx, "ATTACH DATABASE ? AS original", input.String()); err != nil {
+		return nil, err
+	}
 	for _, table := range []string{"blobs", "message_files", "outbox_files"} {
 		if err := prepareOldTable(ctx, db, table, dir); err != nil {
 			return nil, err
@@ -174,7 +124,7 @@ func readOldDatabase(ctx context.Context, path, dir string) (files []oldBlob, er
 
 func prepareOldTable(ctx context.Context, db *sql.DB, table, dir string) error {
 	var columns, app int
-	if err := db.QueryRowContext(ctx, "SELECT count(*), count(CASE name WHEN 'app' THEN 1 END) FROM pragma_table_info(?)", table).Scan(&columns, &app); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT count(*), count(CASE name WHEN 'app' THEN 1 END) FROM pragma_table_info(?, 'original')", table).Scan(&columns, &app); err != nil {
 		return err
 	}
 	switch {
@@ -183,6 +133,11 @@ func prepareOldTable(ctx context.Context, db *sql.DB, table, dir string) error {
 		return err
 	case columns == 0:
 		return fmt.Errorf("not a receiver database: no table %s", table)
+	}
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" AS SELECT * FROM original."+table); err != nil {
+		return err
+	}
+	switch {
 	case table == "blobs" && app == 0:
 		return nil
 	case app == 0:

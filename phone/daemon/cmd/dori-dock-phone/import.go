@@ -51,13 +51,32 @@ func importCommand(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(counts)
 }
 
-func importHome(ctx context.Context, from, home string) (imported, error) {
+func importHome(ctx context.Context, from, home string) (result imported, err error) {
 	for _, path := range []string{home, filepath.Join(home, "registry.db"), filepath.Join(home, "blobs", "sha256")} {
 		if err := refuseInside(from, path); err != nil {
 			return imported{}, err
 		}
 	}
-	if err := distinctDatabases(from, home); err != nil {
+	source, err := snapshotRegistry(from)
+	if err != nil {
+		return imported{}, err
+	}
+	defer func() { err = errors.Join(err, source.unchanged(from)) }()
+	ids := sourceFiles{}
+	if err := filepath.WalkDir(from, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		ids[identity(info)] = true
+		return nil
+	}); err != nil {
+		return imported{}, err
+	}
+	if err := ids.checkDestination(home); err != nil {
 		return imported{}, err
 	}
 	temp, err := os.MkdirTemp("", "dori-dock-phone-import-")
@@ -66,8 +85,8 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 	}
 	defer os.RemoveAll(temp)
 	// Even a read-only connection can create or change the files next to a database, so SQLite only sees a copy.
-	database := filepath.Join(temp, "registry.db")
-	if err := copyDatabase(filepath.Join(from, "registry.db"), database); err != nil {
+	database := filepath.Join(temp, "normalized.db")
+	if err := source.copyMain(from, filepath.Join(temp, "source.db")); err != nil {
 		return imported{}, err
 	}
 	files, err := readOldDatabase(ctx, database, temp)
@@ -102,7 +121,7 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 		return imported{}, err
 	}
 	defer os.RemoveAll(stage)
-	plan := publication{home: home, stage: stage, files: files}
+	plan := publication{home: home, stage: stage, files: files, ids: ids, from: from, source: source}
 	counts, err := plan.prepare(ctx, from, database)
 	if err != nil {
 		return imported{}, err
