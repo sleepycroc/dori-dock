@@ -57,6 +57,9 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 			return imported{}, err
 		}
 	}
+	if err := distinctDatabases(from, home); err != nil {
+		return imported{}, err
+	}
 	temp, err := os.MkdirTemp("", "dori-dock-phone-import-")
 	if err != nil {
 		return imported{}, err

@@ -20,6 +20,28 @@ const importedApp = "dori-dock"
 
 var blobSHA = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// Directory ancestry does not detect hard links between two separate homes.
+func distinctDatabases(from, home string) error {
+	source, err := os.Stat(filepath.Join(from, "registry.db"))
+	if err != nil {
+		return err
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		path := filepath.Join(home, "registry.db"+suffix)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || os.SameFile(source, info) {
+			return fmt.Errorf("unsafe destination: %s is not independent of the source database", path)
+		}
+	}
+	return nil
+}
+
 // refuseInside fails if path is, or would be created, in the directory from, which an import must not change.
 func refuseInside(from, path string) error {
 	source, err := os.Stat(from)
