@@ -3,6 +3,23 @@ import Foundation
 import Testing
 
 extension APICommandTests {
+    @Test(arguments: ["U0123456789", "W01TEAM42", "B01BOT42", "  "])
+    func slackSenderIsNullWithoutDisplayNameInListAndDetail(storedName: String) throws {
+        defer { cleanUp() }
+        let service = try ThreadService(profile: profile, paths: paths)
+        let link = SlackThread(threadId: "s", teamId: "T", channelId: "C", channelName: "dev",
+                               threadTs: "100", requesterId: "U0123456789", requesterName: storedName,
+                               permalink: "", createdAt: Date(timeIntervalSince1970: 100))
+        try service.store.recordSlackRequest(.init(link: link, ts: "100", text: "Question")) { _ in }
+        try service.rename(threadId: "s", title: "Renamed")
+
+        let row = try #require((try api("threads")["threads"] as? [Object])?.first)
+        let detail = try #require(try api("messages", "--thread", "s")["thread"] as? Object)
+        #expect(row["slackSenderName"] is NSNull)
+        #expect(detail["slackSenderName"] is NSNull)
+        #expect(try service.store.slackThread(threadId: "s")?.senderSubtitleLabel == storedName)
+    }
+
     @Test func viewsKeepSavedOrderRepeatedMembershipAndEmptyViews() throws {
         defer { cleanUp() }
         var blocks = DockBlocks()

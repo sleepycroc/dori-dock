@@ -1,5 +1,15 @@
 import Foundation
 
+private extension SlackThread {
+    var apiSenderName: String? {
+        // Stored labels can fall back to a member or bot ID, even after a rename.
+        let label = senderSubtitleLabel
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !SlackRequestPolicy.isRequesterID(name) else { return nil }
+        return label
+    }
+}
+
 extension APIOutput {
     static func views(_ blocks: DockBlocks, threads: [DockThread]) -> [[String: Any]] {
         let now = Date()
@@ -34,7 +44,7 @@ extension APIOutput {
             var fields = APIOutput.thread(thread)
             let slack = links[thread.id]
             let custom = blocks.statuses.first { $0.id == thread.customStatus }
-            fields["slackSenderName"] = slack?.senderSubtitleLabel as Any
+            fields["slackSenderName"] = slack?.apiSenderName as Any
             fields["slackChannelName"] = slack?.channelLabel as Any
             fields["slackOwnerMention"] = slack?.showsOwnerMention(via: routes[thread.id]) == true
             fields["slackLinked"] = linked.contains(thread.id)
