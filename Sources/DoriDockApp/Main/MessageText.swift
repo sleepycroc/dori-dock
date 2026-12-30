@@ -57,37 +57,15 @@ enum MessageText {
     }
 
     private static func markdown(_ text: String, style: Style, webLinksOnly: Bool) -> NSAttributedString {
-        // The parser takes text between tildes for strikethrough and drops them, but "3~4" is a range.
-        // A stand-in character keeps them literal, also in code and links, where an escape would show.
-        var source = text
-        var placeholder: String?
-        if text.unicodeScalars.contains("~") {
-            guard let free = unusedPrivateCharacter(in: text) else {
-                return NSAttributedString(string: text, attributes: [.font: style.font, .foregroundColor: style.color])
-            }
-            source = text.replacingOccurrences(of: "~", with: free, options: .literal)
-            placeholder = free
-        }
-        func restoringTildes(_ string: String) -> String {
-            guard let placeholder else { return string }
-            return string.replacingOccurrences(of: placeholder, with: "~", options: .literal)
-        }
-        let encodedPlaceholder = placeholder?.utf8.map { String(format: "%%%02X", $0) }.joined()
-        func restoringTildes(_ link: URL) -> URL {
-            guard let encodedPlaceholder else { return link }
-            let string = restoringTildes(link.absoluteString).replacingOccurrences(of: encodedPlaceholder, with: "~")
-            return URL(string: string) ?? link
-        }
-
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let source = text.unicodeScalars.contains("~") ? escapingTildes(text) : text
         let parsed = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
         let result = NSMutableAttributedString()
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             var attributes: [NSAttributedString.Key: Any] = [.font: font(style.font, intent),
                                                              .foregroundColor: style.color]
-            if let link = run.link.map({ restoringTildes($0) }),
-               !webLinksOnly || ["http", "https"].contains(link.scheme?.lowercased()) {
+            if let link = run.link, !webLinksOnly || ["http", "https"].contains(link.scheme?.lowercased()) {
                 attributes[.link] = link
                 attributes[.foregroundColor] = style.linkColor
                 // A link colored like the text needs another mark.
@@ -95,15 +73,102 @@ enum MessageText {
                     attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 }
             }
-            result.append(NSAttributedString(string: restoringTildes(String(parsed[run.range].characters)),
-                                             attributes: attributes))
+            result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
         }
         return result
     }
 
-    private static func unusedPrivateCharacter(in text: String) -> String? {
-        let used = Set(text.unicodeScalars)
-        return (0xE000...0xF8FF).lazy.compactMap(Unicode.Scalar.init).first { !used.contains($0) }.map { String($0) }
+    /// The parser reads text between tildes as strikethrough and drops them, so each is escaped, except in
+    /// code spans, autolinks and bare links, where text is already literal and an escape would show.
+    private static func escapingTildes(_ text: String) -> String {
+        let scalars = Array(text.unicodeScalars)
+        // The starts of the backtick runs by length, the first one last, so passed runs pop off the end.
+        var backtickRuns: [Int: [Int]] = [:]
+        var start = scalars.count
+        while start > 0 {
+            let end = start
+            while start > 0, scalars[start - 1] == "`" { start -= 1 }
+            if start < end { backtickRuns[end - start, default: []].append(start) } else { start -= 1 }
+        }
+
+        var result: [Unicode.Scalar] = []
+        result.reserveCapacity(scalars.count)
+        var openBrackets = 0
+        var index = 0
+        while index < scalars.count {
+            var end = index + 1
+            switch scalars[index] {
+            case "\\":
+                if end < scalars.count, isASCIIPunctuation(scalars[end]) { end += 1 }
+            case "`":
+                while end < scalars.count, scalars[end] == "`" { end += 1 }
+                let length = end - index
+                while let run = backtickRuns[length]?.last, run < end { backtickRuns[length]?.removeLast() }
+                if let closing = backtickRuns[length]?.last { end = closing + length }
+            case "<":
+                end = autolinkEnd(in: scalars, from: index) ?? end
+            case "~":
+                result.append("\\")
+            case "[":
+                openBrackets += 1
+            case "]":
+                openBrackets = max(0, openBrackets - 1)
+            default:
+                // The parser links no bare link inside brackets.
+                if openBrackets == 0 { end = bareLinkEnd(in: scalars, from: index) ?? end }
+            }
+            result.append(contentsOf: scalars[index..<end])
+            index = end
+        }
+        return String(String.UnicodeScalarView(result))
+    }
+
+    private static func isASCIIPunctuation(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "!"..."/", ":"..."@", "["..."`", "{"..."~": true
+        default: false
+        }
+    }
+
+    private static func isASCIILetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "a"..."z", "A"..."Z": true
+        default: false
+        }
+    }
+
+    /// The end of the autolink, such as "<https://example.com>", that opens at `start`.
+    private static func autolinkEnd(in scalars: [Unicode.Scalar], from start: Int) -> Int? {
+        let rest = scalars[(start + 1)...]
+        let scheme = rest.prefix(33).prefix {
+            isASCIILetter($0) || ("0"..."9").contains($0) || "+.-".unicodeScalars.contains($0)
+        }
+        guard (2...32).contains(scheme.count), scheme.first.map(isASCIILetter) == true,
+              scheme.endIndex < scalars.count, scalars[scheme.endIndex] == ":" else { return nil }
+        let end = rest[scheme.endIndex...].firstIndex { $0.value <= 0x20 || $0.value == 0x7F || $0 == "<" || $0 == ">" }
+        guard let end, scalars[end] == ">" else { return nil }
+        return end + 1
+    }
+
+    /// The end of the text the parser scans for the bare link, such as "https://example.com", that starts at `start`.
+    /// A link destination is not one: escapes work there.
+    private static func bareLinkEnd(in scalars: [Unicode.Scalar], from start: Int) -> Int? {
+        guard "hHfFwW".unicodeScalars.contains(scalars[start]),
+              start < 2 || scalars[start - 2] != "]" || scalars[start - 1] != "(" else { return nil }
+        let head = String(String.UnicodeScalarView(scalars[start...].prefix(8))).lowercased()
+        guard let prefix = ["https://", "http://", "ftp://", "www."].first(where: head.hasPrefix) else { return nil }
+        if start > 0 {
+            let previous = scalars[start - 1]
+            guard prefix == "www." ? isSpace(previous) || "*_~(".unicodeScalars.contains(previous)
+                : !isASCIILetter(previous) else { return nil }
+        }
+        let host = start + prefix.count
+        guard host < scalars.count, !isASCIIPunctuation(scalars[host]) else { return nil }
+        return scalars[host...].firstIndex { isSpace($0) || $0 == "<" } ?? scalars.count
+    }
+
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == " " || ("\t"..."\r").contains(scalar)
     }
 
     private static func font(_ base: NSFont, _ intent: InlinePresentationIntent) -> NSFont {

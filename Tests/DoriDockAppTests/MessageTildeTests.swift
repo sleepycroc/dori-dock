@@ -43,14 +43,26 @@ struct MessageTildeTests {
         #expect(strikethroughs(in: result) == 0)
     }
 
+    private func traits(of part: String, in text: NSAttributedString) throws -> NSFontDescriptor.SymbolicTraits {
+        let font = try #require(try attributes(of: part, in: text)[.font] as? NSFont)
+        return font.fontDescriptor.symbolicTraits
+    }
+
     @Test func tildesInsideStyledTextKeepTheStyle() throws {
         let result = build("`~/path` and **3~4** and *a~b*")
         #expect(result.string == "~/path and 3~4 and a~b")
         #expect(strikethroughs(in: result) == 0)
-        let code = try #require(attributes(of: "~/path", in: result)[.font] as? NSFont)
-        #expect(code.fontDescriptor.symbolicTraits.contains(.monoSpace))
-        let bold = try #require(attributes(of: "3~4", in: result)[.font] as? NSFont)
-        #expect(bold.fontDescriptor.symbolicTraits.contains(.bold))
+        #expect(try traits(of: "~/path", in: result).contains(.monoSpace))
+        #expect(try traits(of: "3~4", in: result).contains(.bold))
+        #expect(try traits(of: "a~b", in: result).contains(.italic))
+    }
+
+    @Test func tildesNextToEmphasisKeepTheStyle() throws {
+        let result = build("_word_~ and ~**(bold)**")
+        #expect(result.string == "word~ and ~(bold)")
+        #expect(strikethroughs(in: result) == 0)
+        #expect(try traits(of: "word", in: result).contains(.italic))
+        #expect(try traits(of: "(bold)", in: result).contains(.bold))
     }
 
     @Test func tildesInLinksReachTheURL() throws {
@@ -62,10 +74,37 @@ struct MessageTildeTests {
         #expect(raw == URL(string: "https://example.com/~raw"))
     }
 
-    @Test func privateUseTextIsNotTakenForATilde() {
-        let text = "a\u{E000}b 3~4 5~6"
+    @Test(arguments: [
+        ("https://example.com/~raw~ 3~4~5", "https://example.com/~raw"),
+        ("(www.example.com/~raw) 3~4~5", "www.example.com/~raw"),
+    ])
+    func tildesInBareLinksReachTheURL(text: String, link: String) throws {
         let result = build(text)
         #expect(result.string == text)
+        #expect(strikethroughs(in: result) == 0)
+        let url = try attributes(of: link, in: result)[.link] as? URL
+        #expect(url?.absoluteString.hasSuffix("example.com/~raw") == true)
+    }
+
+    @Test func tildesInABareAddressInsideBracketsStay() throws {
+        let result = build("[https://example.com/~a~b](https://example.com/~a)")
+        #expect(result.string == "https://example.com/~a~b")
+        #expect(try attributes(of: result.string, in: result)[.link] as? URL == URL(string: "https://example.com/~a"))
+    }
+
+    @Test func privateUseCharactersNextToTildesStay() throws {
+        let link = build("~ [docs](https://example.com/%EE%80%80)")
+        #expect(try attributes(of: "docs", in: link)[.link] as? URL == URL(string: "https://example.com/%EE%80%80"))
+        #expect(build("~&#xE000;").string == "~\u{E000}")
+    }
+
+    @Test(arguments: [
+        ("\\~ stays and \\\\~a~", "~ stays and \\~a~"),
+        ("``a ~ `b` c~`` and `unclosed ~", "a ~ `b` c~ and `unclosed ~"),
+    ])
+    func escapesAndCodeSpansShowNoExtraBackslash(text: String, shown: String) {
+        let result = build(text)
+        #expect(result.string == shown)
         #expect(strikethroughs(in: result) == 0)
     }
 }
