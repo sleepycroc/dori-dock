@@ -68,6 +68,9 @@ enum MessageText {
         var previous: [NSAttributedString.Key: Any] = [.font: style.font, .foregroundColor: style.color]
         var previousUnlinked = previous
         var previousStruck = false
+        var previousIsCode = false
+        // A combining mark at the start of a run takes the character before it out of the previous run.
+        var carriedScalars = 0
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             let unlinked: [NSAttributedString.Key: Any] = [.font: font(style.font, intent),
@@ -82,8 +85,12 @@ enum MessageText {
                 }
             }
             var string = String(parsed[run.range].characters)
-            if let restored = tildes?.restore(in: string, at: run.markdownSourcePosition?.startColumn,
-                                              isVerbatim: !intent.isDisjoint(with: [.code, .inlineHTML]),
+            let isVerbatim = !intent.isDisjoint(with: [.code, .inlineHTML])
+            let startsInPrevious = carriedScalars > 0
+            carriedScalars += parsed[run.range].unicodeScalars.count - string.unicodeScalars.count
+            if let restored = tildes?.restore(in: string,
+                                              at: startsInPrevious ? nil : run.markdownSourcePosition?.startColumn,
+                                              isVerbatim: startsInPrevious ? previousIsCode : isVerbatim,
                                               closesStrike: previousStruck) {
                 append(restored.titleEnd, previous)
                 append(restored.closing, previousUnlinked)
@@ -94,6 +101,7 @@ enum MessageText {
             previous = attributes
             previousUnlinked = unlinked
             previousStruck = intent.contains(.strikethrough)
+            previousIsCode = intent.contains(.code)
         }
         if let rest = tildes?.rest() {
             append(rest.titleEnd, previous)

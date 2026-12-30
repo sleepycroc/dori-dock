@@ -88,6 +88,29 @@ struct MessageTildeTests {
         #expect(strikethroughs(in: result) == 0)
     }
 
+    @Test(arguments: [InputSource.text, .slack])
+    func nullCharactersBeforeALinkKeepTheTextAfterThem(source: InputSource) {
+        let result = build("~y~&amp;~\\\0(\0[~a~](https://e.com/~u)\u{FE0F}", source: source)
+        #expect(result.string == "~y~&~\\\u{FFFD}(\u{FFFD}~a~\u{FE0F}")
+        #expect(strikethroughs(in: result) == 0)
+    }
+
+    @Test(arguments: [InputSource.text, .slack])
+    func tildesAfterALinkDefinitionOverTwoLinesStay(source: InputSource) {
+        let text = "\u{D68C}\u{C758}\u{B294} 3~4\u{C2DC}, \u{B9C8}\u{AC10}\u{C740} 5~6\u{C77C}"
+        let result = build("[doc]:\n https://e.com\n" + text, source: source)
+        #expect(result.string == text)
+        #expect(strikethroughs(in: result) == 0)
+    }
+
+    @Test(arguments: [InputSource.text, .slack])
+    func tildeEntitiesInALinkTitleStayNextToDroppedTildes(source: InputSource) throws {
+        let result = build("[~a~&#126; ~d~](https://example.com)", source: source)
+        #expect(result.string == "~a~~ ~d~")
+        #expect(strikethroughs(in: result) == 0)
+        #expect(try attributes(of: result.string, in: result)[.link] as? URL == URL(string: "https://example.com"))
+    }
+
     @Test func tildesAroundALinkTitleKeepTheLink() throws {
         let result = build("[~a~](https://e.com)")
         #expect(result.string == "~a~")
