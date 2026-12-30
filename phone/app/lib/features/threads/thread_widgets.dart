@@ -1,50 +1,46 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/chat_models.dart';
+import '../../core/theme/dock_theme.dart';
 
+/// Capsule status badge matching macOS `StatusBadge` in `DockStyle.swift`.
 class ThreadStatusChip extends StatelessWidget {
-  const ThreadStatusChip({super.key, required this.status});
+  const ThreadStatusChip({
+    super.key,
+    required this.status,
+    this.customStatusName,
+  });
 
   final ChatThreadStatus status;
+  final String? customStatusName;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final (Color bg, Color fg, IconData icon) = switch (status) {
-      ChatThreadStatus.working => (
-        isDark ? const Color(0xFF1A3A5C) : const Color(0xFFE3F2FD),
-        isDark ? const Color(0xFF90CAF9) : const Color(0xFF0D47A1),
-        Icons.sync,
-      ),
-      ChatThreadStatus.waiting => (
-        isDark ? const Color(0xFF4A2F0C) : const Color(0xFFFFF3E0),
-        isDark ? const Color(0xFFFFCC80) : const Color(0xFFE65100),
-        Icons.chat_bubble_outline,
-      ),
-      ChatThreadStatus.done => (
-        isDark ? const Color(0xFF163D22) : const Color(0xFFE8F5E9),
-        isDark ? const Color(0xFFA5D6A7) : const Color(0xFF1B5E20),
-        Icons.check_circle_outline,
-      ),
-    };
+    final colors = context.dockColors;
+    final type = context.dockTypography;
+    final hasCustom =
+        customStatusName != null && customStatusName!.trim().isNotEmpty;
+    final tint = colors.statusTint(status, isCustom: hasCustom);
+    final label = hasCustom ? customStatusName!.trim() : status.label;
+    final icon = dockStatusIcon(status, isCustom: hasCustom);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: DockMetrics.statusBadgePadding,
       decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
+        color: tint.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(DockMetrics.badgeRadius),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: fg),
+          Icon(icon, size: 12, color: tint),
           const SizedBox(width: 4),
           Text(
-            status.label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w600,
+            label,
+            style: type.caption.copyWith(
+              color: tint,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],
@@ -53,109 +49,207 @@ class ThreadStatusChip extends StatelessWidget {
   }
 }
 
+/// Thread list row matching macOS `ThreadRow` in `DockStyle.swift`:
+/// 8pt status dot, one-line title (semibold when unseenDone), optional small
+/// badges, caption metadata (`Status · relative time`), and 7pt accent unseen dot.
 class ThreadRowTile extends StatelessWidget {
   const ThreadRowTile({
     super.key,
     required this.thread,
     required this.onTap,
     this.now,
+    this.customStatusName,
+    this.showsSlackBadge = false,
+    this.ownerMentionText,
   });
 
   final ChatThread thread;
   final VoidCallback onTap;
   final DateTime? now;
+  final String? customStatusName;
+  final bool showsSlackBadge;
+  final String? ownerMentionText;
 
   static String formatTimestamp(DateTime utcTime, {DateTime? now}) {
-    final local = utcTime.toLocal();
-    final ref = (now ?? DateTime.now()).toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final sameDay =
-        local.year == ref.year &&
-        local.month == ref.month &&
-        local.day == ref.day;
-    if (sameDay) {
-      return '${two(local.hour)}:${two(local.minute)}';
+    final ref = (now ?? DateTime.now()).toUtc();
+    final diff = ref.difference(utcTime.toUtc());
+    if (diff.isNegative || diff.inSeconds < 45) {
+      return 'just now';
     }
-    return '${local.month}.${local.day} ${two(local.hour)}:${two(local.minute)}';
+    if (diff.inMinutes < 60) {
+      return '${diff.inMinutes}m ago';
+    }
+    if (diff.inHours < 24) {
+      return '${diff.inHours}h ago';
+    }
+    if (diff.inDays == 1) {
+      return 'yesterday';
+    }
+    if (diff.inDays < 7) {
+      return '${diff.inDays}d ago';
+    }
+    final local = utcTime.toLocal();
+    final sameYear = local.year == ref.toLocal().year;
+    if (sameYear) {
+      return '${local.month}.${local.day}';
+    }
+    return '${local.year}.${local.month}.${local.day}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
+    final colors = context.dockColors;
+    final type = context.dockTypography;
+    final hasCustom =
+        customStatusName != null && customStatusName!.trim().isNotEmpty;
+    final statusTint = colors.statusTint(thread.status, isCustom: hasCustom);
+    final statusText = hasCustom
+        ? customStatusName!.trim()
+        : thread.status.label;
+    final laneBadge = thread.laneKey?.trim();
+
+    return Material(
       key: Key('thread_tile_${thread.id}'),
-      margin: EdgeInsets.zero,
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
+      color: colors.secondaryGroupedBackground,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (thread.unseenDone) ...[
-                          Semantics(
-                            label: 'Task complete',
-                            child: Container(
-                              key: Key('thread_unseen_dot_${thread.id}'),
-                              width: 9,
-                              height: 9,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF2E7D32),
-                                shape: BoxShape.circle,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: DockMetrics.minTouchTarget,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                ExcludeSemantics(
+                  child: Container(
+                    key: Key('thread_status_dot_${thread.id}'),
+                    width: DockMetrics.statusDotSize,
+                    height: DockMetrics.statusDotSize,
+                    decoration: BoxDecoration(
+                      color: statusTint,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              thread.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.body.copyWith(
+                                fontWeight: thread.unseenDone
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: colors.label,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          if (showsSlackBadge) ...[
+                            const SizedBox(width: 6),
+                            DockCapsuleBadge(
+                              label: 'Slack',
+                              tint: colors.slack,
+                            ),
+                          ],
+                          if (ownerMentionText != null) ...[
+                            const SizedBox(width: 6),
+                            Semantics(
+                              label: 'Owner mention',
+                              child: DockCapsuleBadge(
+                                label: ownerMentionText!,
+                                tint: colors.ownerMention,
+                              ),
+                            ),
+                          ],
+                          if (laneBadge != null && laneBadge.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: DockMetrics.badgePadding,
+                              decoration: BoxDecoration(
+                                color: colors.tertiaryFill,
+                                borderRadius: BorderRadius.circular(
+                                  DockMetrics.badgeRadius,
+                                ),
+                              ),
+                              child: Text(
+                                laneBadge,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.caption2.copyWith(
+                                  color: colors.secondaryLabel,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                        Expanded(
-                          child: Text(
-                            thread.displayTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: thread.unseenDone
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Text(
+                            statusText,
+                            style: type.caption.copyWith(
+                              color: colors.secondaryLabel,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        ThreadStatusChip(status: thread.status),
-                        const SizedBox(width: 8),
-                        Text(
-                          formatTimestamp(thread.updatedAt, now: now),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Text(
+                              '·',
+                              style: type.caption.copyWith(
+                                color: colors.secondaryLabel,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          Expanded(
+                            child: Text(
+                              formatTimestamp(thread.updatedAt, now: now),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.caption.copyWith(
+                                color: colors.secondaryLabel,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              Icon(
-                Icons.chevron_right,
-                color: theme.colorScheme.onSurfaceVariant,
-                size: 20,
-              ),
-            ],
+                if (thread.unseenDone) ...[
+                  const SizedBox(width: 8),
+                  Semantics(
+                    label: 'New result',
+                    child: Container(
+                      key: Key('thread_unseen_dot_${thread.id}'),
+                      width: DockMetrics.unseenDotSize,
+                      height: DockMetrics.unseenDotSize,
+                      decoration: BoxDecoration(
+                        color: colors.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 14,
+                  color: colors.tertiaryLabel,
+                ),
+              ],
+            ),
           ),
         ),
       ),
