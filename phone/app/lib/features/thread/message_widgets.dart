@@ -7,6 +7,7 @@ import '../../core/chat_models.dart';
 import '../../core/pairing_state.dart';
 import '../../core/theme/dock_theme.dart';
 import 'file_segment_widgets.dart';
+import 'message_markdown.dart';
 
 class MessageRowWidget extends StatelessWidget {
   const MessageRowWidget({
@@ -112,6 +113,7 @@ class MessageRowWidget extends StatelessWidget {
                   type: type,
                   textStyle: type.body,
                   textColor: colors.onAccent,
+                  linkColor: colors.onAccent,
                   chipBackground: colors.onAccent.withValues(alpha: 0.16),
                   chipForeground: colors.onAccent,
                 ),
@@ -326,6 +328,7 @@ class MessageRowWidget extends StatelessWidget {
                         type: type,
                         textStyle: type.body,
                         textColor: colors.label,
+                        linkColor: colors.accent,
                         chipBackground: colors.tertiaryFill,
                         chipForeground: colors.accent,
                       ),
@@ -413,6 +416,7 @@ class MessageRowWidget extends StatelessWidget {
             type: type,
             textStyle: type.callout,
             textColor: colors.label,
+            linkColor: colors.accent,
             chipBackground: colors.tertiaryFill,
             chipForeground: colors.accent,
           ),
@@ -447,6 +451,7 @@ class MessageRowWidget extends StatelessWidget {
     required Color textColor,
     required Color chipBackground,
     required Color chipForeground,
+    Color? linkColor,
   }) {
     final items = _numberSegments();
     if (items.isEmpty) return const SizedBox.shrink();
@@ -456,11 +461,22 @@ class MessageRowWidget extends StatelessWidget {
       if (i > 0) children.add(const SizedBox(height: 6));
       final item = items[i];
       if (item is TextChatSegment) {
+        // Without a link color the text shows as written, as the Mac shows
+        // untrusted requester text so that it cannot disguise a link.
         children.add(
-          SelectableText(
-            item.text.trim(),
-            style: textStyle.copyWith(color: textColor),
-          ),
+          linkColor == null
+              ? SelectableText(
+                  item.text.trim(),
+                  style: textStyle.copyWith(color: textColor),
+                )
+              : MarkdownMessageText(
+                  text: item.text.trim(),
+                  style: textStyle.copyWith(color: textColor),
+                  linkColor: linkColor,
+                  onOpenUrl: onOpenUrl,
+                  // Slack text links only to the web, as on the Mac.
+                  webLinksOnly: message.source == 'slack',
+                ),
         );
       } else if (item is NumberedFileSegment) {
         children.add(
