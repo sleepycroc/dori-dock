@@ -52,6 +52,14 @@ func (c *Client) Profiles(ctx context.Context) ([]Profile, error) {
 	return out.Profiles, err
 }
 
+func (c *Client) Views(ctx context.Context, dori string) ([]View, error) {
+	var out struct {
+		Views []View `json:"views"`
+	}
+	err := c.call(ctx, callTimeout, &out, "views", "--dori", dori)
+	return out.Views, err
+}
+
 func (c *Client) Threads(ctx context.Context, dori, query, status string) ([]Thread, error) {
 	args := []string{"threads", "--dori", dori}
 	if query != "" {

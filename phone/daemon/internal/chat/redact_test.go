@@ -6,6 +6,34 @@ import (
 	"github.com/sleepycroc/dori-dock/phone/daemon/internal/chat"
 )
 
+func TestPublicSlackSenderDropsIDsButKeepsNamesAndTitles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want any
+	}{
+		{"U0123456789", nil},
+		{" W01TEAM42 ", nil},
+		{"B01BOT42", nil},
+		{"/tmp/U0123456789", nil},
+		{"  ", nil},
+		{"You", "You"},
+		{"Bea", "Bea"},
+		{"Will Smith", "Will Smith"},
+	} {
+		result, err := chat.Public(map[string]string{"slackSenderName": tc.name, "title": "U0123456789"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, ok := result.(map[string]any)
+		if !ok || row["title"] != "U0123456789" {
+			t.Fatalf("changed legacy title: %v", result)
+		}
+		if got, present := row["slackSenderName"]; !present || got != tc.want {
+			t.Errorf("sender %q: got %v (present %v), want %v", tc.name, got, present, tc.want)
+		}
+	}
+}
+
 func TestTitlesShowOnlyTheNameOfMacPaths(t *testing.T) {
 	for text, want := range map[string]string{
 		"/Users/me/a.txt":                              "a.txt",

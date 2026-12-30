@@ -1,6 +1,7 @@
 // allow: SIZE_OK — complete chat@1 wire data models, exhaustive segment and evidence variants, and JSON parsers
 import 'pairing_state.dart';
 
+export 'chat_views.dart';
 
 class ChatProfile {
   const ChatProfile({
@@ -60,6 +61,17 @@ class ChatThread {
     required this.laneKey,
     required this.laneStatus,
     required this.unseenDone,
+    this.placement,
+    this.source,
+    this.customStatus,
+    this.customStatusLabel,
+    this.customStatusColor,
+    this.labels = const [],
+    this.slackSenderName,
+    this.slackChannelName,
+    this.slackOwnerMention = false,
+    this.slackLinked = false,
+    this.openTodoCount = 0,
   });
 
   final String id;
@@ -73,6 +85,17 @@ class ChatThread {
   final String? laneKey;
   final String? laneStatus;
   final bool unseenDone;
+  final String? placement;
+  final String? source;
+  final String? customStatus;
+  final String? customStatusLabel;
+  final String? customStatusColor;
+  final List<String> labels;
+  final String? slackSenderName;
+  final String? slackChannelName;
+  final bool slackOwnerMention;
+  final bool slackLinked;
+  final int openTodoCount;
 
   factory ChatThread.fromJson(Map<String, dynamic> json) {
     return ChatThread(
@@ -91,6 +114,17 @@ class ChatThread {
       laneKey: json['laneKey'] as String?,
       laneStatus: json['laneStatus'] as String?,
       unseenDone: json['unseenDone'] as bool,
+      placement: json['placement'] as String?,
+      source: json['source'] as String?,
+      customStatus: json['customStatus'] as String?,
+      customStatusLabel: json['customStatusLabel'] as String?,
+      customStatusColor: json['customStatusColor'] as String?,
+      labels: List<String>.unmodifiable(json['labels'] as List? ?? const []),
+      slackSenderName: json['slackSenderName'] as String?,
+      slackChannelName: json['slackChannelName'] as String?,
+      slackOwnerMention: json['slackOwnerMention'] as bool? ?? false,
+      slackLinked: json['slackLinked'] as bool? ?? false,
+      openTodoCount: json['openTodoCount'] as int? ?? 0,
     );
   }
 
@@ -106,6 +140,17 @@ class ChatThread {
     'laneKey': laneKey,
     'laneStatus': laneStatus,
     'unseenDone': unseenDone,
+    if (placement != null) 'placement': placement,
+    if (source != null) 'source': source,
+    'customStatus': customStatus,
+    'customStatusLabel': customStatusLabel,
+    'customStatusColor': customStatusColor,
+    'labels': labels,
+    'slackSenderName': slackSenderName,
+    'slackChannelName': slackChannelName,
+    'slackOwnerMention': slackOwnerMention,
+    'slackLinked': slackLinked,
+    'openTodoCount': openTodoCount,
   };
 }
 
@@ -119,7 +164,7 @@ enum ChatMessageRole {
     'owner' => ChatMessageRole.owner,
     'dori' => ChatMessageRole.dori,
     'lane' => ChatMessageRole.lane,
-    'system' => ChatMessageRole.system,
+    'system' || 'requester' => ChatMessageRole.system,
     final other => throw FormatException('Unknown message role: $other'),
   };
 }
@@ -235,6 +280,7 @@ class ChatMessage {
   const ChatMessage({
     required this.id,
     required this.role,
+    this.isRequester = false,
     required this.source,
     required this.createdAt,
     required this.laneKey,
@@ -244,6 +290,8 @@ class ChatMessage {
 
   final String id;
   final ChatMessageRole role;
+  // Use the neutral display role without losing the Slack sender distinction.
+  final bool isRequester;
   final String source;
   final DateTime createdAt;
   final String? laneKey;
@@ -266,6 +314,7 @@ class ChatMessage {
     return ChatMessage(
       id: json['id'] as String,
       role: ChatMessageRole.fromWire(json['role'] as String),
+      isRequester: json['role'] == 'requester',
       source: json['source'] as String? ?? 'text',
       createdAt: DateTime.parse(json['createdAt'] as String),
       laneKey: json['laneKey'] as String?,

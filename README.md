@@ -305,6 +305,7 @@ dori-dock --version
 ```text
 dori-dock api version
 dori-dock api profiles
+dori-dock api views --dori ID
 dori-dock api threads --dori ID [--query Q] [--status working|waiting|done]
 dori-dock api messages --dori ID --thread REF [--limit N] [--before MESSAGE_ID]
 dori-dock api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]
@@ -318,9 +319,14 @@ Errors go to stderr as `{"api":1,"error":{"code":"usage","message":"..."}}`.
 `usage` exits 64; `not_found`, `delivery` and `internal` exit 1.
 
 - `version` returns `app` (the app version). `profiles` returns `profiles` with `id`, `name` and `selected`.
+- `views` syncs lanes and returns the profile's sidebar views in order. Each has `id`, `name`, `builtin`
+  and `groups` with `id`, `title` (null uses the view name) and ordered `threadIds`. Empty views have no groups.
 - `threads` syncs lanes and returns `threads` in activity order, using the app’s title search.
   Each thread has `id`, `title`, `displayTitle`, `status`, `createdAt`, `updatedAt`, `finishedAt`,
-  `lastSeenAt`, `laneKey`, `laneStatus` and `unseenDone`.
+  `lastSeenAt`, `laneKey`, `laneStatus`, `unseenDone`, `placement`, `source`, `customStatus` and `labels`.
+  Both `threads` and `messages` include row details: `slackSenderName`, `slackChannelName` (displayed as
+  `#channel` or `DM`), `slackOwnerMention`, `slackLinked`, `openTodoCount`, `customStatusLabel` and
+  `customStatusColor` (`purple` for a resolved custom status, otherwise null).
 - `messages` returns `thread` and the latest `messages` (default 200), oldest first, without marking seen.
   Messages have `id`, `role`, `text`, `source`, `createdAt`, `laneKey`, `evidence` and `segments`.
   Slack questions have role `requester` and answers have role `dori`, both with source `slack`.

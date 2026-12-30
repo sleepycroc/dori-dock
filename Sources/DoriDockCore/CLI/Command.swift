@@ -99,6 +99,7 @@ enum Command {
     API for external clients (JSON, additive-only within version 1):
       api version
       api profiles
+      api views --dori ID
       api threads --dori ID [--query Q] [--status working|waiting|done]
       api messages --dori ID --thread REF [--limit N] [--before MESSAGE_ID]
       api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]

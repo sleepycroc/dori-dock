@@ -51,11 +51,33 @@ func importCommand(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(counts)
 }
 
-func importHome(ctx context.Context, from, home string) (imported, error) {
+func importHome(ctx context.Context, from, home string) (result imported, err error) {
 	for _, path := range []string{home, filepath.Join(home, "registry.db"), filepath.Join(home, "blobs", "sha256")} {
 		if err := refuseInside(from, path); err != nil {
 			return imported{}, err
 		}
+	}
+	source, err := snapshotRegistry(from)
+	if err != nil {
+		return imported{}, err
+	}
+	defer func() { err = errors.Join(err, source.unchanged(from)) }()
+	ids := sourceFiles{}
+	if err := filepath.WalkDir(from, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		ids[identity(info)] = true
+		return nil
+	}); err != nil {
+		return imported{}, err
+	}
+	if err := ids.checkDestination(home); err != nil {
+		return imported{}, err
 	}
 	temp, err := os.MkdirTemp("", "dori-dock-phone-import-")
 	if err != nil {
@@ -63,8 +85,8 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 	}
 	defer os.RemoveAll(temp)
 	// Even a read-only connection can create or change the files next to a database, so SQLite only sees a copy.
-	database := filepath.Join(temp, "registry.db")
-	if err := copyDatabase(filepath.Join(from, "registry.db"), database); err != nil {
+	database := filepath.Join(temp, "normalized.db")
+	if err := source.copyMain(from, filepath.Join(temp, "source.db")); err != nil {
 		return imported{}, err
 	}
 	files, err := readOldDatabase(ctx, database, temp)
@@ -81,8 +103,12 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 		}
 	}
 
+	_, statErr := os.Stat(home)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return imported{}, err
+	}
+	if errors.Is(statErr, os.ErrNotExist) {
+		defer os.Remove(home) // Only removes an empty home after a rejected import.
 	}
 	// Holding the socket also keeps a daemon from starting during the import.
 	sock, err := admin.Listen(home)
@@ -90,16 +116,34 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 		return imported{}, err
 	}
 	defer closeResource(sock)
-	db, err := registry.Open(ctx, home, clock.Real{})
+	stage, err := os.MkdirTemp(home, ".import-")
 	if err != nil {
 		return imported{}, err
 	}
-	defer closeResource(db.DB())
-	store, err := blobs.Open(db.DB(), filepath.Join(home, "blobs"))
+	defer os.RemoveAll(stage)
+	plan := publication{home: home, stage: stage, files: files, ids: ids, from: from, source: source}
+	counts, err := plan.prepare(ctx, from, database)
 	if err != nil {
 		return imported{}, err
 	}
-	for _, file := range files {
+	if err := plan.publish(ctx); err != nil {
+		return imported{}, err
+	}
+	return counts, nil
+}
+
+// Only the private staging registry runs migrations and the normal blob writer.
+func (p *publication) prepare(ctx context.Context, from, database string) (counts imported, err error) {
+	db, err := registry.Open(ctx, p.stage, clock.Real{})
+	if err != nil {
+		return imported{}, err
+	}
+	defer func() { err = errors.Join(err, db.DB().Close()) }()
+	store, err := blobs.Open(db.DB(), filepath.Join(p.stage, "blobs"))
+	if err != nil {
+		return imported{}, err
+	}
+	for _, file := range p.files {
 		if err := file.copyTo(ctx, store, from); err != nil {
 			return imported{}, err
 		}
@@ -107,11 +151,15 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 			return imported{}, err
 		}
 	}
-	counts, err := importRows(ctx, db, database)
-	if err != nil {
+	if _, err := db.DB().ExecContext(ctx, "ATTACH DATABASE ? AS old", database); err != nil {
 		return imported{}, err
 	}
-	for _, file := range files {
+	if err := db.Transaction(ctx, func(tx *sql.Tx) error {
+		return counts.merge(ctx, tx)
+	}); err != nil {
+		return imported{}, err
+	}
+	for _, file := range p.files {
 		_, content, err := store.Get(file.SHA256)
 		if err != nil {
 			return imported{}, fmt.Errorf("imported blob %s: %w", file.SHA256, err)
@@ -123,50 +171,42 @@ func importHome(ctx context.Context, from, home string) (imported, error) {
 	return counts, nil
 }
 
-func importRows(ctx context.Context, db *registry.Registry, path string) (counts imported, err error) {
-	if _, err := db.DB().ExecContext(ctx, "ATTACH DATABASE ? AS old", path); err != nil {
-		return imported{}, err
+func (counts *imported) merge(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []struct {
+		name, columns string
+		count         *int
+	}{
+		{"blobs", "sha256, size, name, mime, created_at", &counts.Blobs},
+		{"message_files", "app, space, thread, message_id, position, sha256, name", &counts.MessageFiles},
+		{"outbox_files", "app, space, send_key, position, sha256, name, thread, message_id", &counts.OutboxFiles},
+	} {
+		source := "SELECT " + table.columns + " FROM old." + table.name
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO main."+table.name+" ("+table.columns+") "+source); err != nil {
+			return fmt.Errorf("import %s: %w", table.name, err)
+		}
+		var total, missing int
+		query := "SELECT (SELECT count(*) FROM old." + table.name + "), (SELECT count(*) FROM main." + table.name +
+			"), EXISTS(" + source + " EXCEPT SELECT " + table.columns + " FROM main." + table.name + ")"
+		if err := tx.QueryRowContext(ctx, query).Scan(table.count, &total, &missing); err != nil {
+			return err
+		}
+		if total != *table.count || missing != 0 {
+			return fmt.Errorf("%s differs from source (%d destination rows, %d source rows)", table.name, total, *table.count)
+		}
 	}
-	err = db.Transaction(ctx, func(tx *sql.Tx) error {
-		for _, table := range []struct {
-			name, columns string
-			count         *int
-		}{
-			{"blobs", "sha256, size, name, mime, created_at", &counts.Blobs},
-			{"message_files", "app, space, thread, message_id, position, sha256, name", &counts.MessageFiles},
-			{"outbox_files", "app, space, send_key, position, sha256, name, thread, message_id", &counts.OutboxFiles},
-		} {
-			source := "SELECT " + table.columns + " FROM old." + table.name
-			if table.name != "blobs" {
-				if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO main."+table.name+" ("+table.columns+") "+source); err != nil {
-					return fmt.Errorf("import %s: %w", table.name, err)
-				}
-			}
-			var total, missing int
-			query := "SELECT (SELECT count(*) FROM old." + table.name + "), (SELECT count(*) FROM main." + table.name +
-				"), EXISTS(" + source + " EXCEPT SELECT " + table.columns + " FROM main." + table.name + ")"
-			if err := tx.QueryRowContext(ctx, query).Scan(table.count, &total, &missing); err != nil {
-				return err
-			}
-			if total != *table.count || missing != 0 {
-				return fmt.Errorf("%s differs from source (%d destination rows, %d source rows)", table.name, total, *table.count)
-			}
-		}
-		var broken int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check(NULL, 'main')").Scan(&broken); err != nil {
-			return err
-		}
-		if broken != 0 {
-			return fmt.Errorf("%d rows break a foreign key", broken)
-		}
-		var integrity string
-		if err := tx.QueryRowContext(ctx, "PRAGMA main.integrity_check").Scan(&integrity); err != nil {
-			return err
-		}
-		if integrity != "ok" {
-			return fmt.Errorf("integrity_check: %s", integrity)
-		}
-		return nil
-	})
-	return counts, err
+	var broken int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check(NULL, 'main')").Scan(&broken); err != nil {
+		return err
+	}
+	if broken != 0 {
+		return fmt.Errorf("%d rows break a foreign key", broken)
+	}
+	var integrity string
+	if err := tx.QueryRowContext(ctx, "PRAGMA main.integrity_check").Scan(&integrity); err != nil {
+		return err
+	}
+	if integrity != "ok" {
+		return fmt.Errorf("integrity_check: %s", integrity)
+	}
+	return nil
 }

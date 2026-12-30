@@ -7,7 +7,36 @@ type Profile struct {
 	Selected bool   `json:"selected"`
 }
 
+type View struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Builtin bool        `json:"builtin"`
+	Groups  []ViewGroup `json:"groups"`
+}
+
+type ViewGroup struct {
+	ID        string   `json:"id"`
+	Title     *string  `json:"title"`
+	ThreadIDs []string `json:"threadIds"`
+}
+
+// SidebarFields is absent from older API responses. Only public row data belongs here.
+type SidebarFields struct {
+	Placement         string   `json:"placement"`
+	Source            string   `json:"source"`
+	CustomStatus      *string  `json:"customStatus"`
+	CustomStatusLabel *string  `json:"customStatusLabel"`
+	CustomStatusColor *string  `json:"customStatusColor"`
+	Labels            []string `json:"labels"`
+	SlackSenderName   *string  `json:"slackSenderName"`
+	SlackChannelName  *string  `json:"slackChannelName"`
+	SlackOwnerMention bool     `json:"slackOwnerMention"`
+	SlackLinked       bool     `json:"slackLinked"`
+	OpenTodoCount     int      `json:"openTodoCount"`
+}
+
 type Thread struct {
+	*SidebarFields
 	ID           string  `json:"id"`
 	Title        *string `json:"title"`
 	DisplayTitle string  `json:"displayTitle"`

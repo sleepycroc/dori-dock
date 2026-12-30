@@ -1,3 +1,4 @@
+import Darwin
 import DoriDockCore
 import Foundation
 import Testing
@@ -214,22 +215,23 @@ struct PhoneAgentTests {
     @Test func launchInstallsOnlyAMissingOrDifferentJob() throws {
         let fixture = try PhoneFixture()
         defer { fixture.remove() }
-        let launchctl = FakeLaunchctl()
+        let launchctl = FakeLaunchctl { _ in .init(status: 0, output: "\tprogram = \(fixture.daemon.path)\n") }
         let agent = fixture.agent(launchctl)
         #expect(try agent.installIfNeeded())
         #expect(launchctl.calls == fixture.installCalls)
         #expect(try !agent.installIfNeeded())
-        #expect(launchctl.calls == fixture.installCalls)
+        let checked = fixture.installCalls + [["print", PhoneFixture.service]]
+        #expect(launchctl.calls == checked)
 
         try Data("not a plist".utf8).write(to: fixture.plist)
         #expect(try agent.installIfNeeded())
-        #expect(launchctl.calls == fixture.installCalls + fixture.installCalls)
+        #expect(launchctl.calls == checked + fixture.installCalls)
 
         let moved = fixture.home.appendingPathComponent("Moved/dori-dock.app", isDirectory: true)
         try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: fixture.bundle, to: moved)
         #expect(try fixture.agent(launchctl, bundle: moved).installIfNeeded())
-        #expect(launchctl.calls.count == 6)
+        #expect(launchctl.calls == checked + fixture.installCalls + fixture.installCalls)
     }
 
     @Test func statusComesFromTheJobItselfNotItsEndpoints() throws {
@@ -249,5 +251,59 @@ struct PhoneAgentTests {
         #expect(throws: PhoneAgentError.launchctl(command: "print", status: 1, output: "denied")) {
             try status(1, "denied")
         }
+    }
+}
+
+struct PhoneAgentRecoveryTests {
+    @Test func automaticInstallAndUninstallHoldExclusiveHomeLockAndRespectOptOut() throws {
+        let fixture = try PhoneFixture()
+        defer { fixture.remove() }
+        let runner = FakeLaunchctl { args in
+            let fd = open(fixture.phone.home.path, O_RDONLY | O_DIRECTORY)
+            try #require(fd >= 0)
+            defer { close(fd) }
+            let result = flock(fd, LOCK_EX | LOCK_NB)
+            let code = errno
+            #expect(result == -1 && code == EWOULDBLOCK)
+            if args.first == "bootstrap" {
+                try Data().write(to: fixture.phone.disabled)
+            }
+            return .init(status: 0, output: "")
+        }
+        let agent = fixture.agent(runner)
+        #expect(try agent.installIfNeeded())
+        #expect(fixture.exists(fixture.phone.disabled))
+        try agent.uninstall(purge: false)
+        #expect(try !agent.installIfNeeded())
+        try fixture.agent(FakeLaunchctl()).install()
+        #expect(!fixture.exists(fixture.phone.disabled))
+    }
+
+    @Test(arguments: ["bootout", "bootstrap"])
+    func failedRepointRestoresPreviousJobAndRetries(command: String) throws {
+        let fixture = try PhoneFixture()
+        defer { fixture.remove() }
+        try fixture.agent(FakeLaunchctl()).install()
+        let original = try Data(contentsOf: fixture.plist)
+        let moved = fixture.home.appendingPathComponent("new.app")
+        try FileManager.default.moveItem(at: fixture.bundle, to: moved)
+        let failing = FakeLaunchctl { .init(status: $0.first == command ? 1 : 0, output: "denied") }
+        #expect(throws: PhoneAgentError.self) { try fixture.agent(failing, bundle: moved).installIfNeeded() }
+        #expect(try Data(contentsOf: fixture.plist) == original)
+        let healthy = FakeLaunchctl()
+        #expect(try fixture.agent(healthy, bundle: moved).installIfNeeded())
+        #expect(healthy.calls == fixture.installCalls)
+    }
+
+    @Test(arguments: [Int32(0), 113])
+    func matchingPlistCannotHideWrongOrUnloadedJob(status: Int32) throws {
+        let fixture = try PhoneFixture()
+        defer { fixture.remove() }
+        try fixture.agent(FakeLaunchctl()).install()
+        let runner = FakeLaunchctl { args in
+            .init(status: args.first == "print" ? status : 0, output: "\tprogram = /old/receiver\n")
+        }
+        #expect(try fixture.agent(runner).installIfNeeded())
+        #expect(runner.calls == [["print", PhoneFixture.service]] + fixture.installCalls)
     }
 }
