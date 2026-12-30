@@ -8,6 +8,7 @@ import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 import '../../core/events.dart';
 import '../../core/pairing_state.dart';
+import '../../core/theme/dock_theme.dart';
 import '../composer/composer.dart';
 import '../threads/thread_widgets.dart';
 import 'attachment_opener.dart';
@@ -327,7 +328,8 @@ class ThreadScreenState extends State<ThreadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.dockColors;
+    final type = context.dockTypography;
     final titleText =
         _thread?.displayTitle ??
         widget.initialTitle ??
@@ -335,7 +337,13 @@ class ThreadScreenState extends State<ThreadScreen> {
     final composerBuilder = widget.composerBuilder;
 
     return Scaffold(
+      backgroundColor: colors.background,
       appBar: AppBar(
+        backgroundColor: colors.background,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(0.5),
+          child: Divider(height: 0.5, thickness: 0.5, color: colors.separator),
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -343,9 +351,7 @@ class ThreadScreenState extends State<ThreadScreen> {
               titleText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+              style: type.headline,
             ),
             if (widget.profileName != null &&
                 widget.profileName!.trim().isNotEmpty)
@@ -353,9 +359,7 @@ class ThreadScreenState extends State<ThreadScreen> {
                 widget.profileName!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: type.caption2.copyWith(color: colors.secondaryLabel),
               ),
           ],
         ),
@@ -371,7 +375,7 @@ class ThreadScreenState extends State<ThreadScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            Expanded(child: _buildMessagesArea(theme)),
+            Expanded(child: _buildMessagesArea(colors, type)),
             if (composerBuilder != null)
               composerBuilder(
                 profile: widget.profile,
@@ -391,7 +395,7 @@ class ThreadScreenState extends State<ThreadScreen> {
     );
   }
 
-  Widget _buildMessagesArea(ThemeData theme) {
+  Widget _buildMessagesArea(DockColors colors, DockTypography type) {
     if (_activeThreadId == null) {
       final doriLabel = widget.profileName ?? 'Dori';
       return Center(
@@ -400,23 +404,20 @@ class ThreadScreenState extends State<ThreadScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.chat_bubble_outline,
-                size: 40,
-                color: theme.colorScheme.primary,
+              DoriAvatar(
+                name: doriLabel,
+                size: DockMetrics.avatarSizeEmptyState,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
                 'Ask $doriLabel anything',
-                style: theme.textTheme.titleMedium,
+                style: type.title3,
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
               Text(
                 'Start a conversation below with text, voice or files.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: type.callout.copyWith(color: colors.secondaryLabel),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -439,7 +440,7 @@ class ThreadScreenState extends State<ThreadScreen> {
               Text(
                 _errorMessage!,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium,
+                style: type.callout.copyWith(color: colors.secondaryLabel),
               ),
               const SizedBox(height: 16),
               OutlinedButton(
@@ -456,9 +457,14 @@ class ThreadScreenState extends State<ThreadScreen> {
       return RefreshIndicator(
         onRefresh: () => _loadThread(markSeen: true),
         child: ListView(
-          children: const [
-            SizedBox(height: 120),
-            Center(child: Text('No messages yet.')),
+          children: [
+            const SizedBox(height: 120),
+            Center(
+              child: Text(
+                'No messages yet.',
+                style: type.callout.copyWith(color: colors.secondaryLabel),
+              ),
+            ),
           ],
         ),
       );
@@ -473,24 +479,24 @@ class ThreadScreenState extends State<ThreadScreen> {
           center: _latestPageKey,
           slivers: [
             if (_olderCursor != null)
-              SliverToBoxAdapter(child: _buildOlderHeader(theme)),
+              SliverToBoxAdapter(child: _buildOlderHeader(colors, type)),
             // Slivers before the center lay out upward, nearest message first.
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               sliver: SliverList.builder(
                 itemCount: _olderCount,
                 itemBuilder: (context, index) => Padding(
-                  padding: const EdgeInsets.only(top: 14),
+                  padding: const EdgeInsets.only(top: 12),
                   child: _buildMessage(_messages[_olderCount - 1 - index]),
                 ),
               ),
             ),
             SliverPadding(
               key: _latestPageKey,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
               sliver: SliverList.separated(
                 itemCount: _messages.length - _olderCount,
-                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
                 itemBuilder: (context, index) =>
                     _buildMessage(_messages[_olderCount + index]),
               ),
@@ -513,28 +519,65 @@ class ThreadScreenState extends State<ThreadScreen> {
     );
   }
 
-  Widget _buildOlderHeader(ThemeData theme) {
+  Widget _buildOlderHeader(DockColors colors, DockTypography type) {
     final error = _olderError;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: Column(
-        children: [
-          if (error != null)
-            Text(
-              error,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (error != null) ...[
+              Text(
+                error,
+                textAlign: TextAlign.center,
+                style: type.caption.copyWith(color: colors.error),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Container(
+              decoration: BoxDecoration(
+                color: colors.secondaryBackground,
+                borderRadius: BorderRadius.circular(DockMetrics.badgeRadius),
+                border: Border.all(color: colors.separator, width: 0.5),
+              ),
+              child: TextButton(
+                key: const Key('thread_load_older_button'),
+                onPressed: _loadingOlder ? null : _loadOlder,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(44, 34),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  textStyle: type.caption.copyWith(fontWeight: FontWeight.w500),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_loadingOlder) ...[
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          color: colors.secondaryLabel,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      _loadingOlder
+                          ? 'Loading earlier messages…'
+                          : 'Load earlier messages',
+                    ),
+                  ],
+                ),
               ),
             ),
-          TextButton(
-            key: const Key('thread_load_older_button'),
-            onPressed: _loadingOlder ? null : _loadOlder,
-            child: Text(
-              _loadingOlder ? 'Loading earlier messages…' : 'Load earlier messages',
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
