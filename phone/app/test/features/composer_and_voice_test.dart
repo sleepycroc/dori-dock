@@ -157,9 +157,19 @@ void main() {
     });
 
     test(
-      'stops on English stop words ("stop now", "stop", "Finish") and on silence',
+      'stops on Korean and English speech commands and on silence',
       () async {
-        for (final stopPhrase in <String>['stop now', 'stop!', 'Finish']) {
+        for (final stopPhrase in <String>[
+          '그만',
+          '그만해',
+          '끝내기',
+          '끝',
+          '종료',
+          '대화 종료.',
+          'stop now',
+          'stop!',
+          'Finish',
+        ]) {
           final speech = FakeSpeechInput();
           final tts = FakeSpeechOutput();
           var sendCount = 0;

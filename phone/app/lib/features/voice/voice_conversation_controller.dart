@@ -60,6 +60,13 @@ class VoiceConversationController extends ChangeNotifier {
   static const Duration countdownDuration = Duration(milliseconds: 1500);
 
   static const Set<String> stopCommands = <String>{
+    // Match these phrases against Korean speech.
+    '그만',
+    '그만해',
+    '끝내기',
+    '끝',
+    '종료',
+    '대화 종료',
     'stop now',
     'please stop',
     'finish',

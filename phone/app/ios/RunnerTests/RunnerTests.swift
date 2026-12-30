@@ -34,7 +34,7 @@ final class PushPairingTests {
     let content = UNMutableNotificationContent()
     content.title = "Dori finished a task"
     content.sound = .default
-    var dori-dock: [String: Any] = [:]
+    var doriDock: [String: Any] = [:]
     doriDock["pairing"] = pairing
     doriDock["sealed"] = sealed
     content.userInfo = ["doriDock": doriDock]

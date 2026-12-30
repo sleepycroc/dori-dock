@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -173,14 +175,19 @@ func TestEventsPrintsCountFramesOrFails(t *testing.T) {
 				return // The client leaves as soon as it has its count.
 			}
 		}
-		<-conn.CloseRead(r.Context()).Done()
+		// End the stream after two frames, even when the reader requested three.
 	})
 	if out, err := devclient("events", "--since", "7", "--count", "2"); err != nil || out != "{\"seq\":8}\n{\"seq\":9}\n" {
 		t.Errorf("output = %q, %v", out, err)
 	}
-	out, err := devclient("events", "--since", "7", "--count", "3", "--timeout", "2s")
-	if err == nil || !strings.Contains(err.Error(), "received 2 of 3") || strings.Count(out, "\n") != 2 {
+	out, err := devclient("events", "--since", "7", "--count", "3")
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "received 2 of 3") || strings.Count(out, "\n") != 2 {
 		t.Errorf("output = %q, %v", out, err)
+	}
+	// A zero budget exercises expiration immediately, without a network round trip.
+	out, err = devclient("events", "--since", "7", "--timeout", "0s")
+	if !errors.Is(err, context.DeadlineExceeded) || out != "" {
+		t.Errorf("expired request: output = %q, %v", out, err)
 	}
 }
 
