@@ -27,11 +27,13 @@ func check(t *testing.T, err error) {
 }
 
 type fixture struct {
-	t      *testing.T
-	h      *Host
-	cfg    Config
-	alerts chan push.Notification
-	seq    int64
+	t       *testing.T
+	h       *Host
+	cfg     Config
+	alerts  chan push.Notification
+	seq     int64
+	timeout context.Context
+	expire  context.CancelFunc
 }
 
 func setup(t *testing.T) *fixture {
@@ -48,6 +50,8 @@ func setup(t *testing.T) *fixture {
 	alerts := make(chan push.Notification, 8)
 	cfg := Config{Home: home, DockBin: exe, Store: store, Registry: db, Notify: func(_ context.Context, n push.Notification) error { alerts <- n; return nil }}
 	f := &fixture{t: t, cfg: cfg, alerts: alerts}
+	f.timeout, f.expire = context.WithCancel(t.Context())
+	t.Cleanup(f.expire)
 	f.setFinish("2026-01-01T00:00:00Z")
 	f.restart()
 	t.Cleanup(func() { f.h.Close() })
@@ -59,7 +63,7 @@ func (f *fixture) restart() {
 	if f.h != nil {
 		f.h.Close()
 	}
-	h, err := start(f.t.Context(), f.cfg, func(_ context.Context, in io.Reader, out io.Writer) error { return fake(f.cfg.Home, in, out) })
+	h, err := start(f.t.Context(), f.cfg, func(_ context.Context, in io.Reader, out io.Writer) error { return f.fake(in, out) })
 	check(f.t, err)
 	f.h = h
 }
@@ -107,10 +111,9 @@ func TestRoutingAndFailures(t *testing.T) {
 	if got := f.mark("private", 404); got != `{"error":"not_found"}` {
 		t.Fatal(got)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	if got := f.call(ctx, `{"method":"threads.markSeen","params":{"profile":"t","thread":"timeout"}}`, 502); got != `{"error":"app_error"}` || ctx.Err() == nil {
-		t.Fatal(got)
+	ctx := f.timeout
+	if got := f.call(ctx, `{"method":"threads.markSeen","params":{"profile":"t","thread":"timeout"}}`, 502); got != `{"error":"app_error"}` || ctx.Err() != context.Canceled {
+		t.Fatalf("response %s, expected explicit cancellation, got %v", got, ctx.Err())
 	}
 	if got := f.mark("crash", 502); got != `{"error":"app_error"}` {
 		t.Fatal(got)

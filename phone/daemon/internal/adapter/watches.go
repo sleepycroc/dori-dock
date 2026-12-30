@@ -75,13 +75,11 @@ func (w *watches) run(ctx context.Context) {
 			retry.reset()
 			w.match(ctx, profiles)
 		}
-		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 		case <-w.refresh:
-		case <-timer.C:
+		case <-w.timing.After(wait):
 		}
-		timer.Stop()
 	}
 }
 
@@ -132,12 +130,10 @@ func (w *watches) keepWatching(ctx context.Context, profile string) {
 		}
 		wait := retry.next()
 		w.log.Warn("restarting a stopped watch", "profile", profile, "retry_in", wait, "err", err)
-		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return
-		case <-timer.C:
+		case <-w.timing.After(wait):
 		}
 	}
 }
