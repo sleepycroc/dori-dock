@@ -17,7 +17,9 @@ import (
 type Server struct {
 	pairing.Service
 	Auth *auth.Manager
-	mux  *http.ServeMux
+	// Version is the daemon's build version. Set it before serving the admin socket.
+	Version string
+	mux     *http.ServeMux
 }
 type subject struct{}
 
@@ -29,7 +31,7 @@ func DeviceID(ctx context.Context) registry.DeviceID {
 const devPushRoute = "POST /v1/dev/push-token"
 
 func New(service pairing.Service, m *auth.Manager, dev bool) *Server {
-	s := &Server{service, m, http.NewServeMux()}
+	s := &Server{Service: service, Auth: m, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /v1/devices", s.list)
 	s.mux.HandleFunc("DELETE /v1/devices/{id}", s.revoke)
 	s.mux.HandleFunc("POST /v1/push-token", s.push)

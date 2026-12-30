@@ -8,6 +8,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'chat_models.dart';
 import 'events.dart';
 import 'identity.dart';
 import 'pairing_link.dart';
@@ -336,6 +337,15 @@ class BridgeApiClient extends ChangeNotifier {
       buildRequest: (baseUri) async => http.Request(
         'DELETE',
         baseUri.replace(path: '/v1/devices/${Uri.encodeComponent(deviceId)}'),
+      ),
+    );
+  }
+
+  Future<List<ChatView>> viewsList({required String profile}) async {
+    final result = await callChat('views.list', {'profile': profile});
+    return List<ChatView>.unmodifiable(
+      (result['views'] as List<dynamic>).map(
+        (item) => ChatView.fromJson(item as Map<String, dynamic>),
       ),
     );
   }

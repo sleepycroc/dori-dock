@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "status": "running: MacBook Pro",
+    "version": "0.4.0",
+    "fingerprint": "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc",
+    "addresses": [
+      "100.64.0.1"
+    ],
+    "port": 7414,
+    "deviceCount": 2
+  }
+}

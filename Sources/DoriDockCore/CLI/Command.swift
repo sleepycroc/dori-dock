@@ -30,6 +30,14 @@ enum Command {
       --help
       --version
 
+    Phone:
+      phone status
+      phone pair [--dev]
+      phone devices
+      phone revoke <id-or-prefix>
+      phone install
+      phone uninstall [--purge] (purge deletes phone data and shared files)
+
     GitHub:
       github connect --dori ID --login LOGIN (token from stdin only)
       github disconnect --dori ID
@@ -91,6 +99,7 @@ enum Command {
     API for external clients (JSON, additive-only within version 1):
       api version
       api profiles
+      api views --dori ID
       api threads --dori ID [--query Q] [--status working|waiting|done]
       api messages --dori ID --thread REF [--limit N] [--before MESSAGE_ID]
       api send --dori ID [--thread REF] [--text T] [--attach PATH]... [--source text|voice] [--message-id UUID]

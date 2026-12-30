@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Admin socket reply to devices.revoke",
+  "$ref": "admin-rpc-response.schema.json",
+  "type": "object",
+  "properties": {
+    "result": {
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "pattern": "^revoked "
+        }
+      },
+      "maxProperties": 1
+    }
+  },
+  "required": [
+    "result"
+  ]
+}

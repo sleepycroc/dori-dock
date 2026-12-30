@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chat@1 views.list result",
+  "type": "object",
+  "properties": {
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "builtin": { "type": "boolean" },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": ["string", "null"] },
+                "threadIds": {
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              },
+              "required": ["id", "title", "threadIds"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["id", "name", "builtin", "groups"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["views"],
+  "additionalProperties": false
+}

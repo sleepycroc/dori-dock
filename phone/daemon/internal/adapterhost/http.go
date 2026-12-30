@@ -76,6 +76,13 @@ func (a *adapter) route(ctx context.Context, req request) (json.RawMessage, erro
 		if parse(&struct{}{}) {
 			return a.call(ctx, req.Method, struct{}{})
 		}
+	case "views.list":
+		var p struct {
+			Profile string `json:"profile"`
+		}
+		if parse(&p) && p.Profile != "" {
+			return a.call(ctx, req.Method, p)
+		}
 	case "threads.list":
 		var p listParams
 		if parse(&p) && p.Profile != "" {

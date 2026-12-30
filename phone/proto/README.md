@@ -81,6 +81,7 @@ The envelope is `{seq, type, profile, payload}`.
 | Method | Params | Result |
 |---|---|---|
 | `profiles.list` | `chat-profiles-list-params` | `chat-profiles-list-result` |
+| `views.list` | `chat-views-list-params` | `chat-views-list-result` |
 | `threads.list` | `chat-threads-list-params` | `chat-threads-list-result` |
 | `threads.get` | `chat-threads-get-params` | `chat-threads-get-result` |
 | `threads.send` | `chat-threads-send-params` | `chat-threads-send-result` |
@@ -88,7 +89,12 @@ The envelope is `{seq, type, profile, payload}`.
 
 - `selected` marks the one selected on the Mac.
 - Thread `status` is `working`, `waiting` or `done`. `title` is `null` until Dori names the thread.
-- Message `role` is `owner`, `dori`, `lane` or `system`.
+- `views.list` returns the profile's ordered sidebar views. Render groups and `threadIds` in order,
+  including repeat membership across groups. A null group title uses the view name.
+- Thread rows may also carry `placement`, `source`, `labels`, `customStatus`, `customStatusLabel`,
+  `customStatusColor`, `slackSenderName`, `slackChannelName`, `slackOwnerMention`, `slackLinked`
+  and `openTodoCount`. Slack names are display strings. Older receivers may omit these fields.
+- Message `role` is `owner`, `requester`, `dori`, `lane` or `system`.
 - A message's content is its `segments`: `text`, `file` (a blob) or `missing_file` (a file that no longer exists).
 - `evidence` entries are `url`, `file` (a blob) or `text`.
 - Mac file paths never appear: files are blobs, and a missing file keeps only its name.
@@ -141,12 +147,16 @@ with JSON-RPC 2.0: one `admin-rpc-request` and one `admin-rpc-response` per conn
 
 | Method | Params | Result |
 |---|---|---|
-| `pair` | `{dev?}`; `dev` adds the loopback and emulator hosts | `{link}` |
+| `pair` | `{dev?}`; `dev` adds the loopback and emulator hosts | `{link, expiresAt}` |
 | `devices.list` | `{}` | `{devices}`, an empty array when none; `current` is always false |
 | `devices.revoke` | `{id}`, a device id or unique prefix | `{status}` |
-| `status` | `{}` | `{status}` |
+| `status` | `{}` | `{status, version, fingerprint, addresses, port, deviceCount}` |
 
-`status` is text for the terminal. Failures return `error: {code, message}`:
+`status` is text for the terminal. `addresses` holds the hosts used in pairing links, and is empty when the daemon listens only on
+loopback. `deviceCount` counts the devices that `devices.list` returns. `expiresAt` is in whole seconds.
+
+`admin-status`, `admin-pair`, `admin-devices` and `admin-revoke` require every field of that method's reply.
+`admin-rpc-response` also accepts replies from daemons that sent only `status` or `link`. Failures return `error: {code, message}`:
 code -32600 with a `null` id for an invalid request, and -32000 when the method fails.
 
 ## Development-only routes

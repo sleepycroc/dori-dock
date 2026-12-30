@@ -77,6 +77,9 @@ public struct DockCLI: Sendable {
             }
         }
         do {
+            if arguments.first == "phone" {
+                return .success(try PhoneCommand(Array(arguments.dropFirst())).run(paths: paths, executable: executable))
+            }
             if let name = arguments.first, ["rule", "view", "status", "thread"].contains(name) {
                 return try BlockCommand(arguments).run(paths: paths)
             }
@@ -138,6 +141,10 @@ public struct DockCLI: Sendable {
             return .success()
         } catch let error as UsageError {
             return .failure(error.message, code: 64)
+        } catch let error as PhoneAgentError {
+            return .failure(error.description)
+        } catch let error as PhoneAdminError {
+            return .failure(error.localizedDescription)
         } catch is BlockValidationError {
             return .failure(BlockCommand.invalid.message, code: 64)
         } catch ThreadServiceError.invalidThread(let reference) {

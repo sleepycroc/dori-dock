@@ -20,6 +20,7 @@ public struct PillState: Sendable, Equatable {
 public struct ThreadService: Sendable {
     public let store: ThreadStore
     private let profile: DoriProfile
+    var blocks: DockBlocks { profile.blocks ?? DockBlocks() }
     private let locations: ProfileLocations
     private let writer: InboundWriter
     private let directory: URL

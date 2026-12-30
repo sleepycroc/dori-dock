@@ -32,9 +32,15 @@ type Request struct {
 	Params  Params          `json:"params"`
 }
 type Result struct {
-	Link    string            `json:"link,omitempty"`
-	Devices []registry.Device `json:"devices,omitzero"`
-	Status  string            `json:"status,omitempty"`
+	Link        string            `json:"link,omitempty"`
+	ExpiresAt   time.Time         `json:"expiresAt,omitzero"`
+	Devices     []registry.Device `json:"devices,omitzero"`
+	Status      string            `json:"status,omitempty"`
+	Version     string            `json:"version,omitempty"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
+	Addresses   []string          `json:"addresses,omitzero"`
+	Port        int               `json:"port,omitempty"`
+	DeviceCount *int              `json:"deviceCount,omitempty"`
 }
 type rpcError struct {
 	Code    int    `json:"code"`
@@ -176,10 +182,22 @@ func Serve(ctx context.Context, l net.Listener, s *server.Server) error {
 func execute(ctx context.Context, s *server.Server, q Request) (Result, error) {
 	switch q.Method {
 	case "status":
-		return Result{Status: "running: " + s.Host.Name}, nil
+		ds, err := s.Auth.Devices(ctx, "")
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{
+			Status:      "running: " + s.Host.Name,
+			Version:     s.Version,
+			Fingerprint: s.Host.Fingerprint,
+			Addresses:   append([]string{}, s.Host.Hosts...),
+			Port:        s.Host.Port,
+			DeviceCount: new(len(ds)),
+		}, nil
 	case "pair":
-		link, err := s.Link(ctx, q.Params.Dev)
-		return Result{Link: link}, err
+		invite, err := s.Invite(ctx, q.Params.Dev)
+		// Whole seconds, rounded down: some RFC 3339 parsers reject fractions.
+		return Result{Link: invite.Link, ExpiresAt: invite.ExpiresAt.Truncate(time.Second)}, err
 	case "devices.list":
 		d, err := s.Auth.Devices(ctx, "")
 		return Result{Devices: d}, err

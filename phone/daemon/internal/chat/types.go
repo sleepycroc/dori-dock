@@ -1,13 +1,20 @@
 // Package chat holds the chat@1 types and turns dori-dock's data into them without exposing Mac paths.
 package chat
 
+import "github.com/sleepycroc/dori-dock/phone/daemon/internal/dock"
+
 type Profile struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Selected bool   `json:"selected"`
 }
 
+type ViewsResult struct {
+	Views []dock.View `json:"views"`
+}
+
 type Thread struct {
+	*dock.SidebarFields
 	ID           string  `json:"id"`
 	Title        *string `json:"title"`
 	DisplayTitle string  `json:"displayTitle"`
