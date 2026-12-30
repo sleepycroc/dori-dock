@@ -37,11 +37,24 @@ struct LivePhoneService: PhoneService {
     func uninstall(purge: Bool) throws { try agent.uninstall(purge: purge) }
 }
 
+/// Paces the status checks that wait for a receiver launchd has just started.
+protocol PhoneRetryScheduler: Sendable {
+    /// Status checks made before a receiver that has not answered is shown as stopped.
+    var attempts: Int { get }
+    func pause() async
+}
+
+struct SleepingRetryScheduler: PhoneRetryScheduler {
+    let attempts = 20
+    func pause() async { try? await Task.sleep(for: .milliseconds(500)) }
+}
+
 @MainActor
 @Observable
 final class PhoneSettingsState {
     enum Receiver {
-        case checking, stopped
+        /// launchd has the job, but the receiver has not answered yet.
+        case checking, starting, stopped
         case running(PhoneAdminClient.Status)
     }
 
@@ -62,13 +75,18 @@ final class PhoneSettingsState {
     let rootPath: String
     @ObservationIgnored let now: () -> Date
     @ObservationIgnored private let service: any PhoneService
+    @ObservationIgnored private let retry: any PhoneRetryScheduler
     @ObservationIgnored private var work: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var refreshAttempt = 0
     @ObservationIgnored private var pairingAttempt = 0
 
-    init(service: any PhoneService, now: @escaping () -> Date = Date.init) {
+    init(
+        service: any PhoneService, now: @escaping () -> Date = Date.init,
+        retry: any PhoneRetryScheduler = SleepingRetryScheduler()
+    ) {
         self.service = service
         self.now = now
+        self.retry = retry
         usesDefaultRoot = service.usesDefaultRoot
         rootPath = service.rootPath
     }
@@ -79,7 +97,7 @@ final class PhoneSettingsState {
 
     func refresh() {
         errorMessage = ""
-        start { await self.load() }
+        start { await self.load(waitForReceiver: true) }
     }
 
     /// Off keeps pairings, phone data, and shared files: it only stops the receiver until it is turned back on.
@@ -90,13 +108,15 @@ final class PhoneSettingsState {
         errorMessage = ""
         let service = service
         start {
+            var installed = false
             do {
                 try await Self.offMain { enabled ? try service.install() : try service.uninstall(purge: false) }
+                installed = enabled
             } catch {
                 self.errorMessage = BlocksProfileStore.errorMessage(error)
             }
             self.isChangingAccess = false
-            await self.load()
+            await self.load(waitForReceiver: installed)
         }
     }
 
@@ -179,30 +199,47 @@ final class PhoneSettingsState {
         let devices: [PhoneAdminClient.Device]
     }
 
-    private func load() async {
+    /// With `waitForReceiver`, a receiver whose launchd job is loaded but that does not answer yet is checked
+    /// again, up to `retry.attempts` times, because launchd starts it before its admin socket is ready.
+    private func load(waitForReceiver: Bool = false) async {
         refreshAttempt += 1
         let attempt = refreshAttempt
         let service = service
         let checksAgent = usesDefaultRoot
-        do {
-            let snapshot = try await Self.offMain { () -> Snapshot in
-                let agent = checksAgent ? try service.agentStatus() : nil
-                do {
-                    let receiver = try service.status()
-                    return Snapshot(agent: agent, receiver: receiver, devices: try service.devices())
-                } catch PhoneAdminError.offline {
-                    return Snapshot(agent: agent, receiver: nil, devices: [])
+        var checks = 0
+        while true {
+            checks += 1
+            do {
+                let snapshot = try await Self.offMain { () -> Snapshot in
+                    let agent = checksAgent ? try service.agentStatus() : nil
+                    do {
+                        let receiver = try service.status()
+                        return Snapshot(agent: agent, receiver: receiver, devices: try service.devices())
+                    } catch PhoneAdminError.offline {
+                        return Snapshot(agent: agent, receiver: nil, devices: [])
+                    }
                 }
+                guard attempt == refreshAttempt else { return }
+                if !isChangingAccess {
+                    isEnabled = snapshot.agent.map { $0 != .notLoaded } ?? false
+                }
+                let jobLoaded = snapshot.agent.map { $0 != .notLoaded } ?? false
+                if snapshot.receiver == nil, waitForReceiver, jobLoaded, checks < retry.attempts {
+                    receiver = .starting
+                    devices = []
+                } else {
+                    receiver = snapshot.receiver.map(Receiver.running) ?? .stopped
+                    devices = snapshot.devices
+                    return
+                }
+            } catch {
+                guard attempt == refreshAttempt else { return }
+                if case .starting = receiver { receiver = .stopped }
+                errorMessage = BlocksProfileStore.errorMessage(error)
+                return
             }
+            await retry.pause()
             guard attempt == refreshAttempt else { return }
-            receiver = snapshot.receiver.map(Receiver.running) ?? .stopped
-            devices = snapshot.devices
-            if !isChangingAccess {
-                isEnabled = snapshot.agent.map { $0 != .notLoaded } ?? false
-            }
-        } catch {
-            guard attempt == refreshAttempt else { return }
-            errorMessage = BlocksProfileStore.errorMessage(error)
         }
     }
 

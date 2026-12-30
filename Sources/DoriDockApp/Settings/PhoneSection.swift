@@ -92,6 +92,7 @@ struct PhoneSection: View {
     static func receiverLine(_ receiver: PhoneSettingsState.Receiver) -> String {
         switch receiver {
         case .checking: "Checking…"
+        case .starting: "Starting…"
         case .stopped: "Stopped"
         case .running(let status):
             "Running on port \(status.port) · version \(status.version) · "

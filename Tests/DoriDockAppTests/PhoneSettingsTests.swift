@@ -15,14 +15,20 @@ private final class FakePhoneService: PhoneService, @unchecked Sendable {
     let pairGate: DispatchSemaphore?
     private let lock = NSLock()
     private var loaded: Bool
+    /// Status calls left that answer as if the receiver were not running yet.
+    private var stoppedStatusCalls: Int
     private var list: [PhoneAdminClient.Device]
     private var log: [String] = []
     private var mainThreadCalls = 0
 
-    init(usesDefaultRoot: Bool = true, loaded: Bool = true, expiresAt: String = "", pairGate: DispatchSemaphore? = nil) throws {
+    init(
+        usesDefaultRoot: Bool = true, loaded: Bool = true, stoppedStatusCalls: Int = 0, expiresAt: String = "",
+        pairGate: DispatchSemaphore? = nil
+    ) throws {
         self.usesDefaultRoot = usesDefaultRoot
         rootPath = usesDefaultRoot ? "/Users/me/.dori-dock" : "/tmp/scratch-dock"
         self.loaded = loaded
+        self.stoppedStatusCalls = stoppedStatusCalls
         self.expiresAt = expiresAt
         self.pairGate = pairGate
         list = try JSONDecoder().decode([PhoneAdminClient.Device].self, from: Data(Self.devicesJSON.utf8))
@@ -32,7 +38,13 @@ private final class FakePhoneService: PhoneService, @unchecked Sendable {
     var callsOnMain: Int { lock.withLock { mainThreadCalls } }
 
     func status() throws -> PhoneAdminClient.Status {
-        let count = record("status") { list.count }
+        let count = try record("status") { () throws -> Int in
+            guard stoppedStatusCalls == 0 else {
+                stoppedStatusCalls -= 1
+                throw PhoneAdminError.offline
+            }
+            return list.count
+        }
         let json = #"{"status":"running: Mac","version":"0.4.0","fingerprint":"c0ffee","addresses":["100.64.0.1"],"port":7414,"deviceCount":\#(count)}"#
         return try JSONDecoder().decode(PhoneAdminClient.Status.self, from: Data(json.utf8))
     }
@@ -50,11 +62,11 @@ private final class FakePhoneService: PhoneService, @unchecked Sendable {
     func install() throws { record("install") { loaded = true } }
     func uninstall(purge: Bool) throws { record("uninstall purge=\(purge)") { loaded = false } }
 
-    private func record<T>(_ call: String, _ body: () -> T) -> T {
-        lock.withLock {
+    private func record<T>(_ call: String, _ body: () throws -> T) rethrows -> T {
+        try lock.withLock {
             log.append(call)
             if Thread.isMainThread { mainThreadCalls += 1 }
-            return body()
+            return try body()
         }
     }
 
@@ -68,12 +80,63 @@ private final class FakePhoneService: PhoneService, @unchecked Sendable {
     """
 }
 
+/// Counts pauses and never waits on a clock. With `holds`, each pause stays suspended until `step()`, so a test
+/// can look at the section while the receiver is still starting.
+private final class SteppedRetryScheduler: PhoneRetryScheduler, @unchecked Sendable {
+    let attempts: Int
+    private let holds: Bool
+    private let lock = NSLock()
+    private var count = 0
+    private var held: CheckedContinuation<Void, Never>?
+    private var watcher: CheckedContinuation<Void, Never>?
+
+    init(attempts: Int = 5, holds: Bool = false) {
+        self.attempts = attempts
+        self.holds = holds
+    }
+
+    var pauses: Int { lock.withLock { count } }
+
+    func pause() async {
+        guard lock.withLock({ count += 1; return holds }) else { return }
+        await withCheckedContinuation { continuation in
+            let watcher = lock.withLock {
+                held = continuation
+                defer { self.watcher = nil }
+                return self.watcher
+            }
+            watcher?.resume()
+        }
+    }
+
+    /// Returns once a pause is being held.
+    func untilHeld() async {
+        await withCheckedContinuation { continuation in
+            let ready = lock.withLock {
+                if held == nil { watcher = continuation }
+                return held != nil
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func step() {
+        let continuation = lock.withLock {
+            defer { held = nil }
+            return held
+        }
+        continuation?.resume()
+    }
+}
+
 @MainActor
 struct PhoneSettingsTests {
     private static let now = try! Date("2026-12-30T09:00:00Z", strategy: .iso8601)
 
-    private func makeState(_ service: FakePhoneService) -> PhoneSettingsState {
-        PhoneSettingsState(service: service, now: { Self.now })
+    private func makeState(
+        _ service: FakePhoneService, retry: SteppedRetryScheduler = SteppedRetryScheduler()
+    ) -> PhoneSettingsState {
+        PhoneSettingsState(service: service, now: { Self.now }, retry: retry)
     }
 
     private func render(_ state: PhoneSettingsState) async -> OffscreenSettingsHost.Hosted<some View> {
@@ -167,6 +230,55 @@ struct PhoneSettingsTests {
         #expect(service.calls.filter { $0.hasPrefix("uninstall") || $0 == "install" } == ["install"])
         #expect(state.isEnabled)
         #expect(OffscreenSettingsHost.switches(in: hosted.view).first?.state == .on)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func turningAccessOnWaitsForTheReceiverToAnswer() async throws {
+        // The first stopped answer is the on-appear check before install; the second is the receiver still starting.
+        let service = try FakePhoneService(loaded: false, stoppedStatusCalls: 2)
+        let retry = SteppedRetryScheduler(holds: true)
+        let state = makeState(service, retry: retry)
+        let hosted = await render(state)
+        defer { OffscreenSettingsHost.close(hosted) }
+        #expect(OffscreenSettingsHost.renderedStrings(in: hosted.view).contains("Stopped"))
+        #expect(retry.pauses == 0)
+
+        let toggle = try #require(OffscreenSettingsHost.switches(in: hosted.view).first)
+        toggle.performClick(nil)
+        await retry.untilHeld()
+        OffscreenSettingsHost.settleLayout(hosted.view, window: hosted.window)
+        #expect(OffscreenSettingsHost.renderedStrings(in: hosted.view).contains("Starting…"))
+        #expect(!state.isReceiverRunning)
+
+        retry.step()
+        await settle(state, hosted)
+
+        #expect(service.calls.contains("install"))
+        #expect(retry.pauses == 1)
+        #expect(state.isReceiverRunning)
+        #expect(state.devices.map(\.name) == ["My iPhone", "Pixel"])
+        let labels = OffscreenSettingsHost.renderedStrings(in: hosted.view)
+        #expect(labels.contains("Running on port 7414 · version 0.4.0 · 2 devices"))
+        #expect(labels.contains("My iPhone"))
+        #expect(!labels.contains("Stopped"))
+        #expect(service.callsOnMain == 0)
+    }
+
+    @Test func aReceiverThatNeverAnswersShowsStoppedAfterTheLastAttempt() async throws {
+        let service = try FakePhoneService(loaded: false, stoppedStatusCalls: .max)
+        let retry = SteppedRetryScheduler(attempts: 3)
+        let state = makeState(service, retry: retry)
+        let hosted = await render(state)
+        defer { OffscreenSettingsHost.close(hosted) }
+        let checksBefore = service.calls.filter { $0 == "status" }.count
+
+        state.setEnabled(true)
+        await settle(state, hosted)
+
+        #expect(service.calls.filter { $0 == "status" }.count == checksBefore + 3)
+        #expect(retry.pauses == 2)
+        #expect(state.isEnabled)
+        #expect(!state.isReceiverRunning)
+        #expect(OffscreenSettingsHost.renderedStrings(in: hosted.view).contains("Stopped"))
     }
 
     @Test func pairingCodeDecodesToTheLinkAndClosingClearsIt() async throws {
