@@ -4,11 +4,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/api_client.dart';
+import 'core/chat_models.dart';
 import 'core/demo_mode.dart';
 import 'core/theme/dock_theme.dart';
 import 'features/devices/devices_screen.dart';
 import 'features/pairing/pairing_screen.dart';
 import 'features/push/push_controller.dart';
+import 'features/push/push_payload.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/threads/threads_screen.dart';
 import 'features/voice/voice_thread_session_screen.dart';
@@ -107,9 +109,51 @@ class _DoriDockAppState extends State<DoriDockApp> with WidgetsBindingObserver {
       return;
     }
     navigator.popUntil((route) => route.isFirst);
-    unawaited(
-      _pushThread(navigator, profile: route.profile, threadId: route.threadId),
+    unawaited(_pushTappedThread(navigator, route));
+  }
+
+  Future<void> _pushTappedThread(
+    NavigatorState navigator,
+    PushThreadRoute route,
+  ) async {
+    final thread = (route.profile, route.threadId);
+    _openThread = thread;
+    final profileName = await _profileName(route.profile);
+    if (!mounted ||
+        _openThread != thread ||
+        widget.apiClient.phase != BridgeConnectionPhase.paired) {
+      return;
+    }
+    await _pushThread(
+      navigator,
+      profile: route.profile,
+      profileName: profileName,
+      threadId: route.threadId,
     );
+  }
+
+  /// The name of [profileId], or null when the Mac cannot be asked or does not
+  /// know it, so the thread falls back to the default name.
+  Future<String?> _profileName(String profileId) async {
+    final Map<String, dynamic> res;
+    try {
+      res = await widget.apiClient.callChat(
+        'profiles.list',
+        const <String, dynamic>{},
+      );
+    } on BridgeApiException {
+      return null;
+    } on BridgeNetworkException {
+      return null;
+    }
+    final rawProfiles = res['profiles'] as List<dynamic>? ?? const <dynamic>[];
+    for (final item in rawProfiles) {
+      final profile = ChatProfile.fromJson(
+        Map<String, dynamic>.from(item as Map),
+      );
+      if (profile.id == profileId) return profile.name;
+    }
+    return null;
   }
 
   Future<void> _pushThread(
