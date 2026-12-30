@@ -44,6 +44,18 @@ var (
 
 const trailingPunctuation = ".,:;!?)]}"
 
+// Older CLIs may supply a Slack requester ID instead of a display name.
+var slackRequesterID = regexp.MustCompile(`^[UWB][A-Z0-9]+$`)
+
+func redactSlackSender(value string) any {
+	label := redact(value)
+	name := strings.TrimSpace(label)
+	if name == "" || slackRequesterID.MatchString(name) {
+		return nil
+	}
+	return label
+}
+
 // redact replaces every absolute Mac path in text with its last component.
 func redact(text string) string {
 	if !strings.Contains(text, "/") {

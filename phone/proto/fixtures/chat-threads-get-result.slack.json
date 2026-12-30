@@ -1,0 +1,17 @@
+{
+  "thread": {
+    "id": "A", "title": null, "displayTitle": "Thread A", "status": "waiting",
+    "createdAt": "2026-12-25T09:00:00Z", "updatedAt": "2026-12-25T09:01:00Z",
+    "finishedAt": null, "lastSeenAt": null, "laneKey": null, "laneStatus": null, "unseenDone": false,
+    "placement": "main", "source": "slack", "customStatus": "review",
+    "customStatusLabel": "In review", "customStatusColor": "purple",
+    "labels": ["channel:dev", "source:slack"],
+    "slackSenderName": "Sam", "slackChannelName": "#dev", "slackOwnerMention": true,
+    "slackLinked": true, "openTodoCount": 2
+  },
+  "messages": [{
+    "id": "m", "role": "requester", "source": "slack", "createdAt": "2026-12-25T09:00:00Z",
+    "laneKey": null, "segments": [{"type": "text", "text": "Question"}], "evidence": []
+  }],
+  "hasMore": false, "before": null
+}

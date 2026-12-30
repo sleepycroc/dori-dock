@@ -170,6 +170,17 @@
             }
           ]
         },
+        "placement": { "type": "string" },
+        "source": { "type": "string" },
+        "customStatus": { "type": ["string", "null"] },
+        "customStatusLabel": { "type": ["string", "null"] },
+        "customStatusColor": { "type": ["string", "null"] },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "slackSenderName": { "type": ["string", "null"] },
+        "slackChannelName": { "type": ["string", "null"] },
+        "slackOwnerMention": { "type": "boolean" },
+        "slackLinked": { "type": "boolean" },
+        "openTodoCount": { "type": "integer", "minimum": 0 },
         "unseenDone": {
           "type": "boolean"
         }
@@ -305,6 +316,7 @@
         "role": {
           "enum": [
             "owner",
+            "requester",
             "dori",
             "lane",
             "system"
@@ -314,6 +326,8 @@
           "enum": [
             "text",
             "voice",
+            "slack",
+            "github",
             "cli"
           ]
         },

@@ -1,0 +1,16 @@
+{
+  "views": [
+    {
+      "id": "main", "name": "My conversations", "builtin": true,
+      "groups": [{"id": "__ungrouped__", "title": null, "threadIds": ["B", "A"]}]
+    },
+    {
+      "id": "teams", "name": "Teams", "builtin": false,
+      "groups": [
+        {"id": "design", "title": "design", "threadIds": ["A"]},
+        {"id": "dev", "title": "dev", "threadIds": ["B", "A"]}
+      ]
+    },
+    {"id": "done", "name": "Done", "builtin": true, "groups": []}
+  ]
+}
