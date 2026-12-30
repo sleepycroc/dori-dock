@@ -89,13 +89,19 @@ public struct PhoneAgent: Sendable {
         let data = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
         try manager.createDirectory(at: phone.logsDirectory, withIntermediateDirectories: true)
         try manager.createDirectory(at: launchAgents, withIntermediateDirectories: true)
+        let previous: Data?
+        do { previous = try Data(contentsOf: plist) }
+        catch CocoaError.fileReadNoSuchFile { previous = nil }
         try data.write(to: plist, options: .atomic)
-        try bootout()
         do {
+            try bootout()
             try launchctlChecked(["bootstrap", domain, plist.path])
         } catch {
-            // Without the file, the next app launch sees a missing job and tries again.
-            try removeIfPresent(plist)
+            if let previous {
+                try previous.write(to: plist, options: .atomic)
+            } else {
+                try removeIfPresent(plist)
+            }
             throw error
         }
     }
@@ -106,7 +112,8 @@ public struct PhoneAgent: Sendable {
     public func installIfNeeded() throws -> Bool {
         guard usesDefaultRoot, hasDaemon else { return false }
         return try withHomeLock {
-            guard !FileManager.default.fileExists(atPath: phone.disabled.path), !isJobCurrent else { return false }
+            guard !FileManager.default.fileExists(atPath: phone.disabled.path) else { return false }
+            if isJobCurrent, try loadedJob()?.contains("\tprogram = \(daemon.path)") == true { return false }
             try loadJob()
             return true
         }
@@ -132,16 +139,21 @@ public struct PhoneAgent: Sendable {
     }
 
     public func status() throws -> Status {
-        let result = try runner(["print", service])
-        if Self.notLoadedStatuses.contains(result.status) { return .notLoaded }
-        guard result.status == 0 else {
-            throw PhoneAgentError.launchctl(command: "print", status: result.status, output: result.output)
-        }
+        guard let fields = try loadedJob() else { return .notLoaded }
         // The job's own fields have one leading tab; nested sections have more.
-        let pid = result.output.split(whereSeparator: \.isNewline)
+        let pid = fields
             .first { $0.hasPrefix("\tpid = ") }
             .flatMap { Int32($0.dropFirst("\tpid = ".count)) }
         return pid.map { .running(pid: $0) } ?? .stopped
+    }
+
+    private func loadedJob() throws -> [String]? {
+        let result = try runner(["print", service])
+        if Self.notLoadedStatuses.contains(result.status) { return nil }
+        guard result.status == 0 else {
+            throw PhoneAgentError.launchctl(command: "print", status: result.status, output: result.output)
+        }
+        return result.output.split(whereSeparator: \.isNewline).map(String.init)
     }
 
     private var domain: String { "gui/\(uid)" }
