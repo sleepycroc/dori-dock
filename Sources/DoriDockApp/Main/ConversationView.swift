@@ -10,8 +10,17 @@ struct ConversationView: View {
     var slackTodos: [SlackTodo] = []
     var onCompleteTodo: ((String) -> Void)? = nil
     var openURL: (URL) -> Void
+    /// Opens a file that a message names. Defaults to `openURL`.
+    var openFile: ((URL) -> Void)? = nil
+    /// Receives the text copied from the history, the general pasteboard when nil.
+    var pasteboard: NSPasteboard? = nil
+
+    @State private var selection = HistorySelection()
+    @State private var expanded: MessageFileToken?
 
     var body: some View {
+        let _ = selection.sync(messages: messages, pasteboard: pasteboard, openURL: openURL,
+                               openFile: openFile ?? openURL, expand: { expanded = $0 })
         VStack(spacing: 0) {
             if let slackThread {
                 SlackThreadCard(
@@ -27,6 +36,10 @@ struct ConversationView: View {
             }
             history
                 .frame(minHeight: compact ? 110 : 140)
+        }
+        .environment(\.historySelection, selection)
+        .sheet(item: $expanded) { token in
+            ExpandedMedia(url: token.url, kind: token.kind)
         }
     }
 
@@ -331,8 +344,9 @@ struct MessageRow: View, Equatable {
         }
     }
 
-    private var content: some View {
-        MessageContent(message: message)
+    /// The text fills its bubble, padding included, so a drag can start anywhere on it.
+    private var bubbleContent: some View {
+        MessageTextView(message: message, inset: NSSize(width: 12, height: 8))
     }
 
     private var time: some View {
@@ -356,11 +370,7 @@ struct MessageRow: View, Equatable {
         HStack {
             Spacer(minLength: compact ? 36 : 80)
             VStack(alignment: .trailing, spacing: 3) {
-                content
-                    .textSelection(.enabled)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                bubbleContent
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 HStack(spacing: 4) {
                     if message.source == .voice {
@@ -411,15 +421,13 @@ struct MessageRow: View, Equatable {
                     }
                     time
                 }
-                content
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                bubbleContent
                     .background(Color.indigo.opacity(0.08),
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(Color.indigo.opacity(0.24))
+                            .allowsHitTesting(false)
                     )
                 if let ownerMentionKindCaption {
                     Text(verbatim: ownerMentionKindCaption)
@@ -443,10 +451,7 @@ struct MessageRow: View, Equatable {
                     time
                     ReplySpeechButton(message: message)
                 }
-                content
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                bubbleContent
                     .background(Color.secondary.opacity(0.12),
                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
@@ -462,9 +467,7 @@ struct MessageRow: View, Equatable {
                 Spacer(minLength: 4)
                 time
             }
-            content
-                .font(.callout)
-                .textSelection(.enabled)
+            MessageTextView(message: message)
             if !message.evidence.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(message.evidence, id: \.self) { evidence in
@@ -475,8 +478,11 @@ struct MessageRow: View, Equatable {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A drag can start anywhere on the card, as on a bubble; the header and evidence links sit above it.
+        .background { HistoryDragSurface() }
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator)
+            .allowsHitTesting(false))
     }
 
     private var systemNote: some View {

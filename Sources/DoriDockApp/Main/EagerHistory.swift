@@ -53,6 +53,7 @@ struct EagerHistory: View {
                 .frame(maxWidth: .infinity)
                 .padding([.horizontal, .top], padding)
                 .padding(.bottom, messages.isEmpty ? padding : 0)
+                .background { HistoryDragSurface() }
             }
             .onChange(of: newest, initial: true) { _, newest in
                 if let newest { proxy.scrollTo(newest, anchor: .bottom) }
