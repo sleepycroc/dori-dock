@@ -30,6 +30,14 @@ enum Command {
       --help
       --version
 
+    Phone:
+      phone status
+      phone pair [--dev]
+      phone devices
+      phone revoke <id-or-prefix>
+      phone install
+      phone uninstall [--purge] (purge deletes phone data and shared files)
+
     GitHub:
       github connect --dori ID --login LOGIN (token from stdin only)
       github disconnect --dori ID
