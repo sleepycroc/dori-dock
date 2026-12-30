@@ -269,15 +269,21 @@ extension NSString {
     }
 
     /// The whole character at `index`. A composed character sequence leaves CR and LF apart, though together
-    /// they break a line once.
+    /// they break a line once. Only a CR and an LF that stand alone, side by side, make one.
     func characterRange(at index: Int) -> NSRange {
         let range = rangeOfComposedCharacterSequence(at: index)
-        if character(at: range.location) == 0x0A, range.location > 0, character(at: range.location - 1) == 0x0D {
-            return NSRange(location: range.location - 1, length: range.length + 1)
+        guard range.length == 1 else { return range }
+        let unit = range.location
+        if character(at: unit) == 0x0A, unit > 0, character(at: unit - 1) == 0x0D, isAlone(unit - 1) {
+            return NSRange(location: unit - 1, length: 2)
         }
-        if character(at: range.location) == 0x0D, NSMaxRange(range) < length, character(at: NSMaxRange(range)) == 0x0A {
-            return NSRange(location: range.location, length: range.length + 1)
+        if character(at: unit) == 0x0D, unit + 1 < length, character(at: unit + 1) == 0x0A, isAlone(unit + 1) {
+            return NSRange(location: unit, length: 2)
         }
         return range
+    }
+
+    private func isAlone(_ unit: Int) -> Bool {
+        rangeOfComposedCharacterSequence(at: unit) == NSRange(location: unit, length: 1)
     }
 }

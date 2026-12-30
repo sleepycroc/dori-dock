@@ -71,6 +71,38 @@ struct MessageSelectionEdgeTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func dragOverSeparateCRAndLFStopsBeforeTheLF(panel: Bool) throws {
+        let history = DragHistory(["Alpha\r\u{301}\nBravo"], panel: panel, role: .requester, source: .slack)
+        defer { history.close() }
+        if panel { history.window.makeKey() }
+        let first = try history.rect("Alpha")
+        // The CR ends the first line; the mark and the LF make the second.
+        let second = CGPoint(x: first.minX + 15, y: first.midY - first.height)
+        // From the bubble's padding, as the review did: TextKit squeezes the first glyphs of this text together.
+        #expect(try history.drag(CGPoint(x: first.minX - 5, y: first.midY), second) == "Alpha\r\u{301}")
+        #expect(history.selectedRange(of: "drag-0") == NSRange(location: 0, length: 7))
+    }
+
+    @Test(arguments: [("a\r\u{301}\nb", [0, 1, 3, 4, 5]), ("a\r\nb", [0, 1, 3, 4])])
+    func rangesWidenToTheNearestCharacterEdges(text: String, edges: [Int]) {
+        let string = text as NSString
+        for index in 0..<string.length {
+            let range = string.characterRange(at: index)
+            let start = edges.last { $0 <= index } ?? 0
+            let end = edges.first { $0 > index } ?? string.length
+            #expect(range == NSRange(location: start, length: end - start), "character at \(index)")
+        }
+        for lower in 0...string.length {
+            for upper in lower...string.length {
+                let start = edges.last { $0 <= lower } ?? 0
+                let end = edges.first { $0 >= upper } ?? string.length
+                #expect(string.composedRange(from: lower, to: upper) == NSRange(location: start, length: end - start),
+                        "\(lower)..<\(upper)")
+            }
+        }
+    }
+
     @Test func slackLinkToLocalFileIsNotClickable() throws {
         let history = DragHistory(["See [docs](file:///tmp/sample.txt) now"], source: .slack)
         defer { history.close() }
