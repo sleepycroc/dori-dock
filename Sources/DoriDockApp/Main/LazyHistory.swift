@@ -55,6 +55,7 @@ struct LazyHistory: View {
                 .coordinateSpace(.named(Space.history))
             }
             .padding([.horizontal, .top], padding)
+            .background { HistoryDragSurface() }
             .background(alignment: .top) {
                 ScrollViewFinder { landing.attach($0) } scrolled: { landing.scrolled() }
                     .frame(width: 0, height: 0)

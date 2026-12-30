@@ -3,57 +3,6 @@ import AVKit
 import DoriDockCore
 import SwiftUI
 
-struct FileToken: View {
-    let file: FileReference
-    @State private var overToken = false
-    @State private var overPreview = false
-    @State private var preview = false
-    @State private var expanded = false
-
-    private var url: URL { URL(fileURLWithPath: file.path, isDirectory: false) }
-
-    var body: some View {
-        if file.kind == .file {
-            link
-        } else {
-            link
-                .onHover { overToken = $0 }
-                .task(id: overToken || overPreview) {
-                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                    preview = !expanded && (overToken || overPreview)
-                }
-                .popover(isPresented: $preview) {
-                    Button {
-                        preview = false
-                        expanded = true
-                    } label: {
-                        MediaPreview(url: url, kind: file.kind, expanded: false)
-                            .frame(width: 320, height: 240)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Enlarge \(url.lastPathComponent)")
-                    .onHover { overPreview = $0 }
-                    .onDisappear { overPreview = false }
-                }
-                .sheet(isPresented: $expanded) {
-                    ExpandedMedia(url: url, kind: file.kind)
-                }
-        }
-    }
-
-    private var link: some View {
-        Button {
-            preview = false
-            NSWorkspace.shared.open(url)
-        } label: {
-            Text(file.token).underline().fontWeight(.medium)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open \(url.lastPathComponent)")
-    }
-}
-
 struct ExpandedMedia: View {
     let url: URL
     let kind: AttachmentKind

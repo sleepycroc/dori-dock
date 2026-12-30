@@ -514,7 +514,8 @@ private struct ThreadDetail: View {
                     guard let threadId = model.selectedThreadId else { return }
                     model.completeSlackTodo(todoId, threadId: threadId)
                 },
-                openURL: { _ = NSWorkspace.shared.open($0) }
+                openURL: { _ = NSWorkspace.shared.open($0) },
+                openFile: { _ = NSWorkspace.shared.open($0) }
             )
             ThreadComposer(profile: profile)
                 .background(.bar)
