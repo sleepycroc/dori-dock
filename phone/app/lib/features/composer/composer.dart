@@ -375,6 +375,59 @@ class _ComposerState extends State<Composer> {
     return list;
   }
 
+  Widget _buildLeadingMenu(
+    DockColors colors,
+    VoiceConversationController? voiceCtrl,
+  ) {
+    final busy = _draft.sending || _draft.uploading;
+    final voiceActive = voiceCtrl?.isActive ?? false;
+    return MenuAnchor(
+      menuChildren: [
+        MenuItemButton(
+          key: const Key('composer_attach_button'),
+          leadingIcon: const Icon(CupertinoIcons.paperclip, size: 18),
+          onPressed: busy || _dictating ? null : _openAttachmentSheet,
+          child: const Text('Attach file'),
+        ),
+        MenuItemButton(
+          key: const Key('composer_mic_button'),
+          leadingIcon: const Icon(CupertinoIcons.mic, size: 18),
+          onPressed: busy ? null : _toggleDictation,
+          child: const Text('Dictate'),
+        ),
+        if (voiceCtrl != null)
+          MenuItemButton(
+            key: const Key('composer_voice_mode_button'),
+            leadingIcon: Icon(
+              voiceActive
+                  ? CupertinoIcons.waveform_circle_fill
+                  : CupertinoIcons.headphones,
+              size: 18,
+            ),
+            onPressed: _draft.sending ? null : widget.onToggleVoiceConversation,
+            child: Text(voiceActive ? 'End voice chat' : 'Voice mode'),
+          ),
+      ],
+      builder: (context, controller, _) => IconButton(
+        key: const Key('composer_more_button'),
+        tooltip: 'More actions',
+        constraints: const BoxConstraints(
+          minWidth: DockMetrics.minTouchTarget,
+          minHeight: DockMetrics.minTouchTarget,
+        ),
+        padding: EdgeInsets.zero,
+        onPressed: _draft.sending
+            ? null
+            : () => controller.isOpen ? controller.close() : controller.open(),
+        icon: Icon(
+          CupertinoIcons.plus_circle,
+          size: 22,
+          color: _draft.sending ? colors.tertiaryLabel : colors.secondaryLabel,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.dockColors;
@@ -382,6 +435,10 @@ class _ComposerState extends State<Composer> {
     final voiceCtrl = widget.voiceController;
     final attachments = _numberedAttachments();
     final canSend = _canSend;
+    // While typing, the leading actions fold into one menu so the text gets
+    // the width; dictation keeps them so stopping stays one tap away.
+    final collapseLeading =
+        (_focused || _textController.text.isNotEmpty) && !_dictating;
     final borderColor = _focused
         ? colors.composerFocusedBorder
         : colors.composerUnfocusedBorder;
@@ -544,80 +601,88 @@ class _ComposerState extends State<Composer> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      IconButton(
-                        key: const Key('composer_attach_button'),
-                        tooltip: 'Attach file',
-                        constraints: const BoxConstraints(
-                          minWidth: DockMetrics.minTouchTarget,
-                          minHeight: DockMetrics.minTouchTarget,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed:
-                            (_draft.sending || _draft.uploading || _dictating)
-                            ? null
-                            : _openAttachmentSheet,
-                        icon: Icon(
-                          CupertinoIcons.paperclip,
-                          size: 19,
-                          color:
+                      if (collapseLeading)
+                        _buildLeadingMenu(colors, voiceCtrl)
+                      else ...[
+                        IconButton(
+                          key: const Key('composer_attach_button'),
+                          tooltip: 'Attach file',
+                          constraints: const BoxConstraints(
+                            minWidth: DockMetrics.minTouchTarget,
+                            minHeight: DockMetrics.minTouchTarget,
+                          ),
+                          padding: EdgeInsets.zero,
+                          onPressed:
                               (_draft.sending || _draft.uploading || _dictating)
-                              ? colors.tertiaryLabel
-                              : colors.secondaryLabel,
+                              ? null
+                              : _openAttachmentSheet,
+                          icon: Icon(
+                            CupertinoIcons.paperclip,
+                            size: 19,
+                            color:
+                                (_draft.sending ||
+                                    _draft.uploading ||
+                                    _dictating)
+                                ? colors.tertiaryLabel
+                                : colors.secondaryLabel,
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        key: const Key('composer_mic_button'),
-                        tooltip: _dictating ? 'Stop dictation' : 'Dictate',
-                        constraints: const BoxConstraints(
-                          minWidth: DockMetrics.minTouchTarget,
-                          minHeight: DockMetrics.minTouchTarget,
+                        IconButton(
+                          key: const Key('composer_mic_button'),
+                          tooltip: _dictating ? 'Stop dictation' : 'Dictate',
+                          constraints: const BoxConstraints(
+                            minWidth: DockMetrics.minTouchTarget,
+                            minHeight: DockMetrics.minTouchTarget,
+                          ),
+                          padding: EdgeInsets.zero,
+                          onPressed: (_draft.sending || _draft.uploading)
+                              ? null
+                              : _toggleDictation,
+                          icon: Icon(
+                            _dictating
+                                ? CupertinoIcons.stop_circle_fill
+                                : CupertinoIcons.mic,
+                            size: 19,
+                            color: _dictating
+                                ? colors.error
+                                : (_draft.sending || _draft.uploading)
+                                ? colors.tertiaryLabel
+                                : colors.secondaryLabel,
+                          ),
                         ),
-                        padding: EdgeInsets.zero,
-                        onPressed: (_draft.sending || _draft.uploading)
-                            ? null
-                            : _toggleDictation,
-                        icon: Icon(
-                          _dictating
-                              ? CupertinoIcons.stop_circle_fill
-                              : CupertinoIcons.mic,
-                          size: 19,
-                          color: _dictating
-                              ? colors.error
-                              : (_draft.sending || _draft.uploading)
-                              ? colors.tertiaryLabel
-                              : colors.secondaryLabel,
-                        ),
-                      ),
-                      if (voiceCtrl != null)
-                        ListenableBuilder(
-                          listenable: voiceCtrl,
-                          builder: (context, _) {
-                            final active = voiceCtrl.isActive;
-                            return IconButton(
-                              key: const Key('composer_voice_mode_button'),
-                              tooltip: active ? 'End voice chat' : 'Voice mode',
-                              constraints: const BoxConstraints(
-                                minWidth: DockMetrics.minTouchTarget,
-                                minHeight: DockMetrics.minTouchTarget,
-                              ),
-                              padding: EdgeInsets.zero,
-                              onPressed: _draft.sending
-                                  ? null
-                                  : widget.onToggleVoiceConversation,
-                              icon: Icon(
-                                active
-                                    ? CupertinoIcons.waveform_circle_fill
-                                    : CupertinoIcons.headphones,
-                                size: 19,
-                                color: active
-                                    ? colors.accent
-                                    : _draft.sending
-                                    ? colors.tertiaryLabel
-                                    : colors.secondaryLabel,
-                              ),
-                            );
-                          },
-                        ),
+                        if (voiceCtrl != null)
+                          ListenableBuilder(
+                            listenable: voiceCtrl,
+                            builder: (context, _) {
+                              final active = voiceCtrl.isActive;
+                              return IconButton(
+                                key: const Key('composer_voice_mode_button'),
+                                tooltip: active
+                                    ? 'End voice chat'
+                                    : 'Voice mode',
+                                constraints: const BoxConstraints(
+                                  minWidth: DockMetrics.minTouchTarget,
+                                  minHeight: DockMetrics.minTouchTarget,
+                                ),
+                                padding: EdgeInsets.zero,
+                                onPressed: _draft.sending
+                                    ? null
+                                    : widget.onToggleVoiceConversation,
+                                icon: Icon(
+                                  active
+                                      ? CupertinoIcons.waveform_circle_fill
+                                      : CupertinoIcons.headphones,
+                                  size: 19,
+                                  color: active
+                                      ? colors.accent
+                                      : _draft.sending
+                                      ? colors.tertiaryLabel
+                                      : colors.secondaryLabel,
+                                ),
+                              );
+                            },
+                          ),
+                      ],
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
