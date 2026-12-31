@@ -49,7 +49,6 @@ class _ComposerState extends State<Composer> {
   final FocusNode _focusNode = FocusNode();
   final LayerLink _capsuleLink = LayerLink();
   late ComposerDraftController _draft;
-  String? _savedTextThread;
   late ComposerFilePicker _filePicker;
   late SpeechInput _speechInput;
 
@@ -117,10 +116,9 @@ class _ComposerState extends State<Composer> {
 
   /// Puts back the text left unsent in this conversation, even after a restart.
   void _restoreSavedText() {
-    _savedTextThread = _draft.thread;
     final saved = _draft.apiClient.settingsStore.loadDraft(
       _draft.profile,
-      _savedTextThread,
+      _draft.thread,
     );
     if (saved.isEmpty) return;
     _textController.text = saved;
@@ -128,11 +126,10 @@ class _ComposerState extends State<Composer> {
   }
 
   void _saveText() {
-    _savedTextThread = _draft.thread;
     unawaited(
       _draft.apiClient.settingsStore.saveDraft(
         _draft.profile,
-        _savedTextThread,
+        _draft.thread,
         _draft.text,
       ),
     );
@@ -152,14 +149,6 @@ class _ComposerState extends State<Composer> {
       _restoreSavedText();
     } else if (oldWidget.thread != widget.thread && widget.thread != null) {
       _draft.thread = widget.thread;
-      // Voice can create the thread while the typed message is still pending.
-      final previous = _savedTextThread;
-      if (previous == null && _draft.text.isNotEmpty) {
-        _saveText();
-        unawaited(
-          _draft.apiClient.settingsStore.saveDraft(_draft.profile, previous, ''),
-        );
-      }
     }
   }
 
@@ -374,8 +363,10 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _handleSend() async {
     if (!_canSend) return;
+    // The sent text leaves the draft it was saved under, which a new
+    // conversation keeps until it has its thread.
     final draft = _draft;
-    final sentFrom = _savedTextThread;
+    final sentFrom = draft.thread;
     final submission = draft.submit();
     setState(() {});
     widget.onSendingChanged?.call(true);
@@ -384,8 +375,7 @@ class _ComposerState extends State<Composer> {
       unawaited(
         draft.apiClient.settingsStore.saveDraft(draft.profile, sentFrom, ''),
       );
-      if (!mounted || draft != _draft) return;
-      _savedTextThread = draft.thread;
+      if (!mounted) return;
       _textController.clear();
       setState(() {});
       widget.onSent(res.threadId);
