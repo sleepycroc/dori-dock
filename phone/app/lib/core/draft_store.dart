@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 typedef DraftKey = ({String profile, String? thread});
 
 const _prefix = 'dori_dock.draft.';
+const _storageKey = 'dori_dock.drafts.v1';
 
 extension on DraftKey {
   String get name => '$_prefix$profile.${thread ?? 'new'}';
@@ -22,12 +24,20 @@ class DraftSnapshot {
 
 class DraftStore extends ChangeNotifier {
   DraftStore(this._prefs) {
-    for (final name in _prefs.getKeys().where((k) => k.startsWith(_prefix))) {
-      final text = _prefs.getString(name);
-      if (text != null && text.isNotEmpty) {
-        _entries[name] = DraftSnapshot._(name, text);
+    final legacy = _prefs.getKeys().where((k) => k.startsWith(_prefix)).toList();
+    final saved = _prefs.getString(_storageKey);
+    // Even an empty snapshot supersedes every old key. A crash during cleanup
+    // must never cause the next launch to re-import a retired draft.
+    final values = saved == null
+        ? {for (final name in legacy) name: _prefs.getString(name)}
+        : (jsonDecode(saved) as Map<String, dynamic>);
+    for (final entry in values.entries) {
+      final text = entry.value;
+      if (text is String && text.isNotEmpty) {
+        _entries[entry.key] = DraftSnapshot._(entry.key, text);
       }
     }
+    if (legacy.isNotEmpty) _persist(legacy: legacy);
   }
 
   final SharedPreferences _prefs;
@@ -47,14 +57,14 @@ class DraftStore extends ChangeNotifier {
     } else {
       _entries[name] = DraftSnapshot._(name, text);
     }
-    _publish({name: text});
+    _publish();
   }
 
   void clearIfUnchanged(DraftSnapshot snapshot) {
     final name = snapshot._location;
     if (_entries[name] != snapshot) return;
     _entries.remove(name);
-    _publish({name: ''});
+    _publish();
   }
 
   void retarget(DraftKey from, DraftKey to, String text) {
@@ -65,26 +75,35 @@ class DraftStore extends ChangeNotifier {
     _entries.remove(from.name);
     entry._location = to.name;
     _entries[to.name] = entry;
-    _publish({to.name: text, from.name: ''});
+    _publish();
   }
 
-  // Queue immutable values, not references to entries that may move again.
-  // Write the destination before deleting the source, even on a slow device.
-  void _publish(Map<String, String> changes) {
+  void _publish() {
+    _persist();
+    // A handoff can happen during didUpdateWidget. Other mounted composers
+    // must not rebuild until that build has finished.
+    scheduleMicrotask(notifyListeners);
+  }
+
+  // Freeze the entire operation before queuing it. A restart can recover
+  // either side of a move, never a copy at both locations.
+  void _persist({List<String> legacy = const []}) {
+    final snapshot = jsonEncode({
+      for (final entry in _entries.entries) entry.key: entry.value.text,
+    });
     _tail = _tail.then((_) async {
-      for (final change in changes.entries) {
-        final saved = await (change.value.isEmpty
-            ? _prefs.remove(change.key)
-            : _prefs.setString(change.key, change.value));
-        if (!saved) throw StateError('Could not persist composer text');
+      if (!await _prefs.setString(_storageKey, snapshot)) {
+        throw StateError('Could not persist composer text');
+      }
+      for (final name in legacy) {
+        if (!await _prefs.remove(name)) {
+          throw StateError('Could not remove legacy composer text');
+        }
       }
     }).catchError((Object error, StackTrace stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack),
       );
     });
-    // A handoff can happen during didUpdateWidget. Other mounted composers
-    // must not rebuild until that build has finished.
-    scheduleMicrotask(notifyListeners);
   }
 }

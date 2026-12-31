@@ -28,9 +28,10 @@ class AppSettings {
 }
 
 class AppSettingsStore {
-  AppSettingsStore(this._prefs) : drafts = DraftStore(_prefs);
+  AppSettingsStore(this._prefs);
 
-  final DraftStore drafts;
+  // Background push isolates read settings but must never migrate drafts.
+  late final DraftStore drafts = DraftStore(_prefs);
 
   static const String speechLocaleKey = 'dori_dock.settings.speech_locale';
   static const String readRepliesAloudKey =

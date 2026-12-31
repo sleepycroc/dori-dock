@@ -35,9 +35,10 @@ class ComposerDraftController {
   final String Function() _uuidGenerator;
 
   String _idempotencyKey;
+  ({DraftSnapshot? draft, List<DraftAttachment> files})? _attempt;
   bool _disposed = false;
   String _source = 'text';
-  final List<DraftAttachment> _attachments = <DraftAttachment>[];
+  List<DraftAttachment> _attachments = const [];
   int _nextAttachmentId = 0;
   bool _sending = false;
   PendingSend? _pendingSend;
@@ -80,12 +81,12 @@ class ComposerDraftController {
   }
 
   void addUploadedBlob(BlobMetadata blob) {
-    _attachments.add(DraftAttachment(_nextAttachmentId++, blob));
+    _attachments = [..._attachments, DraftAttachment(_nextAttachmentId++, blob)];
     _errorMessage = null;
   }
 
   void removeAttachment(int id) {
-    _attachments.removeWhere((attachment) => attachment.id == id);
+    _attachments = [for (final file in _attachments) if (file.id != id) file];
   }
 
   void setUploading(bool value) {
@@ -109,30 +110,40 @@ class ComposerDraftController {
     _key = next;
   }
 
-  /// Sends the current draft, waiting out connection failures. Reuses the same
-  /// [idempotencyKey] when the owner sends again after another error, rotating
-  /// it only after a success or explicit discard.
+  /// The receiver can journal delivery before reporting a history error.
+  /// Bind each UUID to one immutable text revision and attachment list.
+  /// A handoff preserves both identities; an edit replaces at least one.
   Future<ChatSendResult> submit() async {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
-    final snapshot = store.capture(_key);
+    final payload = (draft: store.capture(_key), files: _attachments);
+    if (_attempt != null && _attempt != payload) {
+      _idempotencyKey = _uuidGenerator();
+    }
+    _attempt = payload;
+    final messageId = _idempotencyKey;
     _sending = true;
     _errorMessage = null;
     final pending = PendingSend.toThread(
       apiClient: apiClient,
       profile: profile,
       thread: thread,
-      text: snapshot?.text.trim() ?? '',
+      text: payload.draft?.text.trim() ?? '',
       source: _source,
-      attachments: [for (final attachment in _attachments) attachment.blob],
-      idempotencyKey: _idempotencyKey,
+      attachments: [for (final attachment in payload.files) attachment.blob],
+      idempotencyKey: messageId,
     )..addListener(() => onSendStateChanged?.call());
     _pendingSend = pending;
 
     try {
       final result = await pending.result;
-      if (snapshot != null) store.clearIfUnchanged(snapshot);
+      // Receipts carry an ID, not a body. Only that ID confirms this payload.
+      if (result.messageId.toLowerCase() != messageId.toLowerCase()) {
+        throw StateError('Receipt does not match the submitted message');
+      }
+      final confirmed = payload.draft;
+      if (confirmed != null) store.clearIfUnchanged(confirmed);
       if (_disposed) return result;
       retarget(result.threadId);
       _resetForNextDraft();
@@ -156,7 +167,8 @@ class ComposerDraftController {
 
   void _resetForNextDraft() {
     _source = 'text';
-    _attachments.clear();
+    _attachments = const [];
+    _attempt = null;
     _errorMessage = null;
     _idempotencyKey = _uuidGenerator();
   }

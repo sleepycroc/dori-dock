@@ -1,11 +1,17 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/draft_session.dart';
 
+Map<String, String> _snapshot(Map<String, String> drafts) => {
+  'dori_dock.drafts.v1': jsonEncode(drafts),
+};
+
 Future<void> _checkEmpty(DraftSession s) async {
   await s.flush();
-  expect(s.prefs.disk, isEmpty);
+  expect(s.prefs.disk, _snapshot({}));
   for (final thread in [null, voiceThread, typedThread]) {
     await s.open(thread);
     expect(s.text, isEmpty, reason: 'Reopened ${thread ?? "New"}');
@@ -51,7 +57,7 @@ void main() {
     await s.flush();
     await s.open();
     expect(s.text, 'keep me');
-    expect(s.prefs.disk, {'${prefix}new': 'keep me'});
+    expect(s.prefs.disk, _snapshot({'${prefix}new': 'keep me'}));
   });
 
   for (final (scenario, typedFirst, reject) in [
@@ -71,7 +77,7 @@ void main() {
         await s.typedReply();
         await s.type('second');
         await s.flush();
-        expect(s.prefs.disk, {'$prefix$typedThread': 'second'});
+        expect(s.prefs.disk, _snapshot({'$prefix$typedThread': 'second'}));
         await s.voiceReply();
         expect(s.text, 'second');
         await s.send('second', voiceThread);
@@ -100,8 +106,8 @@ void main() {
     await s.startVoice();
     await s.voiceReply();
     await s.finishVoice();
-    expect(s.prefs.disk, {'${prefix}new': 'follow up'});
-    expect(s.prefs.cache['$prefix$voiceThread'], 'follow up');
+    expect(s.prefs.disk, _snapshot({'${prefix}new': 'follow up'}));
+    expect(s.prefs.cache, _snapshot({'$prefix$voiceThread': 'follow up'}));
     expect(s.prefs.pending, hasLength(1));
     await s.open();
     expect(s.text, isEmpty);
@@ -147,10 +153,10 @@ void main() {
     await s.open();
     expect(s.text, 'for New');
     await s.flush();
-    expect(s.prefs.disk, {'${prefix}new': 'for New'});
+    expect(s.prefs.disk, _snapshot({'${prefix}new': 'for New'}));
   });
 
-  testWidgets('an edit survives late delivery during source removal', (
+  testWidgets('an edit survives late delivery after an atomic handoff', (
     tester,
   ) async {
     final s = DraftSession(tester);
@@ -163,15 +169,12 @@ void main() {
     await s.voiceReply();
     await s.finishVoice();
     await s.releaseWrite();
-    expect(s.prefs.pending, hasLength(1));
-    expect(s.prefs.disk, {
-      '${prefix}new': 'in flight',
-      '$prefix$typedThread': 'in flight',
-    });
+    expect(s.prefs.pending, isEmpty);
+    expect(s.prefs.disk, _snapshot({'$prefix$typedThread': 'in flight'}));
     await s.type('newer');
     await s.typedReply();
     expect(s.text, 'newer');
     await s.flush();
-    expect(s.prefs.disk, {'$prefix$typedThread': 'newer'});
+    expect(s.prefs.disk, _snapshot({'$prefix$typedThread': 'newer'}));
   });
 }

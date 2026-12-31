@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dori_dock/features/composer/composer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -50,7 +52,11 @@ class _Oracle {
     checkpoints.add(
       store.flush().then((_) {
         final disk = {...session.prefs.disk};
-        return () => expect(disk, expected, reason: 'Persisted after $step');
+        return () => expect(
+          disk,
+          {if (step != 'open') 'dori_dock.drafts.v1': jsonEncode(expected)},
+          reason: 'Persisted after $step',
+        );
       }),
     );
   }
@@ -103,7 +109,7 @@ Future<void> _exercise(
   for (final verify in await Future.wait(oracle.checkpoints)) {
     verify();
   }
-  expect(s.prefs.disk, isEmpty);
+  expect(s.prefs.disk, {'dori_dock.drafts.v1': '{}'});
 }
 
 void main() {
