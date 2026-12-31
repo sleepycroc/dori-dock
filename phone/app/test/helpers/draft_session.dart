@@ -16,47 +16,6 @@ import 'fake_speech.dart';
 
 const voiceThread = 'NEW_THREAD_1';
 const typedThread = 'NEW_THREAD_2';
-const prefix = 'dori_dock.draft.work.';
-
-/// A write is visible in the preferences cache before it reaches disk.
-/// Release newest first to expose overlapping writes, never serialize here.
-class DelayedPreferences extends Fake implements SharedPreferences {
-  final cache = <String, String>{};
-  final disk = <String, String>{};
-  final pending = <Completer<void>>[];
-
-  @override
-  Set<String> getKeys() => cache.keys.toSet();
-
-  @override
-  String? getString(String key) => cache[key];
-
-  @override
-  bool? getBool(String key) => null;
-
-  @override
-  Future<bool> setString(String key, String value) => _write(key, value);
-
-  @override
-  Future<bool> remove(String key) => _write(key, null);
-
-  Future<bool> _write(String key, String? value) async {
-    void apply(Map<String, String> target) {
-      if (value == null) {
-        target.remove(key);
-      } else {
-        target[key] = value;
-      }
-    }
-
-    apply(cache);
-    final gate = Completer<void>();
-    pending.add(gate);
-    await gate.future;
-    apply(disk);
-    return true;
-  }
-}
 
 class DraftClient extends FakeChatApiClient {
   DraftClient(SharedPreferences preferences)
@@ -102,13 +61,19 @@ class _Picker implements ComposerFilePicker {
 }
 
 class DraftSession {
-  DraftSession(this.tester) {
+  DraftSession._(this.tester, this.client);
+
+  static Future<DraftSession> create(WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final client = DraftClient(await SharedPreferences.getInstance());
     addTearDown(client.dispose);
+    return DraftSession._(tester, client);
   }
 
   final WidgetTester tester;
-  final prefs = DelayedPreferences();
-  late final client = DraftClient(prefs);
+  final DraftClient client;
+  String saved(String? thread) =>
+      client.drafts.read((profile: 'work', thread: thread));
   final speech = FakeSpeechInput();
   final field = find.byKey(const Key('composer_text_field'));
   final button = find.byKey(const Key('composer_send_button'));
@@ -154,10 +119,6 @@ class DraftSession {
     final count = client.sends.length;
     await tester.tap(button);
     await tester.pump();
-    expect(client.sends, hasLength(count), reason: 'Not durable yet');
-    while (client.sends.length == count && prefs.pending.isNotEmpty) {
-      await releaseWrite();
-    }
     expect(client.sends, hasLength(count + 1));
     expect(client.sends.last.params['text'], value);
     expect(client.sends.last.params['thread'], thread);
@@ -182,18 +143,5 @@ class DraftSession {
       client.typed.complete();
     }
     await tester.pumpAndSettle();
-  }
-
-  Future<void> releaseWrite() async {
-    prefs.pending.removeLast().complete();
-    await tester.pump();
-  }
-
-  Future<void> flush() async {
-    await tester.pump();
-    while (prefs.pending.isNotEmpty) {
-      await releaseWrite();
-    }
-    await client.settingsStore.drafts.flush();
   }
 }

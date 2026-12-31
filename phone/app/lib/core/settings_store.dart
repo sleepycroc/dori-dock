@@ -1,7 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'draft_store.dart';
-
 class AppSettings {
   const AppSettings({
     this.speechLocale = 'ko-KR',
@@ -28,10 +26,17 @@ class AppSettings {
 }
 
 class AppSettingsStore {
-  AppSettingsStore(this._prefs);
+  const AppSettingsStore(this._prefs);
 
-  // Background push isolates read settings but must never migrate drafts.
-  late final DraftStore drafts = DraftStore(_prefs);
+  /// Older builds saved both individual drafts and a combined snapshot.
+  /// Discard them without reading their contents or replaying requests.
+  Future<void> removeLegacyDrafts() async {
+    for (final key in _prefs.getKeys()) {
+      if (key.startsWith('dori_dock.draft')) {
+        await _prefs.remove(key);
+      }
+    }
+  }
 
   static const String speechLocaleKey = 'dori_dock.settings.speech_locale';
   static const String readRepliesAloudKey =

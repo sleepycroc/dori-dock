@@ -3,7 +3,6 @@ import '../../core/chat_models.dart';
 import '../../core/draft_store.dart';
 import '../../core/pairing_state.dart';
 import '../voice/voice_conversation_controller.dart';
-import 'draft_delivery.dart';
 import 'pending_send.dart';
 
 /// One attached file. Attaching equal files gives one entry each, so [id] and
@@ -28,18 +27,16 @@ class ComposerDraftController {
 
   final BridgeApiClient apiClient;
   DraftKey _key;
-  DraftKey get key => _key;
   String get profile => _key.profile;
   String? get thread => _key.thread;
-  DraftStore get store => apiClient.settingsStore.drafts;
+  DraftStore get store => apiClient.drafts;
   final void Function()? onSendStateChanged;
   final String Function() _uuidGenerator;
 
   String _idempotencyKey;
-  DraftSend? _attempt;
   bool _disposed = false;
   String _source = 'text';
-  List<DraftAttachment> _attachments = const [];
+  final List<DraftAttachment> _attachments = <DraftAttachment>[];
   int _nextAttachmentId = 0;
   bool _sending = false;
   PendingSend? _pendingSend;
@@ -51,14 +48,13 @@ class ComposerDraftController {
   String get source => _source;
   List<DraftAttachment> get attachments =>
       List<DraftAttachment>.unmodifiable(_attachments);
-  bool get sending => _sending || store.pendingAt(_key) != null;
-  bool get waitingForConnection =>
-      _sending ? _pendingSend?.waiting ?? false : store.pendingAt(_key) != null;
+  bool get sending => _sending;
+  bool get waitingForConnection => _pendingSend?.waiting ?? false;
   bool get uploading => _uploading;
   String? get errorMessage => _errorMessage;
 
   bool get canSubmit =>
-      !sending &&
+      !_sending &&
       !_uploading &&
       (text.trim().isNotEmpty || _attachments.isNotEmpty);
 
@@ -83,12 +79,12 @@ class ComposerDraftController {
   }
 
   void addUploadedBlob(BlobMetadata blob) {
-    _attachments = [..._attachments, DraftAttachment(_nextAttachmentId++, blob)];
+    _attachments.add(DraftAttachment(_nextAttachmentId++, blob));
     _errorMessage = null;
   }
 
   void removeAttachment(int id) {
-    _attachments = [for (final file in _attachments) if (file.id != id) file];
+    _attachments.removeWhere((attachment) => attachment.id == id);
   }
 
   void setUploading(bool value) {
@@ -99,65 +95,55 @@ class ComposerDraftController {
     _errorMessage = message;
   }
 
-  void retryNow() {
-    final send = store.pendingAt(_key);
-    if (send != null) store.retry(send);
-  }
+  void retryNow() => _pendingSend?.retryNow();
 
   void dispose() {
     _disposed = true;
-    // The store owns the durable request, including reconnects after a pop.
+    _pendingSend?.cancel();
   }
 
-  void retarget(String? threadId) {
+  void retarget(String? threadId) => _retarget(threadId, store.capture(_key));
+
+  void _retarget(String? threadId, DraftSnapshot? snapshot) {
     final next = (profile: profile, thread: threadId);
-    store.retarget(_key, next, text);
+    store.retarget(_key, next, snapshot);
     _key = next;
   }
 
-  /// The receiver can journal delivery before reporting a history error.
-  /// Compare the content at retry time, including edits undone before retry.
+  /// Sends the current draft, waiting out connection failures. Reuses the same
+  /// [idempotencyKey] when the owner sends again after another error, rotating
+  /// it only after a success or explicit discard.
   Future<ChatSendResult> submit() async {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
-    final files = [for (final attachment in _attachments) attachment.blob];
-    final pairing = draftPairing(apiClient);
-    if (pairing == null) throw StateError('No Mac is paired');
-    final previous = _attempt;
-    if (previous != null &&
-        (previous.pairingId != pairing || !previous.matches(text, files))) {
-      _idempotencyKey = _uuidGenerator();
-    }
-    final send = _attempt = DraftSend(
-      target: _key,
-      messageId: _idempotencyKey,
-      pairingId: pairing,
-      draft: store.capture(_key),
-      source: _source,
-      files: files,
-    );
+    final snapshot = store.capture(_key);
     _sending = true;
     _errorMessage = null;
+    final pending = PendingSend.toThread(
+      apiClient: apiClient,
+      profile: profile,
+      thread: thread,
+      text: text.trim(),
+      source: _source,
+      attachments: [for (final attachment in _attachments) attachment.blob],
+      idempotencyKey: _idempotencyKey,
+    )..addListener(() => onSendStateChanged?.call());
+    _pendingSend = pending;
 
     try {
-      await store.begin(send);
-      final pending = _pendingSend = dispatchDraft(apiClient, send);
-      pending.addListener(() {
-        if (!_disposed) onSendStateChanged?.call();
-      });
-      final result = await confirmDraft(pending, send);
-      store.finish(send, confirmed: true);
+      final result = await pending.result;
+      store.clearIfUnchanged(snapshot);
       if (_disposed) return result;
-      retarget(result.threadId);
+      // The submitted revision is gone. Any other draft at this key belongs
+      // to a different editor and must not follow this late receipt.
+      _retarget(result.threadId, snapshot);
       _resetForNextDraft();
       return result;
     } on BridgeApiException catch (e) {
-      store.finish(send, confirmed: false);
       _errorMessage = e.message;
       rethrow;
     } on Object {
-      store.finish(send, confirmed: false);
       _errorMessage = 'Message not sent.';
       rethrow;
     } finally {
@@ -173,8 +159,7 @@ class ComposerDraftController {
 
   void _resetForNextDraft() {
     _source = 'text';
-    _attachments = const [];
-    _attempt = null;
+    _attachments.clear();
     _errorMessage = null;
     _idempotencyKey = _uuidGenerator();
   }

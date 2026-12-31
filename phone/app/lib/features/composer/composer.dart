@@ -116,7 +116,7 @@ class _ComposerState extends State<Composer> {
   }
 
   void _onDraftChanged() {
-    setState(_syncField);
+    if (_textController.text != _draft.text) setState(_syncField);
   }
 
   bool _draftInitialized = false;
@@ -793,7 +793,7 @@ class _ComposerState extends State<Composer> {
                           ),
                           padding: EdgeInsets.zero,
                           onPressed: canSend ? _handleSend : null,
-                          icon: _draft.sending && !_draft.waitingForConnection
+                          icon: _draft.sending
                               ? SizedBox(
                                   width: 18,
                                   height: 18,

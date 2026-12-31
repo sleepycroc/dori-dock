@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'chat_models.dart';
+import 'draft_store.dart';
 import 'events.dart';
 import 'identity.dart';
 import 'pairing_link.dart';
@@ -119,6 +120,7 @@ class BridgeApiClient extends ChangeNotifier {
   final PairingStore _pairingStore;
   final PendingRevokeStore _pendingRevokes;
   final AppSettingsStore settingsStore;
+  final DraftStore drafts = DraftStore();
   final CacheDirectoryCleaner _cacheCleaner;
   late final PinnedHttpClientFactory? _pinnedHttpClientFactory;
   late final WebSocketChannelFactory? _webSocketChannelFactory;

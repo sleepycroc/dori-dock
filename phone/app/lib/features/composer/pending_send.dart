@@ -29,7 +29,6 @@ class PendingSend extends ChangeNotifier {
     required String text,
     required String source,
     required String idempotencyKey,
-    String? pairingId,
     List<BlobMetadata> attachments = const <BlobMetadata>[],
   }) {
     final params = <String, dynamic>{
@@ -44,16 +43,9 @@ class PendingSend extends ChangeNotifier {
     };
     return PendingSend(
       connectionRestored: apiClient.connectionRestored,
-      attempt: () async {
-        final pairing = apiClient.pairing;
-        if (pairingId != null &&
-            pairingId != (pairing?.pairingId ?? pairing?.deviceId)) {
-          throw StateError('The paired Mac changed');
-        }
-        return ChatSendResult.fromJson(
-          await apiClient.callChat('threads.send', params),
-        );
-      },
+      attempt: () async => ChatSendResult.fromJson(
+        await apiClient.callChat('threads.send', params),
+      ),
     );
   }
 
