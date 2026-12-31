@@ -175,6 +175,24 @@ class DockColors extends ThemeExtension<DockColors> {
     };
   }
 
+  /// The tint for a custom status's wire color. The bridge sends `purple`;
+  /// other system color names and `#RRGGBB` are honored, and anything else
+  /// falls back to purple like the Mac.
+  Color customStatusTint(String? wireColor) {
+    final raw = wireColor?.trim().toLowerCase() ?? '';
+    final hex = RegExp(r'^#([0-9a-f]{6})$').firstMatch(raw)?.group(1);
+    if (hex != null) return Color(0xFF000000 | int.parse(hex, radix: 16));
+    return switch (raw) {
+      'blue' => working,
+      'orange' => waiting,
+      'green' => done,
+      'red' => error,
+      'indigo' => slack,
+      'teal' => ownerMention,
+      _ => customStatus,
+    };
+  }
+
   Color get composerFocusedBorder =>
       accent.withValues(alpha: DockMetrics.focusedBorderOpacity);
 

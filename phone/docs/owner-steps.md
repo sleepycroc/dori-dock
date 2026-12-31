@@ -1,6 +1,7 @@
 # Owner steps
 
-These need your accounts or your hardware. Start the [Mac daemon](../../README.md#phone) first. Use the [admin socket](../proto/README.md#admin-socket) to request a pairing link, then paste it on the phone.
+These need your accounts or your hardware. [Install dori-dock](../../README.md#phone); it starts the phone receiver.
+Pair from Settings > Phone or with `dori-dock phone pair`.
 
 1. **Apple team.** Open `phone/app/ios/Runner.xcworkspace` in Xcode and select your development team for the
    `Runner` and `NotificationService` targets.
@@ -13,17 +14,21 @@ These need your accounts or your hardware. Start the [Mac daemon](../../README.m
    7 days, so install it again then.
 3. **Real Android phone.** Enable USB debugging, then run the app from Android Studio (open `phone/app/`) or with
    `flutter run --release` in `phone/app/`.
-4. **Firebase project.** Create a free project with an Android app `io.github.sleepycroc.doridock`, download a
+4. **Older phone app.** If the phone has an older app with a different app ID, delete it from the phone
+   first, then install this one and pair again.
+5. **Firebase project.** Create a free project with an Android app `io.github.sleepycroc.doridock`, download a
    service-account key, and fill the `fcm` section of [`push.json`](#push-notifications).
-5. **APNs key.** After joining the program, create an APNs authentication key (`.p8`) and fill the `apns`
+6. **APNs key.** After joining the program, create an APNs authentication key (`.p8`) and fill the `apns`
    section.
-6. **Check on the phones.** Pair each one and try the microphone, attachments and a completion notification.
-7. **Store release.** Decide between TestFlight, the App Store and Google Play. Each needs its developer
+7. **Check on the phones.** On the Mac, open Settings > Phone and click "Pair a phone...". Before the link
+   expires, scan the QR code with the dori-dock app or open the link on the phone. Then try the microphone,
+   attachments and a completion notification.
+8. **Store release.** Decide between TestFlight, the App Store and Google Play. Each needs its developer
    account. Set up your own Android release signing key first.
 
 ## Push notifications
 
-Create `push.json` in the directory passed to `--home`. Keep it and the key files private (mode 0600).
+Create `push.json` in `~/.dori-dock/_phone`. Keep it and the key files private (mode 0600).
 Omit either provider if unused. Paths are relative to that directory. Use `production` for production APNs.
 
 ```json

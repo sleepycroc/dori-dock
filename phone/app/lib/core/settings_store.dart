@@ -35,6 +35,7 @@ class AppSettingsStore {
       'dori_dock.settings.auto_send_on_speech_pause';
   static const String lastEventSeqPrefix = 'dori_dock.events.last_seq.';
   static const String selectedProfileKey = 'dori_dock.chat.selected_profile';
+  static const String selectedViewPrefix = 'dori_dock.view.';
   static const String androidPushConfigKey = 'dori_dock.push.android_config';
   static const String staleFcmTokenKey = 'dori_dock.push.stale_fcm_token';
   static const String registeredPushTokenPrefix =
@@ -89,6 +90,13 @@ class AppSettingsStore {
 
   Future<void> saveSelectedProfile(String profileId) async {
     await _prefs.setString(selectedProfileKey, profileId);
+  }
+
+  String? loadSelectedView(String profile) =>
+      _prefs.getString('$selectedViewPrefix$profile');
+
+  Future<void> saveSelectedView(String profile, String viewId) async {
+    await _prefs.setString('$selectedViewPrefix$profile', viewId);
   }
 
   String? loadPersistedAndroidPushConfig() =>
