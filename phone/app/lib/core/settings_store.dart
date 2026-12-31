@@ -1,5 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'draft_store.dart';
+
 class AppSettings {
   const AppSettings({
     this.speechLocale = 'ko-KR',
@@ -26,7 +28,9 @@ class AppSettings {
 }
 
 class AppSettingsStore {
-  const AppSettingsStore(this._prefs);
+  AppSettingsStore(this._prefs) : drafts = DraftStore(_prefs);
+
+  final DraftStore drafts;
 
   static const String speechLocaleKey = 'dori_dock.settings.speech_locale';
   static const String readRepliesAloudKey =

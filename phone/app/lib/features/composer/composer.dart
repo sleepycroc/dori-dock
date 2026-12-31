@@ -99,13 +99,33 @@ class _ComposerState extends State<Composer> {
     },
   );
 
+  void _attachDraft() {
+    _draft = _createDraft();
+    _draft.store.addListener(_onDraftChanged);
+    _syncField();
+  }
+
+  void _detachDraft() {
+    _draft.store.removeListener(_onDraftChanged);
+    _draft.dispose();
+  }
+
+  void _syncField() {
+    final text = _draft.text;
+    if (_textController.text != text) _textController.text = text;
+  }
+
+  void _onDraftChanged() {
+    if (_textController.text != _draft.text) setState(_syncField);
+  }
+
   bool _draftInitialized = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_draftInitialized) {
-      _draft = _createDraft();
+      _attachDraft();
       for (final blob in widget.initialAttachments) {
         _draft.addUploadedBlob(blob);
       }
@@ -121,11 +141,11 @@ class _ComposerState extends State<Composer> {
       widget.voiceController?.addListener(_handleVoiceChange);
     }
     if (oldWidget.profile != widget.profile) {
-      _draft.cancelSend();
-      _draft = _createDraft();
-      _textController.clear();
-    } else if (oldWidget.thread != widget.thread && widget.thread != null) {
-      _draft.thread = widget.thread;
+      _detachDraft();
+      _attachDraft();
+    } else if (oldWidget.thread != widget.thread) {
+      _draft.retarget(widget.thread);
+      _syncField();
     }
   }
 
@@ -135,7 +155,7 @@ class _ComposerState extends State<Composer> {
     _focusNode
       ..removeListener(_handleFocusChange)
       ..dispose();
-    _draft.cancelSend();
+    _detachDraft();
     if (_dictating) {
       unawaited(_speechInput.cancelListening());
     }
@@ -337,14 +357,15 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _handleSend() async {
     if (!_canSend) return;
-    final submission = _draft.submit();
+    final draft = _draft;
+    final submission = draft.submit();
     setState(() {});
     widget.onSendingChanged?.call(true);
     try {
       final res = await submission;
-      if (!mounted) return;
-      _textController.clear();
-      setState(() {});
+      if (!mounted || draft != _draft) return;
+      setState(_syncField);
+      draft.store.set(draft.key, _textController.text);
       widget.onSent(res.threadId);
     } on Object {
       if (mounted) {

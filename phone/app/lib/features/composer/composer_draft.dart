@@ -1,5 +1,6 @@
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
+import '../../core/draft_store.dart';
 import '../../core/pairing_state.dart';
 import '../voice/voice_conversation_controller.dart';
 import 'pending_send.dart';
@@ -16,21 +17,25 @@ class DraftAttachment {
 class ComposerDraftController {
   ComposerDraftController({
     required this.apiClient,
-    required this.profile,
-    this.thread,
+    required String profile,
+    String? thread,
     this.onSendStateChanged,
     String Function()? uuidGenerator,
-  }) : _uuidGenerator = uuidGenerator ?? generateUuidV4,
+  }) : _key = (profile: profile, thread: thread),
+       _uuidGenerator = uuidGenerator ?? generateUuidV4,
        _idempotencyKey = (uuidGenerator ?? generateUuidV4)();
 
   final BridgeApiClient apiClient;
-  final String profile;
-  String? thread;
+  DraftKey _key;
+  DraftKey get key => _key;
+  String get profile => _key.profile;
+  String? get thread => _key.thread;
+  DraftStore get store => apiClient.settingsStore.drafts;
   final void Function()? onSendStateChanged;
   final String Function() _uuidGenerator;
 
   String _idempotencyKey;
-  String _text = '';
+  bool _disposed = false;
   String _source = 'text';
   final List<DraftAttachment> _attachments = <DraftAttachment>[];
   int _nextAttachmentId = 0;
@@ -40,7 +45,7 @@ class ComposerDraftController {
   String? _errorMessage;
 
   String get idempotencyKey => _idempotencyKey;
-  String get text => _text;
+  String get text => store.read(_key);
   String get source => _source;
   List<DraftAttachment> get attachments =>
       List<DraftAttachment>.unmodifiable(_attachments);
@@ -52,11 +57,11 @@ class ComposerDraftController {
   bool get canSubmit =>
       !_sending &&
       !_uploading &&
-      (_text.trim().isNotEmpty || _attachments.isNotEmpty);
+      (text.trim().isNotEmpty || _attachments.isNotEmpty);
 
   void updateTextFromKeyboard(String next) {
-    if (next == _text) return;
-    _text = next;
+    if (next == text) return;
+    store.set(_key, next);
     if (next.trim().isEmpty && _attachments.isEmpty) {
       _source = 'text';
     }
@@ -66,11 +71,10 @@ class ComposerDraftController {
   void setDictatedText(String dictated) {
     final trimmed = dictated.trim();
     if (trimmed.isEmpty) return;
-    if (_text.trim().isEmpty) {
-      _text = trimmed;
-    } else {
-      _text = '${_text.trimRight()} $trimmed';
-    }
+    store.set(
+      _key,
+      text.trim().isEmpty ? trimmed : '${text.trimRight()} $trimmed',
+    );
     _source = 'voice';
     _errorMessage = null;
   }
@@ -94,7 +98,16 @@ class ComposerDraftController {
 
   void retryNow() => _pendingSend?.retryNow();
 
-  void cancelSend() => _pendingSend?.cancel();
+  void dispose() {
+    _disposed = true;
+    _pendingSend?.cancel();
+  }
+
+  void retarget(String? threadId) {
+    final next = (profile: profile, thread: threadId);
+    store.retarget(_key, next, text);
+    _key = next;
+  }
 
   /// Sends the current draft, waiting out connection failures. Reuses the same
   /// [idempotencyKey] when the owner sends again after another error, rotating
@@ -103,13 +116,14 @@ class ComposerDraftController {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
+    final snapshot = store.capture(_key);
     _sending = true;
     _errorMessage = null;
     final pending = PendingSend.toThread(
       apiClient: apiClient,
       profile: profile,
       thread: thread,
-      text: _text.trim(),
+      text: snapshot?.text.trim() ?? '',
       source: _source,
       attachments: [for (final attachment in _attachments) attachment.blob],
       idempotencyKey: _idempotencyKey,
@@ -118,7 +132,9 @@ class ComposerDraftController {
 
     try {
       final result = await pending.result;
-      thread = result.threadId;
+      if (snapshot != null) store.clearIfUnchanged(snapshot);
+      if (_disposed) return result;
+      retarget(result.threadId);
       _resetForNextDraft();
       return result;
     } on BridgeApiException catch (e) {
@@ -134,11 +150,11 @@ class ComposerDraftController {
   }
 
   void discard() {
+    store.set(_key, '');
     _resetForNextDraft();
   }
 
   void _resetForNextDraft() {
-    _text = '';
     _source = 'text';
     _attachments.clear();
     _errorMessage = null;
