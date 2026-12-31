@@ -19,32 +19,35 @@ class DraftAttachment {
 class ComposerDraftController {
   ComposerDraftController({
     required this.apiClient,
-    required this.profile,
-    this.thread,
+    required String profile,
+    String? thread,
     this.onSendStateChanged,
     String Function()? uuidGenerator,
   }) : _uuidGenerator = uuidGenerator ?? generateUuidV4,
-       _idempotencyKey = (uuidGenerator ?? generateUuidV4)();
+       _idempotencyKey = (uuidGenerator ?? generateUuidV4)() {
+    unawaited(retarget((profile: profile, thread: thread)));
+  }
 
   final BridgeApiClient apiClient;
-  final String profile;
-  String? thread;
+  DraftKey? _key;
+  String get profile => key.profile;
+  String? get thread => key.thread;
   final void Function()? onSendStateChanged;
   final String Function() _uuidGenerator;
 
   String _idempotencyKey;
-  String _text = '';
   String _source = 'text';
   final List<DraftAttachment> _attachments = <DraftAttachment>[];
   int _nextAttachmentId = 0;
   bool _sending = false;
+  bool _disposed = false;
   PendingSend? _pendingSend;
   bool _uploading = false;
   String? _errorMessage;
 
   String get idempotencyKey => _idempotencyKey;
-  String get text => _text;
-  DraftKey get key => (profile: profile, thread: thread);
+  String get text => store.read(key);
+  DraftKey get key => _key!;
   DraftStore get store => apiClient.settingsStore.drafts;
   String get source => _source;
   List<DraftAttachment> get attachments =>
@@ -57,11 +60,13 @@ class ComposerDraftController {
   bool get canSubmit =>
       !_sending &&
       !_uploading &&
-      (_text.trim().isNotEmpty || _attachments.isNotEmpty);
+      (text.trim().isNotEmpty || _attachments.isNotEmpty);
+
+  void _setText(String value) => unawaited(store.write(key, value));
 
   void updateTextFromKeyboard(String next) {
-    if (next == _text) return;
-    _text = next;
+    if (next == text) return;
+    _setText(next);
     if (next.trim().isEmpty && _attachments.isEmpty) {
       _source = 'text';
     }
@@ -71,11 +76,7 @@ class ComposerDraftController {
   void setDictatedText(String dictated) {
     final trimmed = dictated.trim();
     if (trimmed.isEmpty) return;
-    if (_text.trim().isEmpty) {
-      _text = trimmed;
-    } else {
-      _text = '${_text.trimRight()} $trimmed';
-    }
+    _setText(text.trim().isEmpty ? trimmed : '${text.trimRight()} $trimmed');
     _source = 'voice';
     _errorMessage = null;
   }
@@ -99,15 +100,19 @@ class ComposerDraftController {
 
   void retryNow() => _pendingSend?.retryNow();
 
-  void cancelSend() => _pendingSend?.cancel();
+  void dispose() {
+    _disposed = true;
+    _pendingSend?.cancel();
+  }
 
-  void adoptThread(String threadId) {
-    final previous = key;
-    thread = threadId;
-    // In-flight text belongs to the submission, not the voice handoff.
-    if (previous.thread == null && !_sending) {
-      unawaited(store.moveIfUnchanged(previous, key, _text));
+  Future<void> retarget(DraftKey next) {
+    final previous = _key;
+    _key = next;
+    // A fresh composer restores its destination, never another profile's text.
+    if (previous == null || previous.profile != next.profile) {
+      return Future.value();
     }
+    return store.moveIfUnchanged(previous, next, store.read(previous));
   }
 
   /// Sends the current draft, waiting out connection failures. Reuses the same
@@ -117,7 +122,7 @@ class ComposerDraftController {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
-    final snapshot = (key: key, text: _text);
+    final snapshot = store.capture(key);
     _sending = true;
     _errorMessage = null;
     final pending = PendingSend.toThread(
@@ -133,8 +138,9 @@ class ComposerDraftController {
 
     try {
       final result = await pending.result;
-      unawaited(store.clearIfUnchanged(snapshot.key, snapshot.text));
-      thread = result.threadId;
+      store.clearSubmittedIfUnchanged(snapshot, _disposed ? null : key);
+      if (_disposed) return result;
+      unawaited(retarget((profile: profile, thread: result.threadId)));
       _resetForNextDraft();
       return result;
     } on BridgeApiException catch (e) {
@@ -144,17 +150,18 @@ class ComposerDraftController {
       _errorMessage = 'Message not sent.';
       rethrow;
     } finally {
+      store.release(snapshot);
       _sending = false;
       _pendingSend = null;
     }
   }
 
   void discard() {
+    _setText('');
     _resetForNextDraft();
   }
 
   void _resetForNextDraft() {
-    _text = '';
     _source = 'text';
     _attachments.clear();
     _errorMessage = null;

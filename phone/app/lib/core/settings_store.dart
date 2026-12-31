@@ -28,7 +28,7 @@ class AppSettings {
 }
 
 class AppSettingsStore {
-  const AppSettingsStore(this._prefs);
+  AppSettingsStore(this._prefs) : drafts = DraftStore(_prefs);
 
   static const String speechLocaleKey = 'dori_dock.settings.speech_locale';
   static const String readRepliesAloudKey =
@@ -101,7 +101,7 @@ class AppSettingsStore {
     await _prefs.setString('$selectedViewPrefix$profile', viewId);
   }
 
-  DraftStore get drafts => DraftStore(_prefs);
+  final DraftStore drafts;
 
   String loadDraft(String profile, String? thread) =>
       drafts.read((profile: profile, thread: thread));
