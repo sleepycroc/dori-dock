@@ -1,10 +1,8 @@
-import 'dart:async';
-
 import 'package:dori_dock/core/api_client.dart';
-import 'package:dori_dock/core/identity.dart';
 import 'package:dori_dock/core/pairing_state.dart';
 import 'package:dori_dock/core/settings_store.dart';
 import 'package:dori_dock/features/composer/composer_draft.dart';
+import 'package:dori_dock/features/composer/draft_delivery.dart';
 import 'package:dori_dock/features/voice/voice_conversation_controller.dart';
 import 'package:dori_dock/features/voice/voice_thread_session_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,61 +10,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/draft_session.dart';
-import '../helpers/fake_chat_api_client.dart';
 import '../helpers/fake_speech.dart';
-
-// Like SendJournal, deliver once per UUID even when recording history fails.
-class _Journal extends FakeChatApiClient {
-  _Journal(SharedPreferences prefs)
-    : super(
-        secureStore: InMemorySecureStore(),
-        settingsStore: AppSettingsStore(prefs),
-      );
-
-  final deliveries = <String, Map<String, dynamic>>{};
-  final retry = Completer<void>();
-  final voice = Completer<void>();
-  final history = Completer<void>();
-  bool returnOldReceipt = false;
-
-  @override
-  Future<Map<String, dynamic>> callChat(
-    String method,
-    Map<String, dynamic> params,
-  ) async {
-    final result = await super.callChat(method, params);
-    if (method != 'threads.send') return result;
-    if (params['source'] == 'voice') {
-      await voice.future;
-      return result;
-    }
-    final id = params['idempotencyKey'] as String;
-    if (returnOldReceipt) {
-      return {...result, 'messageId': deliveries.keys.first};
-    }
-    final first = deliveries.isEmpty;
-    deliveries.putIfAbsent(id, () => params);
-    if (first) {
-      await history.future;
-      throw const BridgeApiException(
-        code: 'app_error',
-        statusCode: 502,
-        message: 'History insertion failed',
-      );
-    }
-    await retry.future;
-    return result;
-  }
-}
+import '../helpers/journal_client.dart';
 
 enum _Edit { none, text, whitespace, attachment, rename, remove }
 
 void main() {
-  late _Journal client;
+  late JournalClient client;
   late ComposerDraftController composer;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    client = _Journal(await SharedPreferences.getInstance());
+    client = JournalClient(await SharedPreferences.getInstance());
     addTearDown(client.dispose);
     composer = ComposerDraftController(apiClient: client, profile: 'work');
     addTearDown(composer.dispose);
@@ -87,6 +41,25 @@ void main() {
     name: 'one.txt',
     mime: 'text/plain',
   );
+
+  for (final undo in ['type', 'attach']) {
+    test('N1: $undo then undo repairs history without redelivery', () async {
+      await failHistory();
+      if (undo == 'type') {
+        composer.updateTextFromKeyboard('original!');
+        composer.updateTextFromKeyboard('original');
+      } else {
+        composer.addUploadedBlob(file);
+        composer.removeAttachment(composer.attachments.single.id);
+      }
+      await client.settingsStore.drafts.flush();
+      client.retry.complete();
+      await composer.submit();
+      expect(client.deliveries.values.map((p) => p['text']), ['original']);
+      expect(client.sends.last.params, client.sends.first.params);
+      expect(composer.text, isEmpty);
+    });
+  }
 
   for (final edit in _Edit.values) {
     test('B1g: history repair after ${edit.name} confirms only its payload',
@@ -146,11 +119,13 @@ void main() {
     expect(restarted.drafts.read((profile: 'work', thread: null)), 'retry');
   });
 
-  for (var index = 0; index <= 4; index++) {
+  for (final (index, undo) in [
+    for (var i = 0; i <= 4; i++) ...[(i, false), (i, true)],
+  ]) {
     final order = ['fail', 'edit', 'retry', 'confirm']..insert(index, 'voice');
-    testWidgets('history and restart: ${order.join('/')}', (tester) async {
+    testWidgets('history and restart: ${order.join('/')} undo=$undo', (tester) async {
       final prefs = DelayedPreferences();
-      final journal = _Journal(prefs);
+      final journal = JournalClient(prefs);
       addTearDown(journal.dispose);
       final speech = FakeSpeechInput();
       await tester.pumpWidget(MaterialApp(
@@ -175,7 +150,18 @@ void main() {
       await tester.pump();
       var expected = 'original';
       String? owner;
-      final snapshots = <Map<String, String>>[{}, {'new': expected}];
+      final snapshots = <Map<String, String>>[{}, {'new': expected}, {'new': expected}];
+      final commits = [{...prefs.disk}];
+      Future<void> commit() async {
+        prefs.pending.removeLast().complete();
+        await tester.pump();
+        commits.add({...prefs.disk});
+      }
+      while (prefs.pending.isNotEmpty) {
+        await commit();
+      }
+      expect(journal.deliveries, hasLength(1));
+      var acknowledgedAt = -1;
       for (final event in order) {
         switch (event) {
           case 'voice':
@@ -184,13 +170,25 @@ void main() {
             if (expected.isNotEmpty) snapshots.add({owner: expected});
           case 'fail':
             journal.history.complete();
+            snapshots.add({owner ?? 'new': expected});
           case 'edit':
             await tester.enterText(field, 'edited');
             expected = 'edited';
             snapshots.add({owner ?? 'new': expected});
+            if (undo) {
+              await tester.enterText(field, 'original');
+              expected = 'original';
+              snapshots.add({owner ?? 'new': expected});
+            }
           case 'retry':
             await tester.tap(send);
+            await tester.pump();
+            snapshots.add({owner ?? 'new': expected});
+            while (prefs.pending.isNotEmpty) {
+              await commit();
+            }
           case 'confirm':
+            acknowledgedAt = commits.length - 1;
             journal.retry.complete();
             expected = '';
             snapshots.add({});
@@ -200,24 +198,37 @@ void main() {
         expect(tester.widget<TextField>(field).controller!.text, expected);
       }
       expect(journal.deliveries.values.map((p) => p['text']), [
-        'original', 'edited',
+        'original', if (!undo) 'edited',
       ]);
 
-      // Reboot from each committed prefix, including when delivery overtook
-      // persistence. A queued edit may not be durable yet, but never duplicates.
+      while (prefs.pending.isNotEmpty) {
+        await commit();
+      }
+      // Every prefix at or after acknowledgement must recover without
+      // returning the submitted text to an editable field.
       final actual = <Map<String, String>>[];
-      while (true) {
-        SharedPreferences.setMockInitialValues({...prefs.disk});
-        final store = AppSettingsStore(await SharedPreferences.getInstance());
+      for (final (step, disk) in commits.indexed) {
+        SharedPreferences.setMockInitialValues({...disk});
+        final restarted = DraftClient(await SharedPreferences.getInstance());
+        addTearDown(restarted.dispose);
+        final store = restarted.settingsStore;
         final loaded = <String, String>{};
         for (final key in [null, voiceThread, typedThread, 'NEW_THREAD_3']) {
           final value = store.drafts.read((profile: 'work', thread: key));
           if (value.isNotEmpty) loaded[key ?? 'new'] = value;
         }
         actual.add(loaded);
-        if (prefs.pending.isEmpty) break;
-        prefs.pending.removeLast().complete();
+        if (step < acknowledgedAt) continue;
+        restarted.typed.complete();
+        resumeDraftSends(restarted);
         await tester.pump();
+        if (step < commits.length - 1) {
+          expect(restarted.sends.single.params, journal.sends.last.params);
+        }
+        expect(store.drafts.pending, isEmpty);
+        for (final key in [null, voiceThread, typedThread, 'NEW_THREAD_3']) {
+          expect(store.drafts.read((profile: 'work', thread: key)), isEmpty);
+        }
       }
       expect(actual, snapshots);
     });

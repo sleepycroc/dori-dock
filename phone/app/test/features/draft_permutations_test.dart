@@ -51,10 +51,14 @@ class _Oracle {
     // Observe this prefix's flush without draining it before the next event.
     checkpoints.add(
       store.flush().then((_) {
-        final disk = {...session.prefs.disk};
+        final raw = session.prefs.disk['dori_dock.drafts.v1'];
+        final disk = raw == null
+            ? <String, dynamic>{}
+            : jsonDecode(raw) as Map<String, dynamic>;
+        disk.remove('pending');
         return () => expect(
           disk,
-          {if (step != 'open') 'dori_dock.drafts.v1': jsonEncode(expected)},
+          expected,
           reason: 'Persisted after $step',
         );
       }),
@@ -96,7 +100,7 @@ Future<void> _exercise(
         await s.type('second');
         oracle.unsent = 'second';
       case _Event.write:
-        await s.releaseWrite();
+        await s.flush();
     }
     oracle.check(event.name);
   }

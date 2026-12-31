@@ -116,7 +116,7 @@ class _ComposerState extends State<Composer> {
   }
 
   void _onDraftChanged() {
-    if (_textController.text != _draft.text) setState(_syncField);
+    setState(_syncField);
   }
 
   bool _draftInitialized = false;
@@ -365,7 +365,6 @@ class _ComposerState extends State<Composer> {
       final res = await submission;
       if (!mounted || draft != _draft) return;
       setState(_syncField);
-      draft.store.set(draft.key, _textController.text);
       widget.onSent(res.threadId);
     } on Object {
       if (mounted) {
@@ -794,7 +793,7 @@ class _ComposerState extends State<Composer> {
                           ),
                           padding: EdgeInsets.zero,
                           onPressed: canSend ? _handleSend : null,
-                          icon: _draft.sending
+                          icon: _draft.sending && !_draft.waitingForConnection
                               ? SizedBox(
                                   width: 18,
                                   height: 18,

@@ -154,6 +154,10 @@ class DraftSession {
     final count = client.sends.length;
     await tester.tap(button);
     await tester.pump();
+    expect(client.sends, hasLength(count), reason: 'Not durable yet');
+    while (client.sends.length == count && prefs.pending.isNotEmpty) {
+      await releaseWrite();
+    }
     expect(client.sends, hasLength(count + 1));
     expect(client.sends.last.params['text'], value);
     expect(client.sends.last.params['thread'], thread);

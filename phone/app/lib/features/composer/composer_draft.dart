@@ -3,6 +3,7 @@ import '../../core/chat_models.dart';
 import '../../core/draft_store.dart';
 import '../../core/pairing_state.dart';
 import '../voice/voice_conversation_controller.dart';
+import 'draft_delivery.dart';
 import 'pending_send.dart';
 
 /// One attached file. Attaching equal files gives one entry each, so [id] and
@@ -35,7 +36,7 @@ class ComposerDraftController {
   final String Function() _uuidGenerator;
 
   String _idempotencyKey;
-  ({DraftSnapshot? draft, List<DraftAttachment> files})? _attempt;
+  DraftSend? _attempt;
   bool _disposed = false;
   String _source = 'text';
   List<DraftAttachment> _attachments = const [];
@@ -50,13 +51,14 @@ class ComposerDraftController {
   String get source => _source;
   List<DraftAttachment> get attachments =>
       List<DraftAttachment>.unmodifiable(_attachments);
-  bool get sending => _sending;
-  bool get waitingForConnection => _pendingSend?.waiting ?? false;
+  bool get sending => _sending || store.pendingAt(_key) != null;
+  bool get waitingForConnection =>
+      _sending ? _pendingSend?.waiting ?? false : store.pendingAt(_key) != null;
   bool get uploading => _uploading;
   String? get errorMessage => _errorMessage;
 
   bool get canSubmit =>
-      !_sending &&
+      !sending &&
       !_uploading &&
       (text.trim().isNotEmpty || _attachments.isNotEmpty);
 
@@ -97,11 +99,14 @@ class ComposerDraftController {
     _errorMessage = message;
   }
 
-  void retryNow() => _pendingSend?.retryNow();
+  void retryNow() {
+    final send = store.pendingAt(_key);
+    if (send != null) store.retry(send);
+  }
 
   void dispose() {
     _disposed = true;
-    _pendingSend?.cancel();
+    // The store owns the durable request, including reconnects after a pop.
   }
 
   void retarget(String? threadId) {
@@ -111,47 +116,48 @@ class ComposerDraftController {
   }
 
   /// The receiver can journal delivery before reporting a history error.
-  /// Bind each UUID to one immutable text revision and attachment list.
-  /// A handoff preserves both identities; an edit replaces at least one.
+  /// Compare the content at retry time, including edits undone before retry.
   Future<ChatSendResult> submit() async {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
-    final payload = (draft: store.capture(_key), files: _attachments);
-    if (_attempt != null && _attempt != payload) {
+    final files = [for (final attachment in _attachments) attachment.blob];
+    final pairing = draftPairing(apiClient);
+    if (pairing == null) throw StateError('No Mac is paired');
+    final previous = _attempt;
+    if (previous != null &&
+        (previous.pairingId != pairing || !previous.matches(text, files))) {
       _idempotencyKey = _uuidGenerator();
     }
-    _attempt = payload;
-    final messageId = _idempotencyKey;
+    final send = _attempt = DraftSend(
+      target: _key,
+      messageId: _idempotencyKey,
+      pairingId: pairing,
+      draft: store.capture(_key),
+      source: _source,
+      files: files,
+    );
     _sending = true;
     _errorMessage = null;
-    final pending = PendingSend.toThread(
-      apiClient: apiClient,
-      profile: profile,
-      thread: thread,
-      text: payload.draft?.text.trim() ?? '',
-      source: _source,
-      attachments: [for (final attachment in payload.files) attachment.blob],
-      idempotencyKey: messageId,
-    )..addListener(() => onSendStateChanged?.call());
-    _pendingSend = pending;
 
     try {
-      final result = await pending.result;
-      // Receipts carry an ID, not a body. Only that ID confirms this payload.
-      if (result.messageId.toLowerCase() != messageId.toLowerCase()) {
-        throw StateError('Receipt does not match the submitted message');
-      }
-      final confirmed = payload.draft;
-      if (confirmed != null) store.clearIfUnchanged(confirmed);
+      await store.begin(send);
+      final pending = _pendingSend = dispatchDraft(apiClient, send);
+      pending.addListener(() {
+        if (!_disposed) onSendStateChanged?.call();
+      });
+      final result = await confirmDraft(pending, send);
+      store.finish(send, confirmed: true);
       if (_disposed) return result;
       retarget(result.threadId);
       _resetForNextDraft();
       return result;
     } on BridgeApiException catch (e) {
+      store.finish(send, confirmed: false);
       _errorMessage = e.message;
       rethrow;
     } on Object {
+      store.finish(send, confirmed: false);
       _errorMessage = 'Message not sent.';
       rethrow;
     } finally {

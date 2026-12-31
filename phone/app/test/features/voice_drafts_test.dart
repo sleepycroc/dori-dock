@@ -170,8 +170,17 @@ void main() {
     await s.finishVoice();
     await s.releaseWrite();
     expect(s.prefs.pending, isEmpty);
-    expect(s.prefs.disk, _snapshot({'$prefix$typedThread': 'in flight'}));
-    await s.type('newer');
+    final saved = jsonDecode(s.prefs.disk['dori_dock.drafts.v1']!) as Map;
+    expect(saved.keys, unorderedEquals(['$prefix$typedThread', 'pending']));
+    expect(saved['$prefix$typedThread'], 'in flight');
+    expect(tester.widget<TextField>(s.field).enabled, isFalse);
+    // A concurrent editor can still replace the text in the shared store.
+    s.client.settingsStore.drafts.set(
+      (profile: 'work', thread: typedThread),
+      'newer',
+    );
+    await tester.pump();
+    expect(s.text, 'newer');
     await s.typedReply();
     expect(s.text, 'newer');
     await s.flush();

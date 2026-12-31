@@ -4,6 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'pairing_state.dart';
+
+part 'draft_send.dart';
+
 typedef DraftKey = ({String profile, String? thread});
 
 const _prefix = 'dori_dock.draft.';
@@ -37,11 +41,19 @@ class DraftStore extends ChangeNotifier {
         _entries[entry.key] = DraftSnapshot._(entry.key, text);
       }
     }
+    if (values['pending'] case final List<dynamic> records) {
+      for (final record in records) {
+        final send = DraftSend._decode(record as Map<String, dynamic>, _entries);
+        _pending[send.messageId] = send;
+      }
+    }
     if (legacy.isNotEmpty) _persist(legacy: legacy);
   }
 
   final SharedPreferences _prefs;
   final _entries = <String, DraftSnapshot>{};
+  final _pending = <String, DraftSend>{};
+  final _retry = <String, VoidCallback>{};
   Future<void> _tail = Future.value();
 
   Future<void> flush() => _tail;
@@ -60,10 +72,41 @@ class DraftStore extends ChangeNotifier {
     _publish();
   }
 
-  void clearIfUnchanged(DraftSnapshot snapshot) {
-    final name = snapshot._location;
-    if (_entries[name] != snapshot) return;
-    _entries.remove(name);
+  List<DraftSend> get pending => _pending.values.toList();
+
+  DraftSend? pendingAt(DraftKey key) {
+    for (final send in _pending.values) {
+      if (send.draft == null
+          ? send.target == key
+          : send.draft == capture(key)) {
+        return send;
+      }
+    }
+    return null;
+  }
+
+  void retry(DraftSend send) => _retry[send.messageId]?.call();
+
+  void bindRetry(DraftSend send, VoidCallback retry) {
+    _retry[send.messageId] = retry;
+  }
+
+  // The transport must wait for this particular write, not just the queue's
+  // error-handled tail. Otherwise an acknowledged send could be unrecoverable.
+  Future<void> begin(DraftSend send) {
+    _pending[send.messageId] = send;
+    scheduleMicrotask(notifyListeners);
+    return _persist();
+  }
+
+  void finish(DraftSend send, {required bool confirmed}) {
+    if (_pending[send.messageId] != send) return;
+    _pending.remove(send.messageId);
+    _retry.remove(send.messageId);
+    final snapshot = send.draft;
+    if (confirmed && snapshot != null && _entries[snapshot._location] == snapshot) {
+      _entries.remove(snapshot._location);
+    }
     _publish();
   }
 
@@ -87,11 +130,13 @@ class DraftStore extends ChangeNotifier {
 
   // Freeze the entire operation before queuing it. A restart can recover
   // either side of a move, never a copy at both locations.
-  void _persist({List<String> legacy = const []}) {
+  Future<void> _persist({List<String> legacy = const []}) {
     final snapshot = jsonEncode({
       for (final entry in _entries.entries) entry.key: entry.value.text,
+      if (_pending.isNotEmpty)
+        'pending': [for (final send in _pending.values) send._encode(_entries)],
     });
-    _tail = _tail.then((_) async {
+    final write = _tail.then((_) async {
       if (!await _prefs.setString(_storageKey, snapshot)) {
         throw StateError('Could not persist composer text');
       }
@@ -100,10 +145,12 @@ class DraftStore extends ChangeNotifier {
           throw StateError('Could not remove legacy composer text');
         }
       }
-    }).catchError((Object error, StackTrace stack) {
+    });
+    _tail = write.catchError((Object error, StackTrace stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack),
       );
     });
+    return write;
   }
 }

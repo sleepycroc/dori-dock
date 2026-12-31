@@ -10,6 +10,7 @@ import 'core/api_client.dart';
 import 'core/demo_mode.dart';
 import 'core/identity.dart';
 import 'core/settings_store.dart';
+import 'features/composer/draft_delivery.dart';
 import 'features/push/android_push_background.dart';
 import 'features/push/push_controller.dart';
 
@@ -80,6 +81,7 @@ Future<void> main(List<String> args) async {
   final apiClient = _createApiClient(prefs);
   await apiClient.settingsStore.drafts.flush();
   await apiClient.initialize();
+  resumeDraftSends(apiClient);
 
   final pushController = PushNotificationController(apiClient: apiClient);
   // Talks to the Mac, so the first frame must not wait for it.
