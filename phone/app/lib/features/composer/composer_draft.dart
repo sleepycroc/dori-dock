@@ -1,8 +1,5 @@
-import 'dart:async';
-
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
-import '../../core/draft_store.dart';
 import '../../core/pairing_state.dart';
 import '../voice/voice_conversation_controller.dart';
 import 'pending_send.dart';
@@ -44,8 +41,6 @@ class ComposerDraftController {
 
   String get idempotencyKey => _idempotencyKey;
   String get text => _text;
-  DraftKey get key => (profile: profile, thread: thread);
-  DraftStore get store => apiClient.settingsStore.drafts;
   String get source => _source;
   List<DraftAttachment> get attachments =>
       List<DraftAttachment>.unmodifiable(_attachments);
@@ -101,15 +96,6 @@ class ComposerDraftController {
 
   void cancelSend() => _pendingSend?.cancel();
 
-  void adoptThread(String threadId) {
-    final previous = key;
-    thread = threadId;
-    // In-flight text belongs to the submission, not the voice handoff.
-    if (previous.thread == null && !_sending) {
-      unawaited(store.moveIfUnchanged(previous, key, _text));
-    }
-  }
-
   /// Sends the current draft, waiting out connection failures. Reuses the same
   /// [idempotencyKey] when the owner sends again after another error, rotating
   /// it only after a success or explicit discard.
@@ -117,14 +103,13 @@ class ComposerDraftController {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
-    final snapshot = (key: key, text: _text);
     _sending = true;
     _errorMessage = null;
     final pending = PendingSend.toThread(
       apiClient: apiClient,
       profile: profile,
-      thread: snapshot.key.thread,
-      text: snapshot.text,
+      thread: thread,
+      text: _text.trim(),
       source: _source,
       attachments: [for (final attachment in _attachments) attachment.blob],
       idempotencyKey: _idempotencyKey,
@@ -133,7 +118,6 @@ class ComposerDraftController {
 
     try {
       final result = await pending.result;
-      unawaited(store.clearIfUnchanged(snapshot.key, snapshot.text));
       thread = result.threadId;
       _resetForNextDraft();
       return result;

@@ -1,7 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'draft_store.dart';
-
 class AppSettings {
   const AppSettings({
     this.speechLocale = 'ko-KR',
@@ -38,6 +36,7 @@ class AppSettingsStore {
   static const String lastEventSeqPrefix = 'dori_dock.events.last_seq.';
   static const String selectedProfileKey = 'dori_dock.chat.selected_profile';
   static const String selectedViewPrefix = 'dori_dock.view.';
+  static const String draftPrefix = 'dori_dock.draft.';
   static const String androidPushConfigKey = 'dori_dock.push.android_config';
   static const String staleFcmTokenKey = 'dori_dock.push.stale_fcm_token';
   static const String registeredPushTokenPrefix =
@@ -101,10 +100,23 @@ class AppSettingsStore {
     await _prefs.setString('$selectedViewPrefix$profile', viewId);
   }
 
-  DraftStore get drafts => DraftStore(_prefs);
-
+  /// The unsent composer text for [thread], or for a new conversation when
+  /// [thread] is null.
   String loadDraft(String profile, String? thread) =>
-      drafts.read((profile: profile, thread: thread));
+      _prefs.getString(_draftKey(profile, thread)) ?? '';
+
+  /// Saves the composer text, removing the draft when [text] is empty.
+  Future<void> saveDraft(String profile, String? thread, String text) async {
+    final key = _draftKey(profile, thread);
+    if (text.isEmpty) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setString(key, text);
+    }
+  }
+
+  static String _draftKey(String profile, String? thread) =>
+      '$draftPrefix$profile.${thread ?? 'new'}';
 
   String? loadPersistedAndroidPushConfig() =>
       _prefs.getString(androidPushConfigKey);
