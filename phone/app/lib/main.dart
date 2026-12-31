@@ -78,6 +78,7 @@ Future<void> main(List<String> args) async {
   }
   final prefs = await SharedPreferences.getInstance();
   final apiClient = _createApiClient(prefs);
+  await apiClient.settingsStore.removeLegacyDrafts();
   await apiClient.initialize();
 
   final pushController = PushNotificationController(apiClient: apiClient);

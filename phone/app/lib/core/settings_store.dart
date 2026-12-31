@@ -28,6 +28,16 @@ class AppSettings {
 class AppSettingsStore {
   const AppSettingsStore(this._prefs);
 
+  /// Older builds saved both individual drafts and a combined snapshot.
+  /// Discard them without reading their contents or replaying requests.
+  Future<void> removeLegacyDrafts() async {
+    for (final key in _prefs.getKeys()) {
+      if (key.startsWith('dori_dock.draft')) {
+        await _prefs.remove(key);
+      }
+    }
+  }
+
   static const String speechLocaleKey = 'dori_dock.settings.speech_locale';
   static const String readRepliesAloudKey =
       'dori_dock.settings.read_replies_aloud';
