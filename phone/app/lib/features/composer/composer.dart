@@ -109,24 +109,24 @@ class _ComposerState extends State<Composer> {
       for (final blob in widget.initialAttachments) {
         _draft.addUploadedBlob(blob);
       }
-      _draft.store.addListener(_handleDraftSent);
-      _syncField();
+      _restoreSavedText();
       _draftInitialized = true;
     }
   }
 
-  void _syncField() {
-    final text = _draft.text;
-    if (_textController.text != text) _textController.text = text;
+  /// Puts back the text left unsent in this conversation, even after a restart.
+  void _restoreSavedText() {
+    final saved = _draft.apiClient.settingsStore.loadDraft(
+      _draft.profile,
+      _draft.thread,
+    );
+    if (saved.isEmpty) return;
+    _textController.text = saved;
+    _draft.updateTextFromKeyboard(saved);
   }
 
-  void _handleDraftSent() {
-    if (_textController.text != _draft.text) setState(_syncField);
-  }
-
-  void _detachDraft() {
-    _draft.store.removeListener(_handleDraftSent);
-    _draft.dispose();
+  void _saveText() {
+    unawaited(_draft.store.write(_draft.key, _draft.text));
   }
 
   @override
@@ -138,13 +138,12 @@ class _ComposerState extends State<Composer> {
       widget.voiceController?.addListener(_handleVoiceChange);
     }
     if (oldWidget.profile != widget.profile) {
-      _detachDraft();
+      _draft.cancelSend();
       _draft = _createDraft();
-      _draft.store.addListener(_handleDraftSent);
-      _syncField();
-    } else if (oldWidget.thread != thread) {
-      unawaited(_draft.retarget((profile: widget.profile, thread: thread)));
-      _syncField();
+      _textController.clear();
+      _restoreSavedText();
+    } else if (oldWidget.thread != thread && thread != null) {
+      _draft.adoptThread(thread);
     }
   }
 
@@ -154,7 +153,7 @@ class _ComposerState extends State<Composer> {
     _focusNode
       ..removeListener(_handleFocusChange)
       ..dispose();
-    _detachDraft();
+    _draft.cancelSend();
     if (_dictating) {
       unawaited(_speechInput.cancelListening());
     }
@@ -274,6 +273,7 @@ class _ComposerState extends State<Composer> {
           _textController.selection = TextSelection.collapsed(
             offset: _textController.text.length,
           );
+          _saveText();
         }
         _dictating = false;
         _dictationPreview = '';
@@ -302,6 +302,7 @@ class _ComposerState extends State<Composer> {
             _textController.selection = TextSelection.collapsed(
               offset: _textController.text.length,
             );
+            _saveText();
           }
         });
       },
@@ -340,6 +341,7 @@ class _ComposerState extends State<Composer> {
       _draft.discard();
       _textController.clear();
     });
+    _saveText();
   }
 
   // Until a new conversation has its thread, only one of typing and voice may
@@ -363,7 +365,7 @@ class _ComposerState extends State<Composer> {
     try {
       final res = await submission;
       if (!mounted || draft != _draft) return;
-      _syncField();
+      _textController.clear();
       setState(() {});
       widget.onSent(res.threadId);
     } on Object {
@@ -745,6 +747,7 @@ class _ComposerState extends State<Composer> {
                                 setState(() {
                                   _draft.updateTextFromKeyboard(val);
                                 });
+                                _saveText();
                               },
                               decoration: InputDecoration(
                                 hintText:
