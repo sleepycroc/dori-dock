@@ -109,30 +109,8 @@ class _ComposerState extends State<Composer> {
       for (final blob in widget.initialAttachments) {
         _draft.addUploadedBlob(blob);
       }
-      _restoreSavedText();
       _draftInitialized = true;
     }
-  }
-
-  /// Puts back the text left unsent in this conversation, even after a restart.
-  void _restoreSavedText() {
-    final saved = _draft.apiClient.settingsStore.loadDraft(
-      _draft.profile,
-      _draft.thread,
-    );
-    if (saved.isEmpty) return;
-    _textController.text = saved;
-    _draft.updateTextFromKeyboard(saved);
-  }
-
-  void _saveText() {
-    unawaited(
-      _draft.apiClient.settingsStore.saveDraft(
-        _draft.profile,
-        _draft.thread,
-        _draft.text,
-      ),
-    );
   }
 
   @override
@@ -146,7 +124,6 @@ class _ComposerState extends State<Composer> {
       _draft.cancelSend();
       _draft = _createDraft();
       _textController.clear();
-      _restoreSavedText();
     } else if (oldWidget.thread != widget.thread && widget.thread != null) {
       _draft.thread = widget.thread;
     }
@@ -278,7 +255,6 @@ class _ComposerState extends State<Composer> {
           _textController.selection = TextSelection.collapsed(
             offset: _textController.text.length,
           );
-          _saveText();
         }
         _dictating = false;
         _dictationPreview = '';
@@ -307,7 +283,6 @@ class _ComposerState extends State<Composer> {
             _textController.selection = TextSelection.collapsed(
               offset: _textController.text.length,
             );
-            _saveText();
           }
         });
       },
@@ -346,7 +321,6 @@ class _ComposerState extends State<Composer> {
       _draft.discard();
       _textController.clear();
     });
-    _saveText();
   }
 
   // Until a new conversation has its thread, only one of typing and voice may
@@ -363,18 +337,11 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _handleSend() async {
     if (!_canSend) return;
-    // The sent text leaves the draft it was saved under, which a new
-    // conversation keeps until it has its thread.
-    final draft = _draft;
-    final sentFrom = draft.thread;
-    final submission = draft.submit();
+    final submission = _draft.submit();
     setState(() {});
     widget.onSendingChanged?.call(true);
     try {
       final res = await submission;
-      unawaited(
-        draft.apiClient.settingsStore.saveDraft(draft.profile, sentFrom, ''),
-      );
       if (!mounted) return;
       _textController.clear();
       setState(() {});
@@ -758,7 +725,6 @@ class _ComposerState extends State<Composer> {
                                 setState(() {
                                   _draft.updateTextFromKeyboard(val);
                                 });
-                                _saveText();
                               },
                               decoration: InputDecoration(
                                 hintText:
